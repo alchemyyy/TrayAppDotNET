@@ -2109,8 +2109,14 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
     private static double CurrentDutyCycleValue(Fan fan) =>
         Math.Clamp(fan.CurrentDutyCycle, min: 0.0, max: 100.0);
 
-    private static double GroupCurrentDutyCycleValue(FanFlyoutCell cell) =>
-        cell.Fans.Count == 0 ? 0.0 : Math.Clamp(cell.Fans.Average(CurrentDutyCycleValue), min: 0.0, max: 100.0);
+    private static double GroupCurrentDutyCycleValue(FanFlyoutCell cell)
+    {
+        if (cell.Fans.Count == 0) return 0.0;
+        double sum = 0.0;
+        for (int i = 0; i < cell.Fans.Count; i++)
+            sum += CurrentDutyCycleValue(cell.Fans[i]);
+        return Math.Clamp(sum / cell.Fans.Count, min: 0.0, max: 100.0);
+    }
 
     /// <summary>
     /// Resolves the live group speed in the group's active unit.
@@ -2119,7 +2125,10 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
     {
         if (!cell.GroupRPMMode) return GroupCurrentDutyCycleValue(cell);
         if (cell.Fans.Count == 0) return 0.0;
-        return Math.Clamp(cell.Fans.Average(static fan => fan.CurrentRPM), min: 0.0, cell.GroupSliderMaximum);
+        double sum = 0.0;
+        for (int i = 0; i < cell.Fans.Count; i++)
+            sum += cell.Fans[i].CurrentRPM;
+        return Math.Clamp(sum / cell.Fans.Count, min: 0.0, cell.GroupSliderMaximum);
     }
 
     /// <summary>
@@ -2178,9 +2187,14 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
     {
         if (cell.GroupRPMMode == curve.RPMMode || cell.Fans.Count == 0) return target;
 
-        return cell.GroupRPMMode
-            ? cell.Fans.Average(fan => target / 100.0 * FanRPMReference(fan, curve))
-            : cell.Fans.Average(fan => target / FanRPMReference(fan, curve) * 100.0);
+        double sum = 0.0;
+        for (int i = 0; i < cell.Fans.Count; i++)
+        {
+            double rpmReference = FanRPMReference(cell.Fans[i], curve);
+            sum += cell.GroupRPMMode ? target / 100.0 * rpmReference : target / rpmReference * 100.0;
+        }
+
+        return sum / cell.Fans.Count;
     }
 
     private static double ConvertCurveTargetToFanSliderValue(Fan fan, Curve curve, double target)
@@ -3379,7 +3393,14 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
 
         if (_dragSourceCell?.HasGroupHeader == true)
         {
-            FanDragFanSlot? sourceSlot = _dragFanSlots.FirstOrDefault(slot => ReferenceEquals(slot.Fan, _draggedFan));
+            FanDragFanSlot? sourceSlot = null;
+            foreach (FanDragFanSlot slot in _dragFanSlots)
+            {
+                if (!ReferenceEquals(slot.Fan, _draggedFan)) continue;
+                sourceSlot = slot;
+                break;
+            }
+
             if (sourceSlot != null)
                 return Math.Max(val1: 1, sourceSlot.Height + Math.Max(val1: 0, sourceSlot.Visual.Margin.Bottom));
         }
@@ -3400,7 +3421,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
     {
         foreach (FanFlyoutCell cell in Cells)
         {
-            if (cell.Fans.Any(candidate => ReferenceEquals(candidate, fan)))
+            if (FanDragEngine.IndexOfFan(cell, fan) >= 0)
                 return cell;
         }
 

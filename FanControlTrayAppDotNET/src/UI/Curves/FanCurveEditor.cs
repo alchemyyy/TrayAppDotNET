@@ -496,7 +496,13 @@ public sealed class FanCurveEditor : Control, IDisposable
         double x = Math.Clamp(FromScreenX(pos.X, plot), XMinimum, XMaximum);
         double y = Math.Clamp(FromScreenY(pos.Y, plot), YMinimum, YMaximum);
         double snap = Math.Max(val1: 0.001, (XMaximum - XMinimum) * 0.01);
-        CurveNode? near = _curve.CurveNodes.FirstOrDefault(n => Math.Abs(n.X - x) <= snap);
+        CurveNode? near = null;
+        foreach (CurveNode candidate in _curve.CurveNodes)
+        {
+            if (Math.Abs(candidate.X - x) > snap) continue;
+            near = candidate;
+            break;
+        }
         if (near != null)
         {
             BeginGraphEdit();
@@ -575,7 +581,7 @@ public sealed class FanCurveEditor : Control, IDisposable
         if (_curve == null || _curve.CurveNodes.Count < 2)
             return Math.Clamp(desiredX, XMinimum, XMaximum);
 
-        List<CurveNode> ordered = [.. _curve.CurveNodes.OrderBy(n => n.X)];
+        List<CurveNode> ordered = OrderedByX(_curve.CurveNodes);
         int index = ordered.IndexOf(node);
         if (index < 0) return Math.Clamp(desiredX, XMinimum, XMaximum);
 
@@ -614,7 +620,7 @@ public sealed class FanCurveEditor : Control, IDisposable
     private CurveNode? PickNeighbourAfterRemoval(double removedX)
     {
         if (_curve == null || _curve.CurveNodes.Count == 0) return null;
-        return _curve.CurveNodes.OrderBy(n => Math.Abs(n.X - removedX)).FirstOrDefault();
+        return FirstWithLowestKey(_curve.CurveNodes, n => Math.Abs(n.X - removedX));
     }
 
     /// <summary>
@@ -671,14 +677,14 @@ public sealed class FanCurveEditor : Control, IDisposable
     private void EnsureSelectionOnFocus()
     {
         if (_selectedNode != null || _curve == null) return;
-        _selectedNode = _curve.CurveNodes.OrderBy(n => n.X).FirstOrDefault();
+        _selectedNode = FirstWithLowestKey(_curve.CurveNodes, static n => n.X);
         InvalidateVisual();
     }
 
     private void NavigateSelection(int direction)
     {
         if (_curve == null) return;
-        List<CurveNode> ordered = [.. _curve.CurveNodes.OrderBy(n => n.X)];
+        List<CurveNode> ordered = OrderedByX(_curve.CurveNodes);
         if (ordered.Count == 0) return;
 
         int current = _selectedNode == null ? -1 : ordered.IndexOf(_selectedNode);
@@ -689,10 +695,35 @@ public sealed class FanCurveEditor : Control, IDisposable
         InvalidateVisual();
     }
 
+    private static List<CurveNode> OrderedByX(List<CurveNode> nodes)
+    {
+        List<CurveNode> ordered = new(nodes);
+        StableSort.ByAscending(ordered, static n => n.X);
+        return ordered;
+    }
+
+    /// <summary>
+    /// Returns the earliest node with the lowest key, matching <c>OrderBy(key).FirstOrDefault()</c>.
+    /// </summary>
+    private static CurveNode? FirstWithLowestKey(List<CurveNode> nodes, Func<CurveNode, double> key)
+    {
+        CurveNode? best = null;
+        double bestKey = 0;
+        foreach (CurveNode node in nodes)
+        {
+            double nodeKey = key(node);
+            if (best != null && nodeKey.CompareTo(bestKey) >= 0) continue;
+            best = node;
+            bestKey = nodeKey;
+        }
+
+        return best;
+    }
+
     private List<DisplayNode> DisplayNodes()
     {
         if (_curve == null) return [];
-        List<CurveNode> ordered = [.. _curve.CurveNodes.OrderBy(n => n.X)];
+        List<CurveNode> ordered = OrderedByX(_curve.CurveNodes);
         List<DisplayNode> nodes = [];
         if (ordered.Count == 0) return nodes;
 

@@ -153,7 +153,9 @@ public class Curve : INotifyPropertyChanged
 
     public List<CurveNode> EffectiveCurveNodes()
     {
-        List<CurveNode> ordered = [.. CurveNodes.Select(static n => new CurveNode(n.X, n.Y))];
+        List<CurveNode> ordered = new(CurveNodes.Count);
+        foreach (CurveNode node in CurveNodes)
+            ordered.Add(new CurveNode(node.X, node.Y));
         ordered.Sort((a, b) => a.X.CompareTo(b.X));
         if (!PreventDecreasing || ordered.Count == 0) return ordered;
 

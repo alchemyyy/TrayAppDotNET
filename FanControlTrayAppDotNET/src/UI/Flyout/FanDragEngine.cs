@@ -215,7 +215,7 @@ internal static class FanDragEngine
         IEnumerable<FanFlyoutCell> cells,
         Fan fan,
         int targetIndex) =>
-        MoveFanToTopLevel([.. cells.Select(FanDragCellArrangement.FromCell)], fan, targetIndex);
+        MoveFanToTopLevel(Arrangements(cells), fan, targetIndex);
 
     public static List<FanDragCellArrangement> MoveFanToTopLevel(
         IReadOnlyList<FanDragCellArrangement> cells,
@@ -225,14 +225,11 @@ internal static class FanDragEngine
         List<FanDragCellArrangement> result = [];
         foreach (FanDragCellArrangement cell in cells)
         {
-            if (cell.Fans.Contains(fan))
+            if (ContainsFan(cell.Fans, fan))
             {
                 if (cell.HasGroupHeader)
                 {
-                    List<Fan> remaining =
-                    [
-                        .. cell.Fans.Where(candidate => !ReferenceEquals(candidate, fan))
-                    ];
+                    List<Fan> remaining = WithoutFan(cell.Fans, fan);
                     result.Add(new FanDragCellArrangement(cell.GroupSettings, remaining));
                 }
 
@@ -257,7 +254,7 @@ internal static class FanDragEngine
         FanFlyoutCell targetGroup,
         int targetFanIndex) =>
         MoveFanIntoGroup(
-            [.. cells.Select(FanDragCellArrangement.FromCell)],
+            Arrangements(cells),
             fan,
             targetGroup.GroupSettings,
             targetGroup.GroupName,
@@ -275,17 +272,17 @@ internal static class FanDragEngine
         {
             if (IsSameGroup(cell, targetGroupSettings, targetGroupName))
             {
-                List<Fan> fans = [.. cell.Fans.Where(candidate => !ReferenceEquals(candidate, fan))];
+                List<Fan> fans = WithoutFan(cell.Fans, fan);
                 fans.Insert(Math.Clamp(targetFanIndex, min: 0, fans.Count), fan);
                 result.Add(new FanDragCellArrangement(cell.GroupSettings, fans));
                 continue;
             }
 
-            if (cell.Fans.Contains(fan))
+            if (ContainsFan(cell.Fans, fan))
             {
                 if (cell.HasGroupHeader)
                 {
-                    List<Fan> remaining = [.. cell.Fans.Where(candidate => !ReferenceEquals(candidate, fan))];
+                    List<Fan> remaining = WithoutFan(cell.Fans, fan);
                     result.Add(new FanDragCellArrangement(cell.GroupSettings, remaining));
                 }
 
@@ -362,14 +359,48 @@ internal static class FanDragEngine
         FanFlyoutCell groupCell,
         bool excludeDraggedFan)
     {
-        return
-        [
-            .. snapshot.FanSlots
-                .Where(slot => IsSameGroup(slot.Cell, groupCell)
-                               && (!excludeDraggedFan || snapshot.DraggedFan == null
-                                                      || !ReferenceEquals(slot.Fan, snapshot.DraggedFan)))
-                .OrderBy(slot => slot.Top)
-        ];
+        List<FanDragFanSlot> slots = [];
+        foreach (FanDragFanSlot slot in snapshot.FanSlots)
+        {
+            if (!IsSameGroup(slot.Cell, groupCell)) continue;
+            if (excludeDraggedFan && snapshot.DraggedFan != null && ReferenceEquals(slot.Fan, snapshot.DraggedFan))
+                continue;
+            slots.Add(slot);
+        }
+
+        StableSort.ByAscending(slots, static slot => slot.Top);
+        return slots;
+    }
+
+    private static List<FanDragCellArrangement> Arrangements(IEnumerable<FanFlyoutCell> cells)
+    {
+        List<FanDragCellArrangement> arrangements = [];
+        foreach (FanFlyoutCell cell in cells)
+            arrangements.Add(FanDragCellArrangement.FromCell(cell));
+        return arrangements;
+    }
+
+    private static bool ContainsFan(IReadOnlyList<Fan> fans, Fan fan)
+    {
+        for (int i = 0; i < fans.Count; i++)
+        {
+            if (ReferenceEquals(fans[i], fan))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static List<Fan> WithoutFan(IReadOnlyList<Fan> fans, Fan fan)
+    {
+        List<Fan> remaining = new(fans.Count);
+        for (int i = 0; i < fans.Count; i++)
+        {
+            if (!ReferenceEquals(fans[i], fan))
+                remaining.Add(fans[i]);
+        }
+
+        return remaining;
     }
 
     public static FanDragBounds DragBoundsForHeight(FanDragSnapshot snapshot, FanDragBounds drag, double height)
@@ -398,7 +429,8 @@ internal static class FanDragEngine
             AddGroupTargets(snapshot, targets, root, rootCell, rootIndex, rootIsSource);
         }
 
-        return [.. targets.OrderBy(slot => slot.Range.Top)];
+        StableSort.ByAscending(targets, static slot => slot.Range.Top);
+        return targets;
     }
 
     private static void AddGroupTargets(
@@ -531,7 +563,7 @@ internal static class FanDragEngine
         }
 
         int max = groupCell.Fans.Count;
-        if (snapshot.DraggedFan != null && groupCell.Fans.Any(fan => ReferenceEquals(fan, snapshot.DraggedFan)))
+        if (snapshot.DraggedFan != null && IndexOfFan(groupCell, snapshot.DraggedFan) >= 0)
             max--;
         return Math.Clamp(insertion, min: 0, Math.Max(val1: 0, max));
     }

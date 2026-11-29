@@ -37,20 +37,27 @@ internal static class BrightnessSliderMath
         MasterSliderMode mode,
         double fallback)
     {
-        List<double> values = [];
+        int count = 0;
+        double min = double.PositiveInfinity;
+        double max = double.NegativeInfinity;
+        double sum = 0.0;
         foreach (MonitorInfo monitor in monitors)
         {
             if (!monitor.IsHardwareFunctional) continue;
-            values.Add(monitor.Brightness);
+            double brightness = monitor.Brightness;
+            count++;
+            min = Math.Min(min, brightness);
+            max = Math.Max(max, brightness);
+            sum += brightness;
         }
 
-        if (values.Count == 0) return fallback;
+        if (count == 0) return fallback;
 
         return mode switch
         {
-            MasterSliderMode.Lowest => values.Min(),
-            MasterSliderMode.Highest => values.Max(),
-            _ => values.Average()
+            MasterSliderMode.Lowest => min,
+            MasterSliderMode.Highest => max,
+            _ => sum / count
         };
     }
 

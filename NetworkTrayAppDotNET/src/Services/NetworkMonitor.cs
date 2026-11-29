@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Windows.Networking.Connectivity;
 using NetworkTrayAppDotNET.Interop;
 using NetworkTrayAppDotNET.Models;
@@ -175,7 +176,8 @@ public sealed class NetworkMonitor : IDisposable
     private void UpdateState(NetworkIconState state, List<(string Name, bool IsWifi, bool HasInternet)> connections,
         NetworkIconState previous)
     {
-        bool changed = state != previous || !connections.SequenceEqual(AllConnections);
+        bool changed = state != previous
+                       || !CollectionsMarshal.AsSpan(connections).SequenceEqual(CollectionsMarshal.AsSpan(AllConnections));
         CurrentState = state;
         AllConnections = connections;
         if (changed) NetworkStateChanged?.Invoke(state);
@@ -190,9 +192,9 @@ public sealed class NetworkMonitor : IDisposable
         {
             // Whole connections only, so the shell's tooltip limit never cuts one in half
             System.Text.StringBuilder text = new();
-            foreach (string entry in AllConnections.Select(c =>
-                         $"{c.Name}\n{(c.HasInternet ? "Internet access" : "No internet")}"))
+            foreach ((string name, _, bool hasInternet) in AllConnections)
             {
+                string entry = $"{name}\n{(hasInternet ? "Internet access" : "No internet")}";
                 int separatorLength = text.Length == 0 ? 0 : 2;
                 if (text.Length + separatorLength + entry.Length > TrayTooltipText.MaxLength && text.Length > 0)
                     break;

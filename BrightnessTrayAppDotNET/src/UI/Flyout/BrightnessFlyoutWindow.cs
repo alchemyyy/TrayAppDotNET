@@ -1893,8 +1893,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
     {
         MasterSliderMode mode = CurrentMasterSliderMode;
         int nightlight = FlipIfNightLightInverted(NightLightMonitor.RoundedBrightness);
-        bool isAnySliderDragging = MasterMonitor.IsDragging || NightLightMonitor.IsDragging ||
-                                   Monitors.Any(monitor => monitor.IsDragging);
+        bool isAnySliderDragging = IsAnySliderGestureActive();
         if (CanAutosaveProfile(_settings?.AutosaveProfiles == true, isAnySliderDragging)
             && _profileManager.HasPendingChanges(Monitors, mode, nightlight))
             _profileManager.SaveCurrentState(Monitors, mode, nightlight);
@@ -1908,7 +1907,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
     private void SelectProfileApplyingMode(int index)
     {
         if (index < 0 || index >= _profileManager.Profiles.Profiles.Count) return;
-        if (MasterMonitor.IsDragging || NightLightMonitor.IsDragging || Monitors.Any(m => m.IsDragging))
+        if (IsAnySliderGestureActive())
         {
             TADNLog.Log($"BrightnessFlyoutWindow.SelectProfileApplyingMode({index}) skipped: drag in progress");
             return;
@@ -2047,10 +2046,17 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
         RebuildNow();
     }
 
-    private bool IsAnySliderGestureActive() =>
-        MasterMonitor.IsDragging
-        || NightLightMonitor.IsDragging
-        || Monitors.Any(monitor => monitor.IsDragging);
+    private bool IsAnySliderGestureActive()
+    {
+        if (MasterMonitor.IsDragging || NightLightMonitor.IsDragging) return true;
+        ObservableCollection<MonitorInfo> monitors = Monitors;
+        for (int i = 0; i < monitors.Count; i++)
+        {
+            if (monitors[i].IsDragging) return true;
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// A rebuild replaces the curve stopwatch minutes box, and its focus loss would commit the partly typed
@@ -2100,21 +2106,28 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
 
     private double ComputeMasterPreviewForProfile(BrightnessProfile profile)
     {
-        List<int> pool = [];
+        int count = 0;
+        int min = int.MaxValue;
+        int max = int.MinValue;
+        long sum = 0;
         foreach (MonitorInfo monitor in Monitors)
         {
             if (!monitor.IsHardwareFunctional) continue;
             MonitorState? state = ProfileManager.FindStateForMonitor(profile.MonitorStates, monitor);
-            pool.Add(state?.Brightness ?? (int)Math.Round(monitor.Brightness));
+            int brightness = state?.Brightness ?? (int)Math.Round(monitor.Brightness);
+            count++;
+            min = Math.Min(min, brightness);
+            max = Math.Max(max, brightness);
+            sum += brightness;
         }
 
-        if (pool.Count == 0) return MasterMonitor.Brightness;
+        if (count == 0) return MasterMonitor.Brightness;
 
         return profile.MasterSliderMode switch
         {
-            MasterSliderMode.Lowest => pool.Min(),
-            MasterSliderMode.Highest => pool.Max(),
-            _ => pool.Average()
+            MasterSliderMode.Lowest => min,
+            MasterSliderMode.Highest => max,
+            _ => (double)sum / count
         };
     }
 
