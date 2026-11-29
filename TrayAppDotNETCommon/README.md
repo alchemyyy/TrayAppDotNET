@@ -2,7 +2,7 @@
 
 The shared library every TrayAppDotNET app references. An app keeps only what is particular to it (its services,
 flyout, tray icon renderer, settings pages and models); everything the apps have in common lives here. It targets
-.NET 10 and must stay Native AOT and trim safe: no reflection-based serialization, no `ComImport`, no
+.NET 11 and must stay Native AOT and trim safe: no reflection-based serialization, no `ComImport`, no
 `Marshal.GetDelegateForFunctionPointer`.
 
 ## What Common owns

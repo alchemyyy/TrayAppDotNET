@@ -228,7 +228,7 @@ User documentation for every app and the shared features is in [`documentation/d
 
 Project management is built around Visual Studio 2026. Here are the necessary tools to compile it yourself.
 
-* .NET 10 SDK
+* .NET 11 SDK
 * Visual Studio Build Tools 17 with:
   * Desktop C++ environment
   * MSVC v143
@@ -287,7 +287,7 @@ The installer elevated-worker tests in `TrayAppDotNETInstaller.Tests` and Task M
 
 ### Architecture
 
-* Apps: .NET 10, Avalonia 12, compiled to Native AOT.
+* Apps: .NET 11, Avalonia 12, compiled to Native AOT.
 * Installers: .NET Framework 4.8, WPF (`Installer_<App>_<version>.exe` and the suite installer; each app also has its own built-in install and uninstall windows)
 
 ### AI Usage

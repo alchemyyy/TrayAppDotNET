@@ -153,7 +153,7 @@ internal sealed class BrightnessTrayIcon(AppTheme? theme) : ITrayIconRenderer<Br
         paint.Color = color;
 
         SKPoint origin = TrayGlyphLayout.Center(font, glyph.Text, canvasSize);
-        canvas.DrawText(glyph.Text, origin.X, origin.Y, font, paint);
+        canvas.DrawText(glyph.Text, origin.X, origin.Y, SKTextAlign.Left, font, paint);
     }
 
     private static SKPath? GetEclipsePath(

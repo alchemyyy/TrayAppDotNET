@@ -24,14 +24,8 @@ Microsoft.Extensions packages, 6.0.0
   Source: https://github.com/dotnet/runtime/tree/4822e3c3aa77eb82b2fb33c9321f923cf11ddde6
   Notice: .notices/dotnet-runtime-MIT.txt
 
-System.Reflection.TypeExtensions, 4.7.0
+System.Windows.Extensions, 11.0.0
   Copyright (c) Microsoft Corporation and .NET Foundation contributors.
   License: MIT.
-  Source: https://github.com/dotnet/corefx/tree/0f7f38c4fd323b26da10cce95f857f77f0f09b48
-  Notice: .notices/dotnet-runtime-MIT.txt
-
-System.Windows.Extensions, 10.0.9
-  Copyright (c) Microsoft Corporation and .NET Foundation contributors.
-  License: MIT.
-  Source: https://github.com/dotnet/dotnet/tree/901ca941248413c79832d2fdbd709da0c4386353
+  Source: https://github.com/dotnet/dotnet/tree/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f
   Notice: .notices/dotnet-runtime-MIT.txt

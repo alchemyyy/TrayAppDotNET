@@ -53,7 +53,7 @@ DEFAULT_COUNT = 16
 DEFAULT_RUNNER_ROOT = r"C:\actions-runners\trayappdotnet"
 DEFAULT_LABELS = "trayapp,windows"
 DEFAULT_DOTNET_SDK = "auto"
-FALLBACK_DOTNET_SDK = "10.0"
+FALLBACK_DOTNET_SDK = "11.0"
 DEFAULT_SERVICE_ACCOUNT = r"NT AUTHORITY\NETWORK SERVICE"
 
 
@@ -85,7 +85,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--runner-root", default=DEFAULT_RUNNER_ROOT, help=f"Runner parent directory. Default: {DEFAULT_RUNNER_ROOT}")
     parser.add_argument("--labels", default=DEFAULT_LABELS, help=f"Comma-separated custom labels. Default: {DEFAULT_LABELS}")
     parser.add_argument("--name-prefix", default="", help="Runner name prefix. Default: <hostname>-trayapp")
-    parser.add_argument("--dotnet-sdk", default=DEFAULT_DOTNET_SDK, help="SDK package version, such as 10.0, or auto. Default: auto")
+    parser.add_argument("--dotnet-sdk", default=DEFAULT_DOTNET_SDK, help="SDK package version, such as 11.0, or auto. Default: auto")
     parser.add_argument("--runner-version", default="latest", help="Runner version or latest. Default: latest")
     parser.add_argument("--skip-system-packages", action="store_true", help="Do not install winget packages.")
     parser.add_argument("--skip-vs-build-tools", action="store_true", help="Do not install Visual Studio Build Tools C++ workload.")

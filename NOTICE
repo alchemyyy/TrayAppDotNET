@@ -14,18 +14,18 @@ archive includes, in .notices/repository/NOTICE.
 RUNTIME AND NUGET COMPONENTS
 ============================
 
-.NET runtime and Native AOT toolchain, 10.0.9
+.NET runtime and Native AOT toolchain, 11.0.0
   Copyright (c) .NET Foundation and Contributors.
   License: MIT, plus bundled third-party terms.
-  Source: https://github.com/dotnet/dotnet/tree/901ca941248413c79832d2fdbd709da0c4386353
+  Source: https://github.com/dotnet/dotnet/tree/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f
   Notices:
     .notices/dotnet-runtime-MIT.txt
     .notices/dotnet-runtime-THIRD-PARTY-NOTICES.txt
 
-Avalonia packages, 12.1.1
+Avalonia packages, 12.2.0
   Copyright 2013-2026 The AvaloniaUI Project.
   License: MIT, plus bundled third-party terms.
-  Source: https://github.com/AvaloniaUI/Avalonia/tree/e33eaed9c106846b200680751022385d9cc5dc6f
+  Source: https://github.com/AvaloniaUI/Avalonia/tree/5d9e6d1b0e87337f74f233bead580db186412357
   Notices:
     .notices/Avalonia-MIT.txt
     .notices/Avalonia-NOTICE.txt
@@ -36,28 +36,28 @@ Avalonia ANGLE Windows native assets, 2.1.27548.20260419
   Source: https://github.com/AvaloniaUI/angle/tree/1c89805903c1482166356d3b950d474973180e61
   Notice: .notices/Avalonia-ANGLE-BSD-3-Clause.txt
 
-SkiaSharp and SkiaSharp.NativeAssets.Win32, 3.119.4
+SkiaSharp and SkiaSharp.NativeAssets.Win32, 4.158.0
   Copyright (c) 2015-2016 Xamarin, Inc.
   Copyright (c) 2017-2018 Microsoft Corporation.
   License: MIT, plus bundled third-party terms.
-  Source: https://github.com/mono/SkiaSharp/tree/f568ac94dd768ef9a2f593537cfde2dd0d348ef5
+  Source: https://github.com/mono/SkiaSharp/tree/c332e46b6d5e127cc78a03807bd96300c3b6344e
   Notices:
     .notices/SkiaSharp-MIT.txt
     .notices/SkiaSharp-THIRD-PARTY-NOTICES.txt
 
-HarfBuzzSharp and HarfBuzzSharp.NativeAssets.Win32, 8.3.1.3
+HarfBuzzSharp and HarfBuzzSharp.NativeAssets.Win32, 15.0.0
   Copyright (c) 2015-2016 Xamarin, Inc.
   Copyright (c) 2017-2018 Microsoft Corporation.
   License: MIT, plus bundled third-party terms.
-  Source: https://github.com/mono/SkiaSharp/tree/2888c737ad016d584c74525e2d35db5097ea8576
+  Source: https://github.com/mono/SkiaSharp/tree/c332e46b6d5e127cc78a03807bd96300c3b6344e
   Notices:
     .notices/SkiaSharp-MIT.txt
     .notices/SkiaSharp-THIRD-PARTY-NOTICES.txt
 
-MicroCom.Runtime, 0.11.6
+MicroCom.Runtime, 0.11.7
   Copyright (c) 2021 Nikita Tsukanov.
   License: MIT.
-  Source: https://github.com/kekekeks/MicroCom/tree/76785efcafd91b5902fd19dd11145f6dd655b7b4
+  Source: https://github.com/kekekeks/MicroCom/tree/cd2fa3c89525fbe7b46bd13f9ec8c77bd829e815
   Notice: .notices/MicroCom-MIT.txt
 
 Tmds.DBus.Protocol, 0.94.1
@@ -66,10 +66,10 @@ Tmds.DBus.Protocol, 0.94.1
   Source: https://github.com/tmds/Tmds.DBus/tree/b4a7fed0b878f74cb54f7cca84d2889af4e596ba
   Notice: .notices/Tmds.DBus-MIT.txt
 
-Microsoft.Win32.SystemEvents, 10.0.9
+Microsoft.Win32.SystemEvents, 11.0.0
   Copyright (c) Microsoft Corporation and .NET Foundation contributors.
   License: MIT.
-  Source: https://github.com/dotnet/dotnet/tree/901ca941248413c79832d2fdbd709da0c4386353
+  Source: https://github.com/dotnet/dotnet/tree/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f
   Notice: .notices/dotnet-runtime-MIT.txt
 
 

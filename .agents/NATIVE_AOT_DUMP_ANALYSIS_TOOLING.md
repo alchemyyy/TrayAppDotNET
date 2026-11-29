@@ -281,11 +281,11 @@ before assigning the source trigger.
 ### Source-Generated COM Release Trap
 
 Do not expose and call `StrategyBasedComWrappers.ReleaseObjects` as a supposed
-deterministic release mechanism. The .NET 10 implementation is sealed and throws
+deterministic release mechanism. The .NET 11 implementation is sealed and throws
 `NotImplementedException`:
 
 ```text
-https://github.com/dotnet/runtime/blob/release/10.0/src/libraries/System.Runtime.InteropServices/src/System/Runtime/InteropServices/Marshalling/StrategyBasedComWrappers.cs
+https://github.com/dotnet/runtime/blob/release/11.0/src/libraries/System.Runtime.InteropServices/src/System/Runtime/InteropServices/Marshalling/StrategyBasedComWrappers.cs
 ```
 
 `UniqueComInterfaceMarshaller<T>` creates `UniqueInstance` `ComObject` RCWs.

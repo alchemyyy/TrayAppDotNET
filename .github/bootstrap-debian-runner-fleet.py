@@ -35,7 +35,7 @@ DEFAULT_RUNNER_ROOT = "/opt/actions-runners/trayappdotnet"
 DEFAULT_RUNNER_USER = "github-runner"
 DEFAULT_LABELS = "trayapp,debian"
 DEFAULT_DOTNET_SDK = "auto"
-FALLBACK_DOTNET_SDK = "10.0"
+FALLBACK_DOTNET_SDK = "11.0"
 
 
 def parse_args() -> argparse.Namespace:
@@ -48,7 +48,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--runner-user", default=DEFAULT_RUNNER_USER, help=f"System user for runner services. Default: {DEFAULT_RUNNER_USER}")
     parser.add_argument("--labels", default=DEFAULT_LABELS, help=f"Comma-separated custom labels. Default: {DEFAULT_LABELS}")
     parser.add_argument("--name-prefix", default="", help="Runner name prefix. Default: <hostname>-trayapp")
-    parser.add_argument("--dotnet-sdk", default=DEFAULT_DOTNET_SDK, help="SDK package version, such as 10.0, or auto. Default: auto")
+    parser.add_argument("--dotnet-sdk", default=DEFAULT_DOTNET_SDK, help="SDK package version, such as 11.0, or auto. Default: auto")
     parser.add_argument("--runner-version", default="latest", help="Runner version or latest. Default: latest")
     parser.add_argument("--skip-system-packages", action="store_true", help="Do not install apt packages or feeds.")
     parser.add_argument("--skip-gh-auth", action="store_true", help="Do not prompt for gh authentication.")

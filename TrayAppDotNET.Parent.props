@@ -32,10 +32,13 @@
 
   <!-- Package versions shared by more than one project. Vendored projects keep their own pins. -->
   <PropertyGroup>
-    <TrayAppDotNETAvaloniaVersion>12.1.1</TrayAppDotNETAvaloniaVersion>
+    <TrayAppDotNETAvaloniaVersion>12.2.0</TrayAppDotNETAvaloniaVersion>
     <TrayAppDotNETHotAvaloniaVersion>3.1.1</TrayAppDotNETHotAvaloniaVersion>
-    <TrayAppDotNETDotNetPackagesVersion>10.0.9</TrayAppDotNETDotNetPackagesVersion>
-    <TrayAppDotNETSkiaSharpVersion>3.119.4</TrayAppDotNETSkiaSharpVersion>
+    <TrayAppDotNETDotNetPackagesVersion>11.0.0</TrayAppDotNETDotNetPackagesVersion>
+    <!-- One SkiaSharp release ships both packages. Avalonia only requires SkiaSharp 3 and HarfBuzzSharp 8, so the
+         projects that render through Avalonia reference both to lift it onto the SkiaSharp 4 release. -->
+    <TrayAppDotNETSkiaSharpVersion>4.158.0</TrayAppDotNETSkiaSharpVersion>
+    <TrayAppDotNETHarfBuzzSharpVersion>15.0.0</TrayAppDotNETHarfBuzzSharpVersion>
     <TrayAppDotNETRoslynVersion>4.14.0</TrayAppDotNETRoslynVersion>
     <TrayAppDotNETTestSdkVersion>18.6.0</TrayAppDotNETTestSdkVersion>
     <TrayAppDotNETXunitVersion>2.9.3</TrayAppDotNETXunitVersion>
@@ -49,7 +52,7 @@
     <BaseIntermediateOutputPath>$(TrayAppDotNETAppRoot)\obj\</BaseIntermediateOutputPath>
     <BuildNumberFile>$(TrayAppDotNETAppRoot)\buildnumber.txt</BuildNumberFile>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.22621.0</TargetFramework>
     <RootNamespace>$(MSBuildProjectName)</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Nullable>enable</Nullable>
@@ -83,7 +86,7 @@
 
   <!-- Test projects. The installer tests override the target framework and implicit usings. -->
   <PropertyGroup Condition="'$(TrayAppDotNETIsTestProject)' == 'true'">
-    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.22621.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
@@ -94,7 +97,7 @@
 
   <!-- The shared test helper library: test-project settings without the test SDK. -->
   <PropertyGroup Condition="'$(TrayAppDotNETIsTestSupportProject)' == 'true'">
-    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.22621.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>

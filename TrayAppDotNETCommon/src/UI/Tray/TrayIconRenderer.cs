@@ -77,12 +77,12 @@ public sealed class TrayIconRenderer : IDisposable
             // The foreground layer shares the backdrop's left edge, so partial glyphs line up with the full one
             SKPoint backdropOrigin = TrayGlyphLayout.Center(measureFont, backdropGlyph, size);
             paint.Color = foreground.WithAlpha((byte)(foreground.Alpha * input.BackdropOpacity));
-            canvas.DrawText(backdropGlyph, backdropOrigin.X, backdropOrigin.Y, drawFont, paint);
+            canvas.DrawText(backdropGlyph, backdropOrigin.X, backdropOrigin.Y, SKTextAlign.Left, drawFont, paint);
             foregroundOrigin = foregroundOrigin with { X = backdropOrigin.X };
         }
 
         paint.Color = foreground;
-        canvas.DrawText(foregroundGlyph, foregroundOrigin.X, foregroundOrigin.Y, drawFont, paint);
+        canvas.DrawText(foregroundGlyph, foregroundOrigin.X, foregroundOrigin.Y, SKTextAlign.Left, drawFont, paint);
     }
 
     private SKFont CreateFont(SKTypeface typeface, float size) =>

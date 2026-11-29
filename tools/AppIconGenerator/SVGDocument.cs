@@ -61,39 +61,35 @@ internal sealed class SVGDocument : IDisposable
         ValidateSupportedStructure(root, sourceName);
 
         SKRect viewBox = ParseViewBox(root, sourceName);
-        SKPath combinedPath = new();
-        try
+        using SKPathBuilder combinedBuilder = new();
+        IEnumerable<XElement> pathElements = root.Descendants()
+            .Where(static element => element.Name.LocalName == "path");
+        int pathCount = 0;
+        foreach (XElement pathElement in pathElements)
         {
-            IEnumerable<XElement> pathElements = root.Descendants()
-                .Where(static element => element.Name.LocalName == "path");
-            int pathCount = 0;
-            foreach (XElement pathElement in pathElements)
-            {
-                string? pathData = pathElement.Attribute("d")?.Value;
-                if (string.IsNullOrWhiteSpace(pathData)) continue;
+            string? pathData = pathElement.Attribute("d")?.Value;
+            if (string.IsNullOrWhiteSpace(pathData)) continue;
 
-                using SKPath localPath = SKPath.ParseSvgPathData(pathData)
-                                          ?? throw new InvalidDataException(
-                                              $"SVG '{sourceName}' contains invalid path data.");
-                PathPaintStyle paintStyle = ComputeEffectivePaintStyle(pathElement, sourceName);
-                using SKPath localGeometry = BuildLocalFillGeometry(localPath, paintStyle);
-                if (localGeometry.IsEmpty) continue;
+            using SKPath localPath = SKPath.ParseSvgPathData(pathData)
+                                      ?? throw new InvalidDataException(
+                                          $"SVG '{sourceName}' contains invalid path data.");
+            PathPaintStyle paintStyle = ComputeEffectivePaintStyle(pathElement, sourceName);
+            using SKPath localGeometry = BuildLocalFillGeometry(localPath, paintStyle);
+            if (localGeometry.IsEmpty) continue;
 
-                SKMatrix elementTransform = ComputeCumulativeTransform(pathElement, sourceName);
-                combinedPath.AddPath(localGeometry, in elementTransform);
-                pathCount++;
-            }
-
-            if (pathCount == 0 || combinedPath.IsEmpty)
-                throw new InvalidDataException($"SVG '{sourceName}' contains no drawable paths.");
-
-            return new SVGDocument(combinedPath, viewBox);
+            SKMatrix elementTransform = ComputeCumulativeTransform(pathElement, sourceName);
+            combinedBuilder.AddPath(localGeometry, in elementTransform);
+            pathCount++;
         }
-        catch
+
+        SKPath combinedPath = combinedBuilder.Detach();
+        if (pathCount == 0 || combinedPath.IsEmpty)
         {
             combinedPath.Dispose();
-            throw;
+            throw new InvalidDataException($"SVG '{sourceName}' contains no drawable paths.");
         }
+
+        return new SVGDocument(combinedPath, viewBox);
     }
 
     /// <summary>Maps this document's view box into a normalized composition rectangle, preserving aspect ratio.</summary>
@@ -131,7 +127,8 @@ internal sealed class SVGDocument : IDisposable
     /// <summary>Builds one path element's local-space geometry: its fill, its stroke outline, or both.</summary>
     private static SKPath BuildLocalFillGeometry(SKPath localPath, PathPaintStyle paintStyle)
     {
-        SKPath geometry = new() { FillType = SKPathFillType.Winding };
+        using SKPathBuilder geometry = new();
+        geometry.FillType = SKPathFillType.Winding;
         if (paintStyle.HasFill)
             geometry.AddPath(localPath);
 
@@ -145,12 +142,12 @@ internal sealed class SVGDocument : IDisposable
                 StrokeJoin = paintStyle.StrokeJoin,
                 StrokeMiter = paintStyle.StrokeMiterLimit
             };
-            using SKPath strokeOutline = new();
-            strokePaint.GetFillPath(localPath, strokeOutline);
-            geometry.AddPath(strokeOutline);
+            using SKPath? strokeOutline = strokePaint.GetFillPath(localPath);
+            if (strokeOutline != null)
+                geometry.AddPath(strokeOutline);
         }
 
-        return geometry;
+        return geometry.Detach();
     }
 
     /// <summary>Resolves the effective fill and stroke style for a path element by walking its ancestors.</summary>

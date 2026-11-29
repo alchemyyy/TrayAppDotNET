@@ -171,9 +171,9 @@ public abstract class SkiaFlyoutGlyphIcon : Control
 
     protected static SKPath RectPath(float left, float top, float right, float bottom)
     {
-        SKPath path = new();
-        path.AddRect(new SKRect(left, top, right, bottom));
-        return path;
+        using SKPathBuilder builder = new();
+        builder.AddRect(new SKRect(left, top, right, bottom));
+        return builder.Detach();
     }
 
     protected static SKPath Op(SKPath left, SKPath right, SKPathOp op)

@@ -197,11 +197,12 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
         float graphCornerRadius = Math.Max(val1: 0, cornerRadius - borderWidth);
 
         canvas.Save();
-        using SKPath graphClipPath = new();
-        graphClipPath.AddRoundRect(
+        using SKPathBuilder graphClipBuilder = new();
+        graphClipBuilder.AddRoundRect(
             graphBounds,
             graphCornerRadius,
             graphCornerRadius);
+        using SKPath graphClipPath = graphClipBuilder.Detach();
         canvas.ClipPath(graphClipPath, SKClipOperation.Intersect, antialias: true);
         DrawGraph(canvas, graphBounds, input);
         canvas.Restore();
@@ -214,16 +215,16 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
         SKRect graphBounds,
         TaskManagerTrayIconRenderInput input)
     {
-        using SKPath underfillPath = new();
-        using SKPath linePath = new();
+        using SKPathBuilder underfillBuilder = new();
+        using SKPathBuilder lineBuilder = new();
         switch (input.Style)
         {
             case TrayGraphStyle.Current:
                 BuildCurrentGraphPaths(
                     graphBounds,
                     input.Values,
-                    underfillPath,
-                    linePath);
+                    underfillBuilder,
+                    lineBuilder);
                 break;
 
             case TrayGraphStyle.Marquee:
@@ -232,10 +233,13 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
                     graphBounds,
                     input.Values,
                     input,
-                    underfillPath,
-                    linePath);
+                    underfillBuilder,
+                    lineBuilder);
                 break;
         }
+
+        using SKPath underfillPath = underfillBuilder.Detach();
+        using SKPath linePath = lineBuilder.Detach();
 
         SKColor lineColor = GetGraphLineColor(input.DataSource);
         using (SKPaint underfillPaint = new()
@@ -264,14 +268,15 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
             || input.CPUHighestCoreValues is not { Length: > 0 } cpuHighestCoreValues)
             return;
 
-        using SKPath unusedUnderfillPath = new();
-        using SKPath linePath = new();
+        using SKPathBuilder unusedUnderfillBuilder = new();
+        using SKPathBuilder lineBuilder = new();
         BuildMarqueeGraphPaths(
             graphBounds,
             cpuHighestCoreValues,
             input,
-            unusedUnderfillPath,
-            linePath);
+            unusedUnderfillBuilder,
+            lineBuilder);
+        using SKPath linePath = lineBuilder.Detach();
         using SKPaint linePaint = CreateGraphLinePaint(CPUHighestCoreGraphLineColor);
         canvas.DrawPath(linePath, linePaint);
     }
@@ -279,8 +284,8 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
     private static void BuildCurrentGraphPaths(
         SKRect graphBounds,
         double[] values,
-        SKPath underfillPath,
-        SKPath linePath)
+        SKPathBuilder underfillPath,
+        SKPathBuilder linePath)
     {
         double currentPercent = values.Length > 0 ? NormalizePercent(values[^1]) : 0;
         float graphTop = PercentToY(graphBounds, currentPercent);
@@ -301,8 +306,8 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
         SKRect graphBounds,
         double[] values,
         TaskManagerTrayIconRenderInput input,
-        SKPath underfillPath,
-        SKPath linePath)
+        SKPathBuilder underfillPath,
+        SKPathBuilder linePath)
     {
         if (values.Length == 0) return;
         if (values.Length == 1)
@@ -414,9 +419,10 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
                 size - borderWidthY);
             float innerCornerRadiusX = Math.Max(val1: 0, cornerRadius - borderWidthX);
             float innerCornerRadiusY = Math.Max(val1: 0, cornerRadius - borderWidthY);
-            using SKPath borderPath = new() { FillType = SKPathFillType.EvenOdd };
-            borderPath.AddRoundRect(outerBounds, cornerRadius, cornerRadius);
-            borderPath.AddRoundRect(innerBounds, innerCornerRadiusX, innerCornerRadiusY);
+            using SKPathBuilder borderBuilder = new() { FillType = SKPathFillType.EvenOdd };
+            borderBuilder.AddRoundRect(outerBounds, cornerRadius, cornerRadius);
+            borderBuilder.AddRoundRect(innerBounds, innerCornerRadiusX, innerCornerRadiusY);
+            using SKPath borderPath = borderBuilder.Detach();
             using (SKPaint topAndLeftBorderPaint = new()
             {
                 Color = TopAndLeftBorderColor,
@@ -428,17 +434,18 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
             }
 
             // Keep the right and bottom edges plus their adjoining corner arcs
-            using SKPath visibleBorderPath = new();
-            visibleBorderPath.AddRect(new SKRect(
+            using SKPathBuilder visibleBorderBuilder = new();
+            visibleBorderBuilder.AddRect(new SKRect(
                 left: size - cornerRadius,
                 top: 0,
                 right: size,
                 bottom: size));
-            visibleBorderPath.AddRect(new SKRect(
+            visibleBorderBuilder.AddRect(new SKRect(
                 left: 0,
                 top: size - cornerRadius,
                 right: size,
                 bottom: size));
+            using SKPath visibleBorderPath = visibleBorderBuilder.Detach();
             borderCanvas.Save();
             borderCanvas.ClipPath(
                 visibleBorderPath,

@@ -30,7 +30,7 @@ if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
 [string]$NuGetPackageRoot = Join-Path $BuildToolsRoot 'nuget'
 [string]$NativeAotInstallRoot = Join-Path $BuildToolsRoot 'VSBuildTools'
 [string]$TempRoot = Join-Path $BuildToolsRoot 'temp'
-[string]$RequiredDotNetMajorVersion = '10'
+[string]$RequiredDotNetMajorVersion = '11'
 [string]$RuntimeIdentifier = 'win-x64'
 [string]$BuildTypeDebug = 'Debug'
 [string]$BuildTypeNativeAot = 'NativeAot'

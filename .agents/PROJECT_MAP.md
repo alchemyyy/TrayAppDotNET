@@ -398,7 +398,7 @@
     (`tools/unlock_trayappdotnet_build_outputs.ps1`; a warning names a missing script)
   - App csproj files keep only what is particular to the app (usings, extra packages and resources, Fan's vendored
     references, Task Manager's native kill helper)
-- SDK pin: `global.json` (.NET 10 SDK, `rollForward: latestFeature`); workflows install it with `actions/setup-dotnet`
+- SDK pin: `global.json` (.NET 11 SDK, `rollForward: latestFeature`); workflows install it with `actions/setup-dotnet`
 - App catalog, the one list of apps: `TrayAppDotNET.Apps.props` (MSBuild items). Building Common rewrites the
   generated `apps.json` at the repo root, which `publish.py`, the workflows, the version endpoint updater and
   `tools/tadn_portable_build_script.ps1` read. Adding an app: add the item, build Common, add a `<slug>-debug.yml`

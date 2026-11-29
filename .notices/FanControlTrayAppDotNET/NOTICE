@@ -75,16 +75,10 @@ Mono.Posix.NETStandard, 1.0.0
   Source: https://github.com/mono/mono/tree/b9fb4d885725514cacb8b7732cac6f8b3fa83645/mcs/class/Mono.Posix
   Notice: .notices/FanControlTrayAppDotNET/Mono-LICENSE.txt
 
-System.IO.FileSystem.AccessControl, 5.0.0
+System.IO.Ports, 11.0.0
   Copyright (c) Microsoft Corporation and .NET Foundation contributors.
   License: MIT.
-  Source: https://github.com/dotnet/runtime/tree/cf258a14b70ad9069470a108f13765e0e5988f51
-  Notice: .notices/dotnet-runtime-MIT.txt
-
-System.IO.Ports, 10.0.9
-  Copyright (c) Microsoft Corporation and .NET Foundation contributors.
-  License: MIT.
-  Source: https://github.com/dotnet/dotnet/tree/901ca941248413c79832d2fdbd709da0c4386353
+  Source: https://github.com/dotnet/dotnet/tree/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f
   Notice: .notices/dotnet-runtime-MIT.txt
 
 PawnIO modules included by LibreHardwareMonitor

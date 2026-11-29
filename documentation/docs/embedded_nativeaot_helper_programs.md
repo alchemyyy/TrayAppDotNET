@@ -219,11 +219,11 @@ The Task Manager implementation is split across:
 - `TaskManagerTrayAppDotNET/src/Services/ElevatedKillHelperClient.cs`
 - `TaskManagerTrayAppDotNET/src/Services/ProcessTerminationService.cs`
 
-The underlying NativeAOT pattern is demonstrated by the pinned .NET 10
-[CustomMain project](https://github.com/dotnet/runtime/blob/v10.0.9/src/tests/nativeaot/CustomMain/CustomMain.csproj)
-and [native `wmain`](https://github.com/dotnet/runtime/blob/v10.0.9/src/tests/nativeaot/CustomMain/CustomMainNative.cpp).
+The underlying NativeAOT pattern is demonstrated by the pinned .NET 11
+[CustomMain project](https://github.com/dotnet/runtime/blob/v11.0.0/src/tests/nativeaot/CustomMain/CustomMain.csproj)
+and [native `wmain`](https://github.com/dotnet/runtime/blob/v11.0.0/src/tests/nativeaot/CustomMain/CustomMainNative.cpp).
 The initialization boundary can be followed through the
-[NativeAOT bootstrapper](https://github.com/dotnet/runtime/blob/v10.0.9/src/coreclr/nativeaot/Bootstrap/main.cpp)
-and [managed transition implementation](https://github.com/dotnet/runtime/blob/v10.0.9/src/coreclr/nativeaot/Runtime/thread.cpp).
+[NativeAOT bootstrapper](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/nativeaot/Bootstrap/main.cpp)
+and [managed transition implementation](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/nativeaot/Runtime/thread.cpp).
 See Microsoft's [NativeAOT native-library documentation](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/interop)
 for `NativeLibrary` linker inputs.
