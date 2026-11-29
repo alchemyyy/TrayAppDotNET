@@ -2292,7 +2292,6 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
 
             PointerEntered += OnPointerEntered;
             PointerExited += OnPointerExited;
-            TrayAppDotNETToolTip.SetTip(this, tip: L(nameof(AppStrings.Perf_DeviceColumn_ReorderTip)));
             UpdateSurface();
         }
 

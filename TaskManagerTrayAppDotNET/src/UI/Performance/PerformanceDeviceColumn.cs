@@ -1,3 +1,4 @@
+using static TaskManagerTrayAppDotNET.UI.Performance.PerformanceText;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -196,6 +197,8 @@ internal sealed class PerformanceDeviceColumn : StackPanel, IDisposable
         _rows.AddRange(nextRows);
         foreach (RowEntry row in _rows)
             Children.Add(row.Host);
+
+        ShowReorderTipOnTopRow();
     }
 
     /// <summary>Removes all current rows and releases their gesture handlers.</summary>
@@ -456,8 +459,17 @@ internal sealed class PerformanceDeviceColumn : StackPanel, IDisposable
         _rows.AddRange(reordered);
         Children.RemoveAt(sourceIndex);
         Children.Insert(targetIndex, movedRow.Host);
+        ShowReorderTipOnTopRow();
         movedRow.Host.Focus();
         _orderChanged(CreateStableIDSnapshot());
+    }
+
+    /// <summary>Shows the reorder tip on the top row only, since its gestures work on every row.</summary>
+    private void ShowReorderTipOnTopRow()
+    {
+        string reorderTip = L(nameof(AppStrings.Perf_DeviceColumn_ReorderTip));
+        for (int rowIndex = 0; rowIndex < _rows.Count; rowIndex++)
+            TrayAppDotNETToolTip.SetTip(_rows[rowIndex].Host, rowIndex == 0 ? reorderTip : null);
     }
 
     private string[] CreateStableIDSnapshot()
