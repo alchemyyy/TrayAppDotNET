@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace TaskManagerTrayAppDotNET.UI;
 
 internal enum TaskManagerTableAlignment : byte
@@ -65,9 +67,10 @@ internal readonly record struct TaskManagerTableSortValue : IComparable<TaskMana
         {
             return Kind switch
             {
-                TaskManagerTableSortValueKind.Text => StringComparer.CurrentCultureIgnoreCase.Compare(
+                TaskManagerTableSortValueKind.Text => CultureInfo.CurrentCulture.CompareInfo.Compare(
                     Text,
-                    other.Text),
+                    other.Text,
+                    CompareOptions.IgnoreCase),
                 TaskManagerTableSortValueKind.Signed => Signed.CompareTo(other.Signed),
                 TaskManagerTableSortValueKind.Unsigned => Unsigned.CompareTo(other.Unsigned),
                 TaskManagerTableSortValueKind.Decimal => Decimal.CompareTo(other.Decimal),
@@ -236,17 +239,46 @@ internal static class TaskManagerTableProjection
         SearchValueResolver<TaskManagerTableRow> resolveSearchValue)
     {
         ArgumentNullException.ThrowIfNull(sourceRows);
+        List<TaskManagerTableRow> projectedRows = new(sourceRows.Count);
+        Build(
+            sourceRows,
+            columnCount,
+            sortColumnIndex,
+            sortDescending,
+            collapsedGroupKeys,
+            filterQuery,
+            resolveSearchValue,
+            new TaskManagerTableProjectionBuffer(),
+            projectedRows);
+        return projectedRows;
+    }
+
+    /// <summary>Builds the projection into <paramref name="projectedRows"/> using reusable working storage.</summary>
+    internal static void Build(
+        IReadOnlyList<TaskManagerTableRow> sourceRows,
+        int columnCount,
+        int sortColumnIndex,
+        bool sortDescending,
+        IReadOnlySet<string> collapsedGroupKeys,
+        SearchQuery filterQuery,
+        SearchValueResolver<TaskManagerTableRow> resolveSearchValue,
+        TaskManagerTableProjectionBuffer buffer,
+        List<TaskManagerTableRow> projectedRows)
+    {
+        ArgumentNullException.ThrowIfNull(sourceRows);
         ArgumentNullException.ThrowIfNull(collapsedGroupKeys);
         ArgumentNullException.ThrowIfNull(filterQuery);
         ArgumentNullException.ThrowIfNull(resolveSearchValue);
+        ArgumentNullException.ThrowIfNull(buffer);
+        ArgumentNullException.ThrowIfNull(projectedRows);
         if (columnCount <= 0) throw new ArgumentOutOfRangeException(nameof(columnCount));
         if ((uint)sortColumnIndex >= (uint)columnCount)
             throw new ArgumentOutOfRangeException(nameof(sortColumnIndex));
 
-        Dictionary<string, List<TaskManagerTableRow>> childrenByParent = new(
-            StringComparer.Ordinal);
-        List<TaskManagerTableRow> rootRows = [];
-        HashSet<string> rowKeys = new(StringComparer.Ordinal);
+        buffer.Reset();
+        Dictionary<string, List<TaskManagerTableRow>> childrenByParent = buffer.ChildrenByParent;
+        List<TaskManagerTableRow> rootRows = buffer.RootRows;
+        HashSet<string> rowKeys = buffer.RowKeys;
         for (int rowIndex = 0; rowIndex < sourceRows.Count; rowIndex++)
         {
             TaskManagerTableRow row = sourceRows[rowIndex];
@@ -259,26 +291,20 @@ internal static class TaskManagerTableProjection
 
             if (!childrenByParent.TryGetValue(row.ParentKey, out List<TaskManagerTableRow>? children))
             {
-                children = [];
+                children = buffer.RentChildList();
                 childrenByParent.Add(row.ParentKey, children);
             }
 
             children.Add(row);
         }
 
-        Comparison<TaskManagerTableRow> comparison = (left, right) =>
-        {
-            int valueComparison = left.Cells[sortColumnIndex].SortValue.CompareTo(
-                right.Cells[sortColumnIndex].SortValue);
-            if (valueComparison == 0)
-                valueComparison = StringComparer.CurrentCultureIgnoreCase.Compare(left.Key, right.Key);
-            return sortDescending ? -valueComparison : valueComparison;
-        };
+        Comparison<TaskManagerTableRow> comparison = buffer.SetSort(sortColumnIndex, sortDescending);
         rootRows.Sort(comparison);
         foreach (List<TaskManagerTableRow> children in childrenByParent.Values)
             children.Sort(comparison);
 
-        List<TaskManagerTableRow> projectedRows = new(sourceRows.Count);
+        projectedRows.Clear();
+        projectedRows.EnsureCapacity(sourceRows.Count);
         for (int rootIndex = 0; rootIndex < rootRows.Count; rootIndex++)
         {
             TaskManagerTableRow root = rootRows[rootIndex];
@@ -307,7 +333,7 @@ internal static class TaskManagerTableProjection
             }
         }
 
-        return projectedRows;
+        buffer.Reset();
     }
 
     private static void ValidateRow(
@@ -326,5 +352,66 @@ internal static class TaskManagerTableProjection
                 $"Table row '{row.Key}' has {row.Cells?.Length ?? 0} cells; expected {columnCount}.",
                 nameof(row));
         }
+    }
+}
+
+/// <summary>Holds the working collections one table reuses across repeated projections.</summary>
+internal sealed class TaskManagerTableProjectionBuffer
+{
+    private readonly List<List<TaskManagerTableRow>> _spareChildLists = [];
+    private readonly Comparison<TaskManagerTableRow> _comparison;
+    private int _sortColumnIndex;
+    private bool _sortDescending;
+
+    public TaskManagerTableProjectionBuffer() => _comparison = Compare;
+
+    internal Dictionary<string, List<TaskManagerTableRow>> ChildrenByParent { get; } = new(StringComparer.Ordinal);
+    internal List<TaskManagerTableRow> RootRows { get; } = [];
+    internal HashSet<string> RowKeys { get; } = new(StringComparer.Ordinal);
+
+    internal List<TaskManagerTableRow> RentChildList()
+    {
+        int lastIndex = _spareChildLists.Count - 1;
+        if (lastIndex < 0) return [];
+
+        List<TaskManagerTableRow> children = _spareChildLists[lastIndex];
+        _spareChildLists.RemoveAt(lastIndex);
+        return children;
+    }
+
+    internal Comparison<TaskManagerTableRow> SetSort(int sortColumnIndex, bool sortDescending)
+    {
+        _sortColumnIndex = sortColumnIndex;
+        _sortDescending = sortDescending;
+        return _comparison;
+    }
+
+    /// <summary>Returns child lists for reuse and releases every row reference.</summary>
+    internal void Reset()
+    {
+        foreach (List<TaskManagerTableRow> children in ChildrenByParent.Values)
+        {
+            children.Clear();
+            _spareChildLists.Add(children);
+        }
+
+        ChildrenByParent.Clear();
+        RootRows.Clear();
+        RowKeys.Clear();
+    }
+
+    private int Compare(TaskManagerTableRow left, TaskManagerTableRow right)
+    {
+        int valueComparison = left.Cells[_sortColumnIndex].SortValue.CompareTo(
+            right.Cells[_sortColumnIndex].SortValue);
+        if (valueComparison == 0)
+        {
+            valueComparison = CultureInfo.CurrentCulture.CompareInfo.Compare(
+                left.Key,
+                right.Key,
+                CompareOptions.IgnoreCase);
+        }
+
+        return _sortDescending ? -valueComparison : valueComparison;
     }
 }

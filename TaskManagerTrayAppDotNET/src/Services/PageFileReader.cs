@@ -4,8 +4,8 @@ namespace TaskManagerTrayAppDotNET.Services;
 
 /// <summary>Reads every page file's size and use from <c>SystemPageFileInformationEx</c>.</summary>
 /// <remarks>
-/// One small kernel query per sample that needs no administrator rights. Sizes come back in pages. Paths are reused
-/// between samples so an unchanged page file set allocates only the result array.
+/// One small kernel query per sample that needs no administrator rights. Sizes come back in pages. An unchanged page
+/// file set returns the previous array, and unchanged paths and entries are reused when sizes change.
 /// </remarks>
 internal sealed unsafe class PageFileReader
 {
@@ -43,37 +43,82 @@ internal sealed unsafe class PageFileReader
         if (length < sizeof(SYSTEM_PAGEFILE_INFORMATION_EX)) return [];
 
         ulong pageSize = (ulong)Environment.SystemPageSize;
-        List<PageFileSnapshot> pageFiles = [];
-        int offset = 0;
-        while (offset + sizeof(SYSTEM_PAGEFILE_INFORMATION_EX) <= length)
+        int count = 0;
+        bool unchanged = true;
+        for (int offset = 0; TryReadEntry(buffer, length, ref offset, out SYSTEM_PAGEFILE_INFORMATION_EX* entry);)
         {
-            SYSTEM_PAGEFILE_INFORMATION_EX* entry = (SYSTEM_PAGEFILE_INFORMATION_EX*)(buffer + offset);
-            ReadOnlySpan<char> nativePath = entry->PageFileName.Buffer == IntPtr.Zero
-                ? []
-                : new ReadOnlySpan<char>((char*)entry->PageFileName.Buffer, entry->PageFileName.Length / 2);
-            string path = ReusePath(nativePath);
-            pageFiles.Add(new PageFileSnapshot(
-                path,
-                GetDriveName(path),
-                entry->TotalInUse * pageSize,
-                entry->TotalSize * pageSize,
-                entry->PeakUsage * pageSize));
-            if (entry->NextEntryOffset == 0) break;
-            offset += (int)entry->NextEntryOffset;
+            unchanged = unchanged
+                        && count < _previous.Length
+                        && Matches(_previous[count], entry, pageSize);
+            count++;
         }
 
-        return [.. pageFiles];
+        if (unchanged && count == _previous.Length) return _previous;
+
+        PageFileSnapshot[] pageFiles = new PageFileSnapshot[count];
+        int index = 0;
+        for (int offset = 0; TryReadEntry(buffer, length, ref offset, out SYSTEM_PAGEFILE_INFORMATION_EX* entry);)
+            pageFiles[index++] = CreateSnapshot(entry, pageSize);
+        return pageFiles;
     }
 
-    private string ReusePath(ReadOnlySpan<char> nativePath)
+    /// <summary>Reads the entry at <paramref name="offset"/> and advances it; -1 marks the end of the list.</summary>
+    private static bool TryReadEntry(
+        byte* buffer,
+        int length,
+        ref int offset,
+        out SYSTEM_PAGEFILE_INFORMATION_EX* entry)
     {
-        ReadOnlySpan<char> path = nativePath.StartsWith(@"\??\") ? nativePath[4..] : nativePath;
-        for (int index = 0; index < _previous.Length; index++)
+        if (offset < 0 || offset + sizeof(SYSTEM_PAGEFILE_INFORMATION_EX) > length)
         {
-            if (path.SequenceEqual(_previous[index].Path)) return _previous[index].Path;
+            entry = null;
+            return false;
         }
 
-        return new string(path);
+        entry = (SYSTEM_PAGEFILE_INFORMATION_EX*)(buffer + offset);
+        offset = entry->NextEntryOffset == 0 ? -1 : offset + (int)entry->NextEntryOffset;
+        return true;
+    }
+
+    private PageFileSnapshot CreateSnapshot(SYSTEM_PAGEFILE_INFORMATION_EX* entry, ulong pageSize)
+    {
+        ReadOnlySpan<char> path = ReadPath(entry);
+        for (int index = 0; index < _previous.Length; index++)
+        {
+            PageFileSnapshot previous = _previous[index];
+            if (!path.SequenceEqual(previous.Path)) continue;
+
+            return Matches(previous, entry, pageSize)
+                ? previous
+                : previous with
+                {
+                    InUseBytes = entry->TotalInUse * pageSize,
+                    SizeBytes = entry->TotalSize * pageSize,
+                    PeakInUseBytes = entry->PeakUsage * pageSize
+                };
+        }
+
+        string newPath = new(path);
+        return new PageFileSnapshot(
+            newPath,
+            GetDriveName(newPath),
+            entry->TotalInUse * pageSize,
+            entry->TotalSize * pageSize,
+            entry->PeakUsage * pageSize);
+    }
+
+    private static bool Matches(PageFileSnapshot previous, SYSTEM_PAGEFILE_INFORMATION_EX* entry, ulong pageSize) =>
+        previous.InUseBytes == entry->TotalInUse * pageSize
+        && previous.SizeBytes == entry->TotalSize * pageSize
+        && previous.PeakInUseBytes == entry->PeakUsage * pageSize
+        && ReadPath(entry).SequenceEqual(previous.Path);
+
+    private static ReadOnlySpan<char> ReadPath(SYSTEM_PAGEFILE_INFORMATION_EX* entry)
+    {
+        ReadOnlySpan<char> nativePath = entry->PageFileName.Buffer == IntPtr.Zero
+            ? []
+            : new ReadOnlySpan<char>((char*)entry->PageFileName.Buffer, entry->PageFileName.Length / 2);
+        return nativePath.StartsWith(@"\??\") ? nativePath[4..] : nativePath;
     }
 
     /// <summary>Returns the drive letter a page file path starts with, or the whole path without one.</summary>

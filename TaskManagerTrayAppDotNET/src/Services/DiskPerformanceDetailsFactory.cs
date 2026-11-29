@@ -13,52 +13,92 @@ internal static class DiskPerformanceDetailsFactory
     {
         ArgumentNullException.ThrowIfNull(performance);
 
-        bool hasMatchingMetadata = metadata.HasDeviceData
-                                   && performance.SortKey >= 0
-                                   && metadata.PhysicalDiskNumber == (uint)performance.SortKey;
-        bool hasPerformanceSample = performance.HasPerformanceSample;
-        double readBytesPerSecond = hasPerformanceSample
-            ? NormalizeNonnegative(performance.ReadBytesPerSecond)
-            : 0;
-        double writeBytesPerSecond = hasPerformanceSample
-            ? NormalizeNonnegative(performance.WriteBytesPerSecond)
-            : 0;
-        double transferBytesPerSecond = SaturatingAdd(
-            readBytesPerSecond,
-            writeBytesPerSecond);
-
-        string volumeNames = hasMatchingMetadata
-                             && !string.IsNullOrWhiteSpace(metadata.VolumeNames)
-            ? metadata.VolumeNames
-            : performance.VolumeNames;
-        ulong formattedCapacityBytes = hasMatchingMetadata && metadata.HasVolumeData
-            ? metadata.FormattedCapacityBytes
-            : performance.FormattedCapacityBytes;
-        DiskMediaKind mediaKind = hasMatchingMetadata
-            ? metadata.MediaKind
-            : DiskMediaKind.Unknown;
-
-        return new DiskPerformanceDetailsSnapshot(
+        return Create(
             performance.DeviceID,
             performance.SortKey,
             performance.Name,
-            volumeNames,
-            FormatDeviceType(mediaKind, performance.DeviceType),
-            hasPerformanceSample,
-            hasPerformanceSample ? NormalizePercent(performance.ActiveTimePercent) : 0,
-            transferBytesPerSecond,
-            readBytesPerSecond,
-            writeBytesPerSecond,
-            hasPerformanceSample
-                ? NormalizeNonnegative(performance.AverageResponseTimeMilliseconds)
-                : 0,
+            performance.VolumeNames,
+            FormatDeviceType(GetMatchingMediaKind(performance.SortKey, metadata), performance.DeviceType),
+            performance.HasPerformanceSample,
+            performance.ActiveTimePercent,
+            performance.ReadBytesPerSecond,
+            performance.WriteBytesPerSecond,
+            performance.AverageResponseTimeMilliseconds,
             performance.CapacityBytes,
-            formattedCapacityBytes,
+            performance.FormattedCapacityBytes,
+            metadata);
+    }
+
+    /// <summary>
+    /// Creates the details from one disk's sampled values before its snapshot exists. <paramref name="deviceType"/>
+    /// is already formatted by <see cref="FormatDeviceType"/>.
+    /// </summary>
+    internal static DiskPerformanceDetailsSnapshot Create(
+        string deviceID,
+        int physicalDiskNumber,
+        string model,
+        string volumeNames,
+        string deviceType,
+        bool hasPerformanceSample,
+        double activeTimePercent,
+        double readBytesPerSecond,
+        double writeBytesPerSecond,
+        double averageResponseTimeMilliseconds,
+        ulong capacityBytes,
+        ulong formattedCapacityBytes,
+        DiskDeviceMetadataSnapshot metadata)
+    {
+        bool hasMatchingMetadata = HasMatchingMetadata(physicalDiskNumber, metadata);
+        double normalizedReadBytesPerSecond = hasPerformanceSample
+            ? NormalizeNonnegative(readBytesPerSecond)
+            : 0;
+        double normalizedWriteBytesPerSecond = hasPerformanceSample
+            ? NormalizeNonnegative(writeBytesPerSecond)
+            : 0;
+        double transferBytesPerSecond = SaturatingAdd(
+            normalizedReadBytesPerSecond,
+            normalizedWriteBytesPerSecond);
+
+        string detailVolumeNames = hasMatchingMetadata
+                                   && !string.IsNullOrWhiteSpace(metadata.VolumeNames)
+            ? metadata.VolumeNames
+            : volumeNames;
+        ulong detailFormattedCapacityBytes = hasMatchingMetadata && metadata.HasVolumeData
+            ? metadata.FormattedCapacityBytes
+            : formattedCapacityBytes;
+
+        return new DiskPerformanceDetailsSnapshot(
+            deviceID,
+            physicalDiskNumber,
+            model,
+            detailVolumeNames,
+            deviceType,
+            hasPerformanceSample,
+            hasPerformanceSample ? NormalizePercent(activeTimePercent) : 0,
+            transferBytesPerSecond,
+            normalizedReadBytesPerSecond,
+            normalizedWriteBytesPerSecond,
+            hasPerformanceSample
+                ? NormalizeNonnegative(averageResponseTimeMilliseconds)
+                : 0,
+            capacityBytes,
+            detailFormattedCapacityBytes,
             hasMatchingMetadata && metadata.HasSystemDiskData,
             hasMatchingMetadata && metadata.IsSystemDisk,
             hasMatchingMetadata && metadata.HasPageFileData,
             hasMatchingMetadata && metadata.HasPageFile);
     }
+
+    /// <summary>The metadata's media kind when it describes this disk; unknown otherwise.</summary>
+    internal static DiskMediaKind GetMatchingMediaKind(int physicalDiskNumber, DiskDeviceMetadataSnapshot metadata) =>
+        HasMatchingMetadata(physicalDiskNumber, metadata)
+            ? metadata.MediaKind
+            : DiskMediaKind.Unknown;
+
+    private static bool HasMatchingMetadata(int physicalDiskNumber, DiskDeviceMetadataSnapshot metadata) =>
+        metadata.HasDeviceData
+        && physicalDiskNumber >= 0
+        && metadata.PhysicalDiskNumber == (uint)physicalDiskNumber;
 
     /// <summary>Combines the media behavior and storage bus into Task Manager's type form.</summary>
     internal static string FormatDeviceType(DiskMediaKind mediaKind, string busType)

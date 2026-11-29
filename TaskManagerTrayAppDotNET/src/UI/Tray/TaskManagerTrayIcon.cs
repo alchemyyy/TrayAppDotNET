@@ -61,6 +61,49 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
     private static readonly SKColor TopAndLeftBorderColor = new(red: 100, green: 100, blue: 100);
     private static readonly SKColor RightAndBottomBorderColor = new(red: 185, green: 185, blue: 185);
 
+    private static readonly SKColor[] TopRightCornerColors = [TopAndLeftBorderColor, RightAndBottomBorderColor];
+    private static readonly SKColor[] BottomLeftCornerColors = [RightAndBottomBorderColor, TopAndLeftBorderColor];
+
+    // Drawing only reads these paints, so every render shares them
+    private static readonly SKPaint BackgroundPaint = new()
+    {
+        Color = BackgroundColor,
+        IsAntialias = true,
+        Style = SKPaintStyle.Fill
+    };
+
+    private static readonly SKPaint CPUGraphLinePaint = CreateGraphLinePaint(CPUGraphLineColor);
+    private static readonly SKPaint CPUHighestCoreGraphLinePaint = CreateGraphLinePaint(CPUHighestCoreGraphLineColor);
+    private static readonly SKPaint CPUUnderfillPaint = CreateUnderfillPaint(CPUGraphLineColor);
+    private static readonly SKPaint CPUHighestCoreUnderfillPaint = CreateUnderfillPaint(CPUHighestCoreGraphLineColor);
+
+    private static readonly SKPaint GridPaint = new()
+    {
+        Color = GridColor,
+        IsAntialias = true,
+        StrokeWidth = GridLineThickness,
+        Style = SKPaintStyle.Stroke
+    };
+
+    private static readonly SKPaint TopAndLeftBorderPaint = new()
+    {
+        Color = TopAndLeftBorderColor,
+        IsAntialias = true,
+        Style = SKPaintStyle.Fill
+    };
+
+    private static readonly SKPaint RightAndBottomBorderPaint = new()
+    {
+        BlendMode = SKBlendMode.SrcATop,
+        Color = RightAndBottomBorderColor,
+        IsAntialias = true,
+        Style = SKPaintStyle.Fill
+    };
+
+    // Layers that depend only on the icon size, built once per taskbar icon size; drawing only reads them
+    private static readonly Lock SizeLayersGate = new();
+    private static readonly Dictionary<int, SizeLayers> SizeLayersBySize = [];
+
     private readonly TimedSystemPerformanceSample[] _history = new TimedSystemPerformanceSample[HistoryCapacity];
     private int _historyStart;
     private int _historyCount;
@@ -175,19 +218,11 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
         float borderWidth = Math.Max(val1: 1.0f, size / 14.0f);
         float cornerRadius = Math.Max(val1: borderWidth * 2, size * CornerRadiusScale);
         SKRect surfaceBounds = new(left: 0, top: 0, right: size, bottom: size);
-        using (SKPaint backgroundPaint = new()
-        {
-            Color = BackgroundColor,
-            IsAntialias = true,
-            Style = SKPaintStyle.Fill
-        })
-        {
-            canvas.DrawRoundRect(
-                surfaceBounds,
-                cornerRadius,
-                cornerRadius,
-                backgroundPaint);
-        }
+        canvas.DrawRoundRect(
+            surfaceBounds,
+            cornerRadius,
+            cornerRadius,
+            BackgroundPaint);
 
         SKRect graphBounds = new(
             borderWidth,
@@ -196,18 +231,40 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
             size - borderWidth);
         float graphCornerRadius = Math.Max(val1: 0, cornerRadius - borderWidth);
 
+        SizeLayers sizeLayers = GetSizeLayers(size, graphBounds, graphCornerRadius, borderWidth, cornerRadius);
         canvas.Save();
-        using SKPathBuilder graphClipBuilder = new();
-        graphClipBuilder.AddRoundRect(
-            graphBounds,
-            graphCornerRadius,
-            graphCornerRadius);
-        using SKPath graphClipPath = graphClipBuilder.Detach();
-        canvas.ClipPath(graphClipPath, SKClipOperation.Intersect, antialias: true);
+        canvas.ClipPath(sizeLayers.GraphClipPath, SKClipOperation.Intersect, antialias: true);
         DrawGraph(canvas, graphBounds, input);
         canvas.Restore();
         canvas.Restore();
-        DrawBorder(canvas, size, borderWidth, cornerRadius);
+        canvas.DrawImage(
+            sizeLayers.BorderImage,
+            new SKRect(left: 0, top: 0, right: size, bottom: size),
+            new SKSamplingOptions(SKCubicResampler.Mitchell));
+    }
+
+    private static SizeLayers GetSizeLayers(
+        int size,
+        SKRect graphBounds,
+        float graphCornerRadius,
+        float borderWidth,
+        float cornerRadius)
+    {
+        lock (SizeLayersGate)
+        {
+            if (SizeLayersBySize.TryGetValue(size, out SizeLayers? sizeLayers)) return sizeLayers;
+
+            using SKPathBuilder graphClipBuilder = new();
+            graphClipBuilder.AddRoundRect(
+                graphBounds,
+                graphCornerRadius,
+                graphCornerRadius);
+            sizeLayers = new SizeLayers(
+                graphClipBuilder.Detach(),
+                CreateBorderImage(size, borderWidth, cornerRadius));
+            SizeLayersBySize.Add(size, sizeLayers);
+            return sizeLayers;
+        }
     }
 
     private static void DrawGraph(
@@ -241,21 +298,10 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
         using SKPath underfillPath = underfillBuilder.Detach();
         using SKPath linePath = lineBuilder.Detach();
 
-        SKColor lineColor = GetGraphLineColor(input.DataSource);
-        using (SKPaint underfillPaint = new()
-        {
-            Color = CreateUnderfillColor(lineColor),
-            IsAntialias = true,
-            Style = SKPaintStyle.Fill
-        })
-        {
-            canvas.DrawPath(underfillPath, underfillPaint);
-        }
-
+        canvas.DrawPath(underfillPath, GetUnderfillPaint(input.DataSource));
         DrawGrid(canvas, graphBounds);
         DrawCPUHighestCoreMarqueeLine(canvas, graphBounds, input);
-        using SKPaint linePaint = CreateGraphLinePaint(lineColor);
-        canvas.DrawPath(linePath, linePaint);
+        canvas.DrawPath(linePath, GetGraphLinePaint(input.DataSource));
     }
 
     /// <summary>Draws highest-core utilization behind the overall CPU marquee trace.</summary>
@@ -277,8 +323,7 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
             unusedUnderfillBuilder,
             lineBuilder);
         using SKPath linePath = lineBuilder.Detach();
-        using SKPaint linePaint = CreateGraphLinePaint(CPUHighestCoreGraphLineColor);
-        canvas.DrawPath(linePath, linePaint);
+        canvas.DrawPath(linePath, CPUHighestCoreGraphLinePaint);
     }
 
     private static void BuildCurrentGraphPaths(
@@ -317,7 +362,11 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
         }
 
         double[] timeFractions = input.TimeFractions;
-        double[] placedFractions = (double[])timeFractions.Clone();
+        Span<double> placedFractions = timeFractions.Length <= HistoryCapacity
+            ? stackalloc double[HistoryCapacity]
+            : new double[timeFractions.Length];
+        placedFractions = placedFractions[..timeFractions.Length];
+        timeFractions.CopyTo(placedFractions);
         double firstValue = values[0];
         if (placedFractions[0] < 0)
         {
@@ -327,7 +376,10 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
             placedFractions[0] = 0;
         }
 
-        double[] samplePositions = TaskManagerTrayGraphSampler.CreateSamplePositions(placedFractions);
+        Span<double> samplePositions = timeFractions.Length <= HistoryCapacity
+            ? stackalloc double[HistoryCapacity]
+            : new double[timeFractions.Length];
+        TaskManagerTrayGraphSampler.CreateSamplePositions(placedFractions, samplePositions);
         bool isFigureOpen = false;
         SKPoint previousPoint = MarqueePoint(graphBounds, samplePositions[0], firstValue);
         for (int sampleIndex = 1; sampleIndex < values.Length; sampleIndex++)
@@ -367,25 +419,17 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
 
     private static void DrawGrid(SKCanvas canvas, SKRect graphBounds)
     {
-        using SKPaint gridPaint = new()
-        {
-            Color = GridColor,
-            IsAntialias = true,
-            StrokeWidth = GridLineThickness,
-            Style = SKPaintStyle.Stroke
-        };
         for (int gridIndex = 1; gridIndex < 4; gridIndex++)
         {
             float fraction = gridIndex / 4.0f;
             float gridX = graphBounds.Left + fraction * graphBounds.Width;
             float gridY = graphBounds.Top + fraction * graphBounds.Height;
-            canvas.DrawLine(gridX, graphBounds.Top, gridX, graphBounds.Bottom, gridPaint);
-            canvas.DrawLine(graphBounds.Left, gridY, graphBounds.Right, gridY, gridPaint);
+            canvas.DrawLine(gridX, graphBounds.Top, gridX, graphBounds.Bottom, GridPaint);
+            canvas.DrawLine(graphBounds.Left, gridY, graphBounds.Right, gridY, GridPaint);
         }
     }
 
-    private static void DrawBorder(
-        SKCanvas canvas,
+    private static SKImage CreateBorderImage(
         int size,
         float borderWidth,
         float cornerRadius)
@@ -423,15 +467,7 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
             borderBuilder.AddRoundRect(outerBounds, cornerRadius, cornerRadius);
             borderBuilder.AddRoundRect(innerBounds, innerCornerRadiusX, innerCornerRadiusY);
             using SKPath borderPath = borderBuilder.Detach();
-            using (SKPaint topAndLeftBorderPaint = new()
-            {
-                Color = TopAndLeftBorderColor,
-                IsAntialias = true,
-                Style = SKPaintStyle.Fill
-            })
-            {
-                borderCanvas.DrawPath(borderPath, topAndLeftBorderPaint);
-            }
+            borderCanvas.DrawPath(borderPath, TopAndLeftBorderPaint);
 
             // Keep the right and bottom edges plus their adjoining corner arcs
             using SKPathBuilder visibleBorderBuilder = new();
@@ -451,14 +487,7 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
                 visibleBorderPath,
                 SKClipOperation.Intersect,
                 antialias: false);
-            using SKPaint rightAndBottomBorderPaint = new()
-            {
-                BlendMode = SKBlendMode.SrcATop,
-                Color = RightAndBottomBorderColor,
-                IsAntialias = true,
-                Style = SKPaintStyle.Fill
-            };
-            borderCanvas.DrawPaint(rightAndBottomBorderPaint);
+            borderCanvas.DrawPaint(RightAndBottomBorderPaint);
             borderCanvas.Restore();
 
             DrawBorderCornerBlend(
@@ -467,23 +496,17 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
                 new SKPoint(size - cornerRadius, cornerRadius),
                 startAngle: 270,
                 endAngle: 360,
-                TopAndLeftBorderColor,
-                RightAndBottomBorderColor);
+                TopRightCornerColors);
             DrawBorderCornerBlend(
                 borderCanvas,
                 new SKRect(0, size - cornerRadius, cornerRadius, size),
                 new SKPoint(cornerRadius, size - cornerRadius),
                 startAngle: 90,
                 endAngle: 180,
-                RightAndBottomBorderColor,
-                TopAndLeftBorderColor);
+                BottomLeftCornerColors);
         }
 
-        using SKImage borderImage = SKImage.FromBitmap(bitmap);
-        canvas.DrawImage(
-            borderImage,
-            new SKRect(left: 0, top: 0, right: size, bottom: size),
-            new SKSamplingOptions(SKCubicResampler.Mitchell));
+        return SKImage.FromBitmap(bitmap);
     }
 
     /// <summary>Blends border colors around a corner without changing the border's alpha coverage.</summary>
@@ -493,14 +516,13 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
         SKPoint cornerCenter,
         float startAngle,
         float endAngle,
-        SKColor startColor,
-        SKColor endColor)
+        SKColor[] colors)
     {
         canvas.Save();
         canvas.ClipRect(cornerBounds, SKClipOperation.Intersect, antialias: false);
         using SKShader cornerShader = SKShader.CreateSweepGradient(
             cornerCenter,
-            [startColor, endColor],
+            colors,
             SKShaderTileMode.Clamp,
             startAngle,
             endAngle);
@@ -527,12 +549,28 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
             Style = SKPaintStyle.Stroke
         };
 
-    private static SKColor GetGraphLineColor(TrayGraphDataSource dataSource) =>
+    private static SKPaint CreateUnderfillPaint(SKColor lineColor) =>
+        new()
+        {
+            Color = CreateUnderfillColor(lineColor),
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill
+        };
+
+    private static SKPaint GetGraphLinePaint(TrayGraphDataSource dataSource) =>
         dataSource switch
         {
-            TrayGraphDataSource.CPUHighestCore => CPUHighestCoreGraphLineColor,
-            TrayGraphDataSource.CPUAverage => CPUGraphLineColor,
-            _ => CPUGraphLineColor
+            TrayGraphDataSource.CPUHighestCore => CPUHighestCoreGraphLinePaint,
+            TrayGraphDataSource.CPUAverage => CPUGraphLinePaint,
+            _ => CPUGraphLinePaint
+        };
+
+    private static SKPaint GetUnderfillPaint(TrayGraphDataSource dataSource) =>
+        dataSource switch
+        {
+            TrayGraphDataSource.CPUHighestCore => CPUHighestCoreUnderfillPaint,
+            TrayGraphDataSource.CPUAverage => CPUUnderfillPaint,
+            _ => CPUUnderfillPaint
         };
 
     private static SKColor CreateUnderfillColor(SKColor lineColor)
@@ -556,8 +594,11 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
     private static double NormalizePercent(double value) =>
         double.IsFinite(value) ? Math.Clamp(value, min: 0, max: 100) : 0;
 
-    // Nothing to release: each render owns its bitmap and the history is managed memory
+    // Nothing to release: each render owns its bitmap, the shared paints and size layers live as long as the process,
+    // and the history is managed memory
     public void Dispose()
     {
     }
+
+    private sealed record SizeLayers(SKPath GraphClipPath, SKImage BorderImage);
 }

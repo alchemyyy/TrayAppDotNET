@@ -43,6 +43,22 @@ public sealed class PerformanceDeviceCardFormatTests
     }
 
     [Fact]
+    public void RenderKeepsThePreviousStringWhileItsTextIsUnchanged()
+    {
+        PerformanceCardLineFormat format = PerformanceCardLineFormat.Parse("{utilization}[  {temperature}]");
+        string first = format.Render(Values, description: "GPU name");
+
+        string repeated = format.Render(Values, description: "GPU name", previous: first);
+        string changed = format.Render(
+            [new(Name: "utilization", Value: "43%"), new(Name: "temperature", Value: null)],
+            description: "GPU name",
+            previous: first);
+
+        Assert.Same(first, repeated);
+        Assert.Equal(expected: "43%", changed);
+    }
+
+    [Fact]
     public void CustomizationReplacesTitleDescriptionLinesAndColor()
     {
         PerformanceDevicePresentation device = CreateGPU();

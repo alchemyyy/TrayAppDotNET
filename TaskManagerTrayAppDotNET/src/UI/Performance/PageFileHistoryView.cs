@@ -1,5 +1,6 @@
 using static TaskManagerTrayAppDotNET.UI.Performance.PerformanceText;
 using System.Globalization;
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -19,6 +20,8 @@ namespace TaskManagerTrayAppDotNET.UI.Performance;
 internal sealed class PageFileHistoryView : Grid
 {
     private const double BytesPerGibibyte = 1_073_741_824;
+    private const string GibibyteFormat = "0.0";
+    private const string LegendFormatKey = nameof(AppStrings.Perf_PageFile_LegendFormat);
 
     private readonly Dictionary<string, PageFileHistories> _histories = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _stalePaths = [];
@@ -31,10 +34,13 @@ internal sealed class PageFileHistoryView : Grid
     private readonly PerformanceHistoryGraph _graph;
     private readonly WrapPanel _legend;
     private readonly PerformanceHistory _emptyHistory;
+    private readonly Action _notifyMinimumHeightChanged;
+    private CompositeFormat? _legendFormat;
     private int _historyLengthMinutes;
     private int _sampleIntervalMilliseconds;
     private long _lastTimestamp;
     private double _minimumHeight = -1;
+    private bool _minimumHeightNotificationPending;
     private Color _accent = PerformanceDevicePresentationFactory.GetAccent(PerformanceDeviceKind.Memory);
 
     public PageFileHistoryView(
@@ -49,6 +55,7 @@ internal sealed class PageFileHistoryView : Grid
         _historyLengthMinutes = historyLengthMinutes;
         _sampleIntervalMilliseconds = sampleIntervalMilliseconds;
         _emptyHistory = CreatePercentHistory();
+        _notifyMinimumHeightChanged = NotifyMinimumHeightChanged;
         IsVisible = false;
         Margin = resources.AxamlTaskManagerPerformance.PageFileGraphMargin;
         RowDefinitions.Add(new RowDefinition(GridLength.Auto));
@@ -112,11 +119,22 @@ internal sealed class PageFileHistoryView : Grid
         {
             _minimumHeight = minimumHeight;
 
-            // The owner reacts by resizing this view's row, so let the current layout pass finish first
-            Dispatcher.UIThread.Post(() => MinimumHeightChanged?.Invoke(minimumHeight));
+            // The owner reacts by resizing this view's row, so let the current layout pass finish first. One
+            // notification carries the latest height however often it changes before the notification runs
+            if (!_minimumHeightNotificationPending)
+            {
+                _minimumHeightNotificationPending = true;
+                Dispatcher.UIThread.Post(_notifyMinimumHeightChanged);
+            }
         }
 
         return desiredSize;
+    }
+
+    private void NotifyMinimumHeightChanged()
+    {
+        _minimumHeightNotificationPending = false;
+        MinimumHeightChanged?.Invoke(_minimumHeight);
     }
 
     /// <summary>Gets whether the latest snapshot listed any page file.</summary>
@@ -199,17 +217,31 @@ internal sealed class PageFileHistoryView : Grid
         if (!HasSamePaths(pageFiles)) RebuildSeries(pageFiles);
 
         for (int pageFileIndex = 0; pageFileIndex < pageFiles.Length; pageFileIndex++)
-            _legendTexts[pageFileIndex].Text = FormatLegend(pageFiles[pageFileIndex]);
+        {
+            TextBlock legendText = _legendTexts[pageFileIndex];
+            legendText.Text = ToText(
+                AppendLegend(RentTextBuilder(), GetFormat(ref _legendFormat, LegendFormatKey), pageFiles[pageFileIndex]),
+                legendText.Text);
+        }
+
         _graph.Refresh();
     }
 
     /// <summary>Formats a legend entry: <c>Pagefile H: 7.9 / 40.2GB</c>.</summary>
     internal static string FormatLegend(PageFileSnapshot pageFile) =>
         F(
-            nameof(AppStrings.Perf_PageFile_LegendFormat),
+            LegendFormatKey,
             pageFile.DriveName,
             FormatGibibytes(pageFile.InUseBytes),
             FormatGibibytes(pageFile.SizeBytes));
+
+    private static StringBuilder AppendLegend(StringBuilder builder, CompositeFormat format, PageFileSnapshot pageFile) =>
+        builder.AppendFormat(
+            CultureInfo.CurrentCulture,
+            format,
+            pageFile.DriveName,
+            new Gibibytes(pageFile.InUseBytes),
+            new Gibibytes(pageFile.SizeBytes));
 
     /// <summary>Returns the shade of the memory accent for the page file at <paramref name="index"/>.</summary>
     internal static Color GetShade(Color accent, int index, double step, double maximumLightening)
@@ -315,7 +347,7 @@ internal sealed class PageFileHistoryView : Grid
             PerformanceDevicePresentationFactory.FormatHistoryWindow(_historyLengthMinutes));
 
     private static string FormatGibibytes(double bytes) =>
-        (bytes / BytesPerGibibyte).ToString(format: "0.0", CultureInfo.CurrentCulture);
+        (bytes / BytesPerGibibyte).ToString(format: GibibyteFormat, CultureInfo.CurrentCulture);
 
     private TextBlock CreateLabel(string text) =>
         TrayAppDotNETSettingsUI.Text(
@@ -329,4 +361,18 @@ internal sealed class PageFileHistoryView : Grid
     private PerformanceMetricHistory CreateBytesHistory() => new(_historyLengthMinutes, _sampleIntervalMilliseconds);
 
     private sealed record PageFileHistories(PerformanceHistory Percent, PerformanceMetricHistory Bytes);
+
+    /// <summary>A byte count shown in gibibytes as <see cref="FormatGibibytes"/> shows it, formatted in place.</summary>
+    private readonly struct Gibibytes(double bytes) : ISpanFormattable
+    {
+        public bool TryFormat(
+            Span<char> destination,
+            out int charsWritten,
+            ReadOnlySpan<char> format,
+            IFormatProvider? provider) =>
+            (bytes / BytesPerGibibyte).TryFormat(destination, out charsWritten, GibibyteFormat, provider);
+
+        public string ToString(string? format, IFormatProvider? formatProvider) =>
+            (bytes / BytesPerGibibyte).ToString(GibibyteFormat, formatProvider);
+    }
 }

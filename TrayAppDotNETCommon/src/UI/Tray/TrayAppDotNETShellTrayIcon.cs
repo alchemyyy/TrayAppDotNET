@@ -33,7 +33,9 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
 
     private readonly Guid _iconGUID;
     private readonly Win32Window _window = new();
-    private readonly AsyncThrottler<TrayUpdateKind> _trayUpdateThrottler = new(0);
+    private readonly Action _runIconUpdate;
+    private readonly Action _runMouseInputRefresh;
+    private readonly Action _runTooltipShow;
     private readonly TrayWheelNotchAccumulator _wheelNotches = new();
     private byte[] _rawInputBuffer = new byte[RawInputBufferInitialSize];
 
@@ -58,6 +60,11 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
     private long _lastTrayIconLocationRefreshTick;
     private RECT _trayIconLocation;
     private string _tooltipText = string.Empty;
+
+    // Set while an update of that kind is posted to the UI thread; requests made meanwhile join it
+    private int _iconUpdateQueued;
+    private int _mouseInputRefreshQueued;
+    private int _tooltipUpdateQueued;
     private bool _tooltipDirty;
     private bool _tooltipShowRequested;
     private bool _tooltipKeepOpenRequested;
@@ -73,6 +80,9 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
     public TrayAppDotNETShellTrayIcon(string trayIconGUID, string messageWindowClassPrefix)
     {
         _iconGUID = new Guid(trayIconGUID);
+        _runIconUpdate = RunIconUpdate;
+        _runMouseInputRefresh = RunMouseInputRefresh;
+        _runTooltipShow = RunTooltipShow;
         _window.Initialize(
             string.IsNullOrWhiteSpace(messageWindowClassPrefix)
                 ? nameof(TrayAppDotNETShellTrayIcon)
@@ -220,30 +230,20 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
         RequestMouseInputRegistrationRefresh();
     }
 
-    private Task RunTooltipShowAsync(ThrottlerContext context)
+    private void RunTooltipShow()
     {
-        TaskCompletionSource completionSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Dispatcher.UIThread.Post(() =>
+        try
         {
-            if (_disposed || context.CancellationToken.IsCancellationRequested)
-            {
-                completionSource.TrySetResult();
-                return;
-            }
-
-            try
-            {
-                SyncTooltip();
-                _trayUpdateThrottler.Drop(TrayUpdateKind.Tooltip);
-                completionSource.TrySetResult();
-            }
-            catch (Exception ex)
-            {
-                completionSource.TrySetException(ex);
-            }
-        }, DispatcherPriority.Input);
-
-        return completionSource.Task;
+            if (!_disposed) SyncTooltip();
+        }
+        catch (Exception ex)
+        {
+            TADNLog.Log($"TrayAppDotNETShellTrayIcon.{nameof(RunTooltipShow)}: {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _tooltipUpdateQueued, value: 0);
+        }
     }
 
     public bool TryGetIconRect(out PixelRect rect)
@@ -339,7 +339,9 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
         if (_disposed || !_isVisible) return;
         if (string.IsNullOrWhiteSpace(_tooltipText) && !_tooltipDirty) return;
 
-        _ = _trayUpdateThrottler.RunAsync(TrayUpdateKind.Tooltip, RunTooltipShowAsync);
+        if (Interlocked.Exchange(ref _tooltipUpdateQueued, value: 1) != 0) return;
+
+        Dispatcher.UIThread.Post(_runTooltipShow, DispatcherPriority.Input);
     }
 
     private void SetTooltipText(string text)
@@ -354,35 +356,29 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
     {
         if (_disposed || !_isVisible || _currentIcon == null) return;
 
-        _ = _trayUpdateThrottler.RunAsync(TrayUpdateKind.Icon, RunIconUpdateAsync);
+        if (Interlocked.Exchange(ref _iconUpdateQueued, value: 1) != 0) return;
+
+        Dispatcher.UIThread.Post(_runIconUpdate, DispatcherPriority.Background);
     }
 
-    private Task RunIconUpdateAsync(ThrottlerContext context)
+    private void RunIconUpdate()
     {
-        TaskCompletionSource completionSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Dispatcher.UIThread.Post(() =>
+        NativeIcon? updateIcon = _currentIcon;
+        try
         {
-            if (_disposed || context.CancellationToken.IsCancellationRequested)
-            {
-                completionSource.TrySetResult();
-                return;
-            }
+            if (!_disposed) UpdateIconAndTooltip();
+        }
+        catch (Exception ex)
+        {
+            TADNLog.Log($"TrayAppDotNETShellTrayIcon.{nameof(RunIconUpdate)}: {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _iconUpdateQueued, value: 0);
+        }
 
-            try
-            {
-                NativeIcon? updateIcon = _currentIcon;
-                UpdateIconAndTooltip();
-                if (ReferenceEquals(updateIcon, _currentIcon))
-                    _trayUpdateThrottler.Drop(TrayUpdateKind.Icon);
-                completionSource.TrySetResult();
-            }
-            catch (Exception ex)
-            {
-                completionSource.TrySetException(ex);
-            }
-        }, DispatcherPriority.Background);
-
-        return completionSource.Task;
+        // An icon replaced during the update still has to reach the shell
+        if (!ReferenceEquals(updateIcon, _currentIcon)) RequestIconAndTooltipUpdate();
     }
 
     private void UpdateIconAndTooltip()
@@ -575,9 +571,6 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
     {
         StopListeningForInput();
         ClearTrayIconLocation();
-        _trayUpdateThrottler.Drop(TrayUpdateKind.Icon);
-        _trayUpdateThrottler.Drop(TrayUpdateKind.MouseInput);
-        _trayUpdateThrottler.Drop(TrayUpdateKind.Tooltip);
         _tooltipShowRequested = false;
         _tooltipKeepOpenRequested = false;
         _tooltipHoverSyncPending = true;
@@ -618,34 +611,28 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
     {
         if (_disposed || !_isVisible || !_isCreated) return;
 
-        _ = _trayUpdateThrottler.RunAsync(TrayUpdateKind.MouseInput, RunMouseInputRefreshAsync);
+        if (Interlocked.Exchange(ref _mouseInputRefreshQueued, value: 1) != 0) return;
+
+        Dispatcher.UIThread.Post(_runMouseInputRefresh, DispatcherPriority.Input);
     }
 
-    private Task RunMouseInputRefreshAsync(ThrottlerContext context)
+    private void RunMouseInputRefresh()
     {
-        TaskCompletionSource completionSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Dispatcher.UIThread.Post(() =>
+        try
         {
-            if (_disposed || context.CancellationToken.IsCancellationRequested)
-            {
-                completionSource.TrySetResult();
-                return;
-            }
+            if (_disposed) return;
 
-            try
-            {
-                SyncTooltip();
-                RefreshMouseInputRegistration();
-                _trayUpdateThrottler.Drop(TrayUpdateKind.MouseInput);
-                completionSource.TrySetResult();
-            }
-            catch (Exception ex)
-            {
-                completionSource.TrySetException(ex);
-            }
-        }, DispatcherPriority.Input);
-
-        return completionSource.Task;
+            SyncTooltip();
+            RefreshMouseInputRegistration();
+        }
+        catch (Exception ex)
+        {
+            TADNLog.Log($"TrayAppDotNETShellTrayIcon.{nameof(RunMouseInputRefresh)}: {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _mouseInputRefreshQueued, value: 0);
+        }
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -1581,7 +1568,6 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
             shellIcon.Dispose();
 
         _currentIcon = null;
-        _trayUpdateThrottler.Dispose();
         _window.Dispose();
     }
 
@@ -1592,11 +1578,4 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
         uint message,
         uint action,
         IntPtr changeFilterStruct);
-
-    private enum TrayUpdateKind
-    {
-        Icon,
-        MouseInput,
-        Tooltip
-    }
 }

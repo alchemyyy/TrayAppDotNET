@@ -35,14 +35,7 @@ internal static class DiskDeviceMetadataReader
     private const string NativeDevicePathPrefix = @"\Device\";
     private const string SystemRootPrefix = @"\SystemRoot";
 
-    /// <summary>Reads metadata for every currently exposed physical disk.</summary>
-    public static DiskDeviceMetadataSnapshot[] Read()
-    {
-        uint[] physicalDiskNumbers = DiskPerformanceSampler.EnumeratePhysicalDiskNumbers();
-        return Read(physicalDiskNumbers);
-    }
-
-    /// <summary>Reads metadata while retaining explicitly supplied raw disks with no volumes.</summary>
+    /// <summary>Reads metadata for the given physical disks plus every disk a volume spans.</summary>
     internal static DiskDeviceMetadataSnapshot[] Read(ReadOnlySpan<uint> physicalDiskNumbers)
     {
         Dictionary<uint, DiskMetadataBuilder> metadataByDiskNumber = [];
@@ -500,7 +493,8 @@ internal static class DiskDeviceMetadataReader
             return true;
         }
 
-        char[] volumePath = new char[MaximumPathBufferLength];
+        // The mount point is a prefix of the absolute path plus at most a trailing separator
+        char[] volumePath = new char[Math.Clamp(path.Length + 2, InitialPathBufferLength, MaximumPathBufferLength)];
         if (!GetVolumePathNameW(path, volumePath, (uint)volumePath.Length)) return false;
 
         string mountPoint = EnsureTrailingDirectorySeparator(

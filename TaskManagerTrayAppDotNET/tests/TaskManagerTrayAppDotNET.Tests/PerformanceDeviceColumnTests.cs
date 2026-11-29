@@ -36,6 +36,26 @@ public sealed class PerformanceDeviceColumnTests
         AssertReorderTipOnlyOnTopRow(column);
     });
 
+    [Fact]
+    public void UnchangedRowsKeepTheirHostsAndChangedRowsAreStillValidated() => AvaloniaTestHost.Run(static () =>
+    {
+        Border cpu = new();
+        Border memory = new();
+        using PerformanceDeviceColumn column = new(
+            static _ => { },
+            static _ => { },
+            static _ => { });
+
+        column.ReconcileRows([new("cpu", cpu), new("memory", memory)]);
+        Control cpuHost = column.Children[0];
+        column.ReconcileRows([new("cpu", cpu), new("memory", memory)]);
+
+        Assert.Same(cpuHost, column.Children[0]);
+        Assert.Equal(["cpu", "memory"], column.StableIDs);
+        Assert.Throws<ArgumentException>(() => column.ReconcileRows([new("cpu", cpu), new("cpu", memory)]));
+        Assert.Throws<ArgumentException>(() => column.ReconcileRows([new("cpu", cpu), new("memory", cpu)]));
+    });
+
     private static void AssertReorderTipOnlyOnTopRow(PerformanceDeviceColumn column)
     {
         Assert.NotNull(ToolTip.GetTip(column.Children[0]));

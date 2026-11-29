@@ -29,14 +29,14 @@ internal sealed class GPUPerformanceDetailsReader
 
     private readonly Dictionary<GPUAdapterKey, CachedGPUAdapterMetadata> _metadata = [];
 
-    /// <summary>Samples optional detail values for one existing GPU performance snapshot.</summary>
+    /// <summary>Samples optional detail values for one GPU card from its adapter key and live engine values.</summary>
     public GPUPerformanceDetailsSnapshot Sample(
-        GPUPerformanceSnapshot snapshot,
+        GPUAdapterKey key,
+        ulong dedicatedMemoryCapacityBytes,
+        ReadOnlySpan<GPUPerformanceEngineSnapshot> liveEngines,
+        bool hasUtilizationSample,
         out string? error)
     {
-        ArgumentNullException.ThrowIfNull(snapshot);
-
-        GPUAdapterKey key = new(snapshot.AdapterLUID, snapshot.PhysicalAdapterIndex);
         long currentTick = Environment.TickCount64;
         bool hasCachedMetadata = _metadata.TryGetValue(
             key,
@@ -45,7 +45,7 @@ internal sealed class GPUPerformanceDetailsReader
         {
             GPUAdapterHardwareMetadata hardware = GPUAdapterNativeDetailsReader.ReadMetadata(
                 key,
-                snapshot.DedicatedMemoryCapacityBytes,
+                dedicatedMemoryCapacityBytes,
                 out string? metadataError);
             bool hasMetadataError = !string.IsNullOrWhiteSpace(metadataError);
             bool preserveCachedMetadata = hasMetadataError
@@ -66,12 +66,12 @@ internal sealed class GPUPerformanceDetailsReader
 
         GPUAdapterHardwareMetadata metadata = cachedMetadata.Metadata;
         cachedMetadata.EnsureEngineSlots(
-            snapshot.Engines.Span,
-            snapshot.HasUtilizationSample);
+            liveEngines,
+            hasUtilizationSample);
         GPUPerformanceDetailEngineSnapshot[] engines = CreateEngineSamples(
             cachedMetadata.EngineSlots,
-            snapshot.Engines.Span,
-            snapshot.HasUtilizationSample);
+            liveEngines,
+            hasUtilizationSample);
         GPUAdapterPerformanceData performanceData = GPUAdapterNativeDetailsReader.ReadPerformanceData(
             key,
             metadata.ClockNodeOrdinal);
@@ -217,6 +217,8 @@ internal sealed class GPUPerformanceDetailsReader
         ReadOnlySpan<GPUPerformanceEngineSnapshot> liveEngines,
         bool hasUtilizationSample)
     {
+        if (engineSlots.IsEmpty) return [];
+
         GPUPerformanceDetailEngineSnapshot[] result =
             new GPUPerformanceDetailEngineSnapshot[engineSlots.Length];
         for (int slotIndex = 0; slotIndex < engineSlots.Length; slotIndex++)

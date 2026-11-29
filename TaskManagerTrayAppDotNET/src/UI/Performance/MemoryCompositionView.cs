@@ -1,5 +1,6 @@
 using static TaskManagerTrayAppDotNET.UI.Performance.PerformanceText;
 using System.Globalization;
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -27,6 +28,12 @@ internal sealed class MemoryCompositionView : StackPanel
     private readonly SolidColorBrush _accentBrush;
     private readonly SolidColorBrush _inUseBrush;
     private readonly SolidColorBrush _modifiedBrush;
+    private CompositeFormat? _inUseTooltipFormat;
+    private CompositeFormat? _compressedTooltipFormat;
+    private CompositeFormat? _modifiedTooltipFormat;
+    private CompositeFormat? _standbyTooltipFormat;
+    private CompositeFormat? _availableTooltipFormat;
+    private CompositeFormat? _freeTooltipFormat;
 
     public MemoryCompositionView(
         SettingsPalette palette,
@@ -144,31 +151,55 @@ internal sealed class MemoryCompositionView : StackPanel
             L(nameof(AppStrings.Perf_Memory_SegmentFree)));
         _segmentLabels.SetSegments(inUseBytes, modifiedBytes, standbyBytes, freeBytes);
 
-        _inUseTooltip.Text = BuildInUseTooltip(memory);
-        _modifiedTooltip.Text = F(nameof(AppStrings.Perf_Memory_ModifiedTooltipFormat), FormatMebibytes(modifiedBytes));
-        _standbyTooltip.Text = F(
-            composition.HasCompositionData
-                ? nameof(AppStrings.Perf_Memory_StandbyTooltipFormat)
-                : nameof(AppStrings.Perf_Memory_AvailableTooltipFormat),
-            FormatMebibytes(standbyBytes));
-        _freeTooltip.Text = F(nameof(AppStrings.Perf_Memory_FreeTooltipFormat), FormatMebibytes(freeBytes));
+        _inUseTooltip.Text = BuildInUseTooltip(memory, _inUseTooltip.Text);
+        _modifiedTooltip.Text = FormatTooltip(
+            ref _modifiedTooltipFormat,
+            nameof(AppStrings.Perf_Memory_ModifiedTooltipFormat),
+            modifiedBytes,
+            _modifiedTooltip.Text);
+        _standbyTooltip.Text = composition.HasCompositionData
+            ? FormatTooltip(
+                ref _standbyTooltipFormat,
+                nameof(AppStrings.Perf_Memory_StandbyTooltipFormat),
+                standbyBytes,
+                _standbyTooltip.Text)
+            : FormatTooltip(
+                ref _availableTooltipFormat,
+                nameof(AppStrings.Perf_Memory_AvailableTooltipFormat),
+                standbyBytes,
+                _standbyTooltip.Text);
+        _freeTooltip.Text = FormatTooltip(
+            ref _freeTooltipFormat,
+            nameof(AppStrings.Perf_Memory_FreeTooltipFormat),
+            freeBytes,
+            _freeTooltip.Text);
     }
 
-    private static string BuildInUseTooltip(MemoryPerformanceSnapshot memory)
+    private string BuildInUseTooltip(MemoryPerformanceSnapshot memory, string? previous)
     {
-        string tooltip = F(nameof(AppStrings.Perf_Memory_InUseTooltipFormat), FormatMebibytes(memory.UsedPhysicalBytes));
+        StringBuilder builder = RentTextBuilder().AppendFormat(
+            CultureInfo.CurrentCulture,
+            GetFormat(ref _inUseTooltipFormat, nameof(AppStrings.Perf_Memory_InUseTooltipFormat)),
+            RoundMebibytes(memory.UsedPhysicalBytes));
         MemoryCompositionSnapshot composition = memory.Composition;
-        if (!composition.HasCompressionData) return tooltip;
+        if (composition.HasCompressionData)
+        {
+            builder.Append("\n\n").AppendFormat(
+                CultureInfo.CurrentCulture,
+                GetFormat(ref _compressedTooltipFormat, nameof(AppStrings.Perf_Memory_CompressedTooltipFormat)),
+                RoundMebibytes(composition.CompressedBytes),
+                RoundMebibytes(composition.EstimatedDataBytes),
+                RoundMebibytes(composition.SavedBytes));
+        }
 
-        return string.Concat(
-            tooltip,
-            "\n\n",
-            F(
-                nameof(AppStrings.Perf_Memory_CompressedTooltipFormat),
-                FormatMebibytes(composition.CompressedBytes),
-                FormatMebibytes(composition.EstimatedDataBytes),
-                FormatMebibytes(composition.SavedBytes)));
+        return ToText(builder, previous);
     }
+
+    /// <summary>Formats a segment tooltip around its size in mebibytes, keeping <paramref name="previous"/> while unchanged.</summary>
+    private static string FormatTooltip(ref CompositeFormat? format, string key, ulong bytes, string? previous) =>
+        ToText(
+            RentTextBuilder().AppendFormat(CultureInfo.CurrentCulture, GetFormat(ref format, key), RoundMebibytes(bytes)),
+            previous);
 
     private TextBlock CreateTooltip() => new()
     {
@@ -187,12 +218,12 @@ internal sealed class MemoryCompositionView : StackPanel
     private static GridLength Star(ulong value) =>
         new(value, GridUnitType.Star);
 
-    private static string FormatMebibytes(ulong bytes)
+    /// <summary>Rounds a byte count to whole mebibytes, which the tooltips show as plain digits.</summary>
+    private static ulong RoundMebibytes(ulong bytes)
     {
         double mebibytes = bytes / (double)BytesPerMebibyte;
-        ulong roundedMebibytes = mebibytes >= ulong.MaxValue
+        return mebibytes >= ulong.MaxValue
             ? ulong.MaxValue
             : (ulong)Math.Round(mebibytes, MidpointRounding.AwayFromZero);
-        return roundedMebibytes.ToString(format: "0", CultureInfo.CurrentCulture);
     }
 }

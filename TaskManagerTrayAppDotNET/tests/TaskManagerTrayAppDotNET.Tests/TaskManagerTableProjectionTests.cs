@@ -217,6 +217,94 @@ public sealed class TaskManagerTableProjectionTests
         Assert.Equal(["busy"], Build(rows, schema, "{Network}!=0").Select(static row => row.Key));
     }
 
+    [Fact]
+    public void BufferedBuildReusesItsStorageAcrossRepeatedProjections()
+    {
+        TaskManagerTableRow[] groupedRows =
+        [
+            Row(key: "user-b", parentKey: null, name: "Beta", value: 20, isGroup: true),
+            Row(key: "process-b2", parentKey: "user-b", name: "Zulu", value: 5),
+            Row(key: "process-b1", parentKey: "user-b", name: "alpha", value: 5),
+            Row(key: "user-a", parentKey: null, name: "Alpha", value: 30, isGroup: true),
+            Row(key: "process-a1", parentKey: "user-a", name: "Gamma", value: 7),
+            Row(key: "process-a2", parentKey: "user-a", name: "Beta", value: 12)
+        ];
+        TaskManagerTableRow[] flatRows =
+        [
+            Row(key: "b", parentKey: null, name: "same", value: 1),
+            Row(key: "A", parentKey: null, name: "same", value: 1),
+            Row(key: "c", parentKey: null, name: "other", value: 3)
+        ];
+        HashSet<string> collapsed = new(StringComparer.Ordinal) { "user-b" };
+        TaskManagerTableProjectionBuffer buffer = new();
+        List<TaskManagerTableRow> projected = [];
+
+        string[] groupedByName = ["user-a", "process-a2", "process-a1", "user-b", "process-b1", "process-b2"];
+        (TaskManagerTableRow[] Rows, string? Filter, int SortColumn, bool Descending, HashSet<string> Collapsed,
+            string[] Expected)[] cases =
+        [
+            (groupedRows, null, 0, false, [], groupedByName),
+            // Equal values fall back to the case-insensitive key order, reversed when descending
+            (groupedRows, null, 1, true, [], ["user-a", "process-a2", "process-a1", "user-b", "process-b2", "process-b1"]),
+            (flatRows, null, 1, false, [], ["A", "b", "c"]),
+            (groupedRows, "gamma", 0, true, [], ["user-a", "process-a1"]),
+            (groupedRows, null, 1, false, collapsed, ["user-b", "user-a", "process-a1", "process-a2"]),
+            (flatRows, null, 0, true, [], ["b", "A", "c"]),
+            (groupedRows, null, 0, false, [], groupedByName)
+        ];
+        foreach ((TaskManagerTableRow[] rows, string? filter, int sortColumn, bool descending,
+                     HashSet<string> collapsedKeys, string[] expected) in cases)
+        {
+            TaskManagerTableProjection.Build(
+                rows,
+                NameValueSchema.Columns.Length,
+                sortColumn,
+                descending,
+                collapsedKeys,
+                SearchQuery.Parse(filter, NameValueSchema.SearchCatalog),
+                NameValueSchema.ResolveSearchValue,
+                buffer,
+                projected);
+
+            Assert.Equal(expected, projected.Select(static row => row.Key));
+            Assert.Equal(expected, Build(rows, filter, sortColumn, descending, collapsedKeys).Select(static row => row.Key));
+        }
+    }
+
+    [Fact]
+    public void BufferedBuildKeepsThePreviousProjectionWhenValidationFails()
+    {
+        TaskManagerTableProjectionBuffer buffer = new();
+        List<TaskManagerTableRow> projected = [];
+        SearchQuery query = SearchQuery.Parse(filterText: null, NameValueSchema.SearchCatalog);
+        TaskManagerTableProjection.Build(
+            [Row(key: "a", parentKey: null, name: "A", value: 1)],
+            NameValueSchema.Columns.Length,
+            sortColumnIndex: 0,
+            sortDescending: false,
+            new HashSet<string>(),
+            query,
+            NameValueSchema.ResolveSearchValue,
+            buffer,
+            projected);
+
+        Assert.Throws<ArgumentException>(() => TaskManagerTableProjection.Build(
+            [
+                Row(key: "b", parentKey: null, name: "B", value: 2),
+                Row(key: "b", parentKey: null, name: "B", value: 2)
+            ],
+            NameValueSchema.Columns.Length,
+            sortColumnIndex: 0,
+            sortDescending: false,
+            new HashSet<string>(),
+            query,
+            NameValueSchema.ResolveSearchValue,
+            buffer,
+            projected));
+
+        Assert.Equal(["a"], projected.Select(static row => row.Key));
+    }
+
     private static List<TaskManagerTableRow> Build(
         IReadOnlyList<TaskManagerTableRow> rows,
         string? filterText = null,

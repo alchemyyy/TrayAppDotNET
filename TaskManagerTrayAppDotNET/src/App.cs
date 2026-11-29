@@ -45,6 +45,7 @@ internal sealed class TaskManagerAvaloniaApp : Application
     private TrayWindowToggle? _trayToggle;
     private TaskManagerTrayIcon? _trayIconRenderer;
     private TrayIconPresenter<TaskManagerTrayIconRenderInput>? _trayIconPresenter;
+    private readonly TaskManagerTrayTooltipFormatter _trayTooltipFormatter = new();
     private TrayMenuController? _trayMenu;
     private bool _shuttingDown;
 
@@ -228,7 +229,7 @@ internal sealed class TaskManagerAvaloniaApp : Application
         PerformanceSnapshot performanceSnapshot =
             _performanceSnapshotService?.GetLatestSnapshot() ?? PerformanceSnapshot.Empty;
         _trayIconPresenter.Refresh(
-            TaskManagerTrayTooltipFormatter.Format(performanceSnapshot, _settings?.PerformanceDeviceOrder));
+            _trayTooltipFormatter.Format(performanceSnapshot, _settings?.PerformanceDeviceOrder));
     }
 
     private void OnSystemPerformanceSampleAvailable()

@@ -19,6 +19,7 @@ internal sealed class PerformanceStatisticsPanel : Panel
     private readonly double _rowSpacing;
     private readonly double _itemWidthStep;
     private readonly List<Rect> _itemBounds = [];
+    private readonly List<Size> _itemSizes = [];
     private Rect _metadataBounds;
 
     /// <param name="itemWidthStep">
@@ -50,10 +51,12 @@ internal sealed class PerformanceStatisticsPanel : Panel
     {
         _metadata.Measure(Size.Infinity);
         Size metadataSize = _metadata.DesiredSize;
-        List<Size> itemSizes = new(Children.Count);
+        List<Size> itemSizes = _itemSizes;
+        itemSizes.Clear();
         double itemWidth = 0;
-        foreach (Control child in Children)
+        for (int childIndex = 0; childIndex < Children.Count; childIndex++)
         {
+            Control child = Children[childIndex];
             if (ReferenceEquals(child, _metadata)) continue;
             child.Measure(Size.Infinity);
             itemSizes.Add(child.DesiredSize);
@@ -79,8 +82,9 @@ internal sealed class PerformanceStatisticsPanel : Panel
     protected override Size ArrangeOverride(Size finalSize)
     {
         int itemIndex = 0;
-        foreach (Control child in Children)
+        for (int childIndex = 0; childIndex < Children.Count; childIndex++)
         {
+            Control child = Children[childIndex];
             if (ReferenceEquals(child, _metadata))
                 child.Arrange(_metadataBounds);
             else if (itemIndex < _itemBounds.Count)
@@ -158,11 +162,11 @@ internal sealed class PerformanceStatisticsPanel : Panel
         return y;
     }
 
-    private static double SumWidths(IReadOnlyList<Size> sizes)
+    private static double SumWidths(List<Size> sizes)
     {
         double width = 0;
-        foreach (Size size in sizes)
-            width += size.Width;
+        for (int index = 0; index < sizes.Count; index++)
+            width += sizes[index].Width;
         return width;
     }
 

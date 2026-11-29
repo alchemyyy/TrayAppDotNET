@@ -1,6 +1,7 @@
 using static TaskManagerTrayAppDotNET.UI.Performance.PerformanceText;
 using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -52,6 +53,17 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
         new(StringComparer.Ordinal);
 
     private readonly List<string> _staleDeviceIDs = [];
+    private readonly List<PerformanceDeviceOrderItem> _orderItems = [];
+    private readonly List<PerformanceDeviceColumnRow> _columnRows = [];
+    private readonly PerformanceSnapshot?[] _wakeSnapshots = new PerformanceSnapshot?[1];
+
+    // The device order last resolved and the inputs it was resolved from
+    private readonly List<PerformanceDeviceOrderItem> _resolvedOrderItems = [];
+    private readonly List<PerformanceDeviceKind> _resolvedOrderPriority = [];
+    private readonly List<string> _resolvedExplicitOrder = [];
+    private List<PerformanceDeviceOrderItem> _orderedItems = [];
+    private bool _hasResolvedOrder;
+
     private readonly TextBlock _detailTitle;
     private readonly TextBlock _detailHardwareName;
     private readonly Grid _detailHeader;
@@ -114,6 +126,7 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
     // minimum height
     private bool _isCompact;
     private bool _compactEvaluationPending;
+    private readonly Action _evaluateCompactMode;
     private bool _hasProcessedSnapshot;
     private bool _isPageActive;
     private bool _disposed;
@@ -131,6 +144,7 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
         _palette = palette;
         _resources = resources;
         _snapshotService = snapshotService;
+        _evaluateCompactMode = EvaluateCompactMode;
         _selectedDeviceID = initialSelectedDeviceID;
         _historyLengthMinutes = PerformanceSamplingSettings.NormalizeHistoryLengthMinutes(
             settings.PerformanceHistoryLengthMinutes);
@@ -613,9 +627,24 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
                 && wakeSnapshot.CapturedTimestamp <= _lastProcessedTimestamp)
                 return;
 
-            pendingSnapshots = [wakeSnapshot];
+            _wakeSnapshots[0] = wakeSnapshot;
+            try
+            {
+                SynchronizePendingSnapshots(_wakeSnapshots!);
+            }
+            finally
+            {
+                _wakeSnapshots[0] = null;
+            }
+
+            return;
         }
 
+        SynchronizePendingSnapshots(pendingSnapshots);
+    }
+
+    private void SynchronizePendingSnapshots(IReadOnlyList<PerformanceSnapshot> pendingSnapshots)
+    {
         if (RequiresFullHistoryRebuild(pendingSnapshots))
         {
             RebuildHistoriesFromSnapshotArchive();
@@ -855,33 +884,29 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
                 _hardwareNameResolver,
                 _settings.GPUPowerLimits);
         _devices.Clear();
-        List<PerformanceDeviceOrderItem> orderItems = new(liveDevices.Count);
+        _orderItems.Clear();
         for (int deviceIndex = 0; deviceIndex < liveDevices.Count; deviceIndex++)
         {
             PerformanceDevicePresentation device = liveDevices[deviceIndex];
             if (!_devices.TryAdd(device.DeviceID, device)) continue;
 
-            orderItems.Add(device.OrderItem);
+            _orderItems.Add(device.OrderItem);
         }
 
-        List<PerformanceDeviceOrderItem> orderedItems = PerformanceDeviceOrdering.Resolve(
-            orderItems,
-            _settings.PerformanceDevicePriority,
-            _settings.PerformanceDeviceOrder);
-        List<PerformanceDeviceColumnRow> rows = new(orderedItems.Count);
+        List<PerformanceDeviceOrderItem> orderedItems = ResolveDeviceOrder();
+        _columnRows.Clear();
         for (int orderedIndex = 0; orderedIndex < orderedItems.Count; orderedIndex++)
         {
             PerformanceDeviceOrderItem orderItem = orderedItems[orderedIndex];
             PerformanceDevicePresentation device = _devices[orderItem.ID];
             PerformanceHistory history = _histories[orderItem.ID];
             PerformanceDeviceCardLayout layout = GetCardLayout(device);
-            PerformanceDeviceCardText text = layout.Format(device);
             Color accent = PerformanceDeviceAccent.Resolve(device.Kind, layout.Accent).Primary;
             if (!_deviceCards.TryGetValue(orderItem.ID, out PerformanceDeviceCard? card))
             {
                 string deviceID = device.DeviceID;
                 card = new PerformanceDeviceCard(
-                    text,
+                    layout.Format(device),
                     accent,
                     history,
                     _palette,
@@ -893,7 +918,7 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
                 _deviceCards.Add(orderItem.ID, card);
             }
             else
-                card.Update(text, accent, history);
+                card.Update(layout.Format(device, card.Text), accent, history);
 
             if (_cardWindows.TryGetValue(orderItem.ID, out PerformanceDeviceCardWindow? cardWindow))
                 cardWindow.UpdateDevice(device);
@@ -905,10 +930,10 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
                     : null);
             card.SetGraphUnderfillVisible(_settings.ShowPerformanceGraphUnderfill);
             card.SetGraphHoverSnapsToSamples(!_settings.MovePerformanceGraphHoverFreely);
-            rows.Add(new PerformanceDeviceColumnRow(orderItem.ID, card));
+            _columnRows.Add(new PerformanceDeviceColumnRow(orderItem.ID, card));
         }
 
-        _deviceColumn.ReconcileRows(rows);
+        _deviceColumn.ReconcileRows(CollectionsMarshal.AsSpan(_columnRows));
         RemoveStaleDeviceState();
         if (_selectedDeviceID == null || !_devices.ContainsKey(_selectedDeviceID))
             _selectedDeviceID = orderedItems.Count == 0 ? null : orderedItems[0].ID;
@@ -920,6 +945,31 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
         _pageFileView.UpdatePresentation(snapshot.Memory.PageFiles.Span);
         UpdateSelectionAndDetails();
         RefreshVisibleCPUGraphs();
+    }
+
+    /// <summary>
+    /// Returns the device order, resolving it again only after the live devices, the kind priority or the saved order
+    /// change.
+    /// </summary>
+    private List<PerformanceDeviceOrderItem> ResolveDeviceOrder()
+    {
+        List<PerformanceDeviceKind> priority = _settings.PerformanceDevicePriority;
+        List<string> explicitOrder = _settings.PerformanceDeviceOrder;
+        if (_hasResolvedOrder
+            && CollectionsMarshal.AsSpan(_orderItems).SequenceEqual(CollectionsMarshal.AsSpan(_resolvedOrderItems))
+            && CollectionsMarshal.AsSpan(priority).SequenceEqual(CollectionsMarshal.AsSpan(_resolvedOrderPriority))
+            && CollectionsMarshal.AsSpan(explicitOrder).SequenceEqual(CollectionsMarshal.AsSpan(_resolvedExplicitOrder)))
+            return _orderedItems;
+
+        _orderedItems = PerformanceDeviceOrdering.Resolve(_orderItems, priority, explicitOrder);
+        _resolvedOrderItems.Clear();
+        _resolvedOrderItems.AddRange(_orderItems);
+        _resolvedOrderPriority.Clear();
+        _resolvedOrderPriority.AddRange(priority);
+        _resolvedExplicitOrder.Clear();
+        _resolvedExplicitOrder.AddRange(explicitOrder);
+        _hasResolvedOrder = true;
+        return _orderedItems;
     }
 
     /// <summary>Repaints the active expanded CPU view after its shared histories change.</summary>
@@ -1794,7 +1844,7 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
 
         // Evaluate after the layout pass so the header, graph area and statistics all hold their new bounds
         _compactEvaluationPending = true;
-        Dispatcher.UIThread.Post(EvaluateCompactMode, DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(_evaluateCompactMode, DispatcherPriority.Background);
     }
 
     /// <summary>
@@ -2215,6 +2265,7 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
         private IBrush _accentBrush;
         private bool _isPointerOver;
         private bool _isSelected;
+        private PerformanceDeviceCardText _text;
 
         public PerformanceDeviceCard(
             PerformanceDeviceCardText text,
@@ -2295,6 +2346,9 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
             UpdateSurface();
         }
 
+        /// <summary>The text the card shows.</summary>
+        public PerformanceDeviceCardText Text => _text;
+
         public void Update(
             PerformanceDeviceCardText text,
             Color accent,
@@ -2316,6 +2370,7 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
         /// <summary>Shows each line that has text; a line the layout leaves out arrives empty.</summary>
         private void SetLines(PerformanceDeviceCardText text)
         {
+            _text = text;
             _firstLine.Text = text.FirstLine;
             _firstLine.IsVisible = !string.IsNullOrWhiteSpace(text.FirstLine);
             _secondLine.Text = text.SecondLine;

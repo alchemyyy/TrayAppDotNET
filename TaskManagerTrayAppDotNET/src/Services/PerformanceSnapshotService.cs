@@ -44,6 +44,7 @@ internal sealed class PerformanceSnapshotService : IDisposable
     private readonly CPUPowerSampler _cpuPowerSampler = new();
     private readonly Thread _samplingThread;
     private readonly Action _notifySnapshotUpdated;
+    private readonly GPUPerformanceDetailsFactory _createGPUDetails;
     private readonly IRecentProcessTotals? _sharedProcessTotals;
     private readonly long[] _providerElapsedTicks = new long[SamplingProviderCount];
     private PerformanceSnapshot[] _snapshotHistory;
@@ -71,6 +72,7 @@ internal sealed class PerformanceSnapshotService : IDisposable
     private bool _diskMetadataFailureLogged;
     private bool _gpuFailureLogged;
     private bool _gpuDetailsFailureLogged;
+    private bool _gpuDetailsFailed;
 
     public PerformanceSnapshotService()
         : this(
@@ -100,6 +102,7 @@ internal sealed class PerformanceSnapshotService : IDisposable
         _sharedProcessTotals = sharedProcessTotals;
         _snapshotHistory = CreateHistoryBuffer(maximumHistoryCount);
         _notifySnapshotUpdated = NotifySnapshotUpdated;
+        _createGPUDetails = CreateGPUDetails;
         _samplingThread = new Thread(SamplingLoop)
         {
             IsBackground = true,
@@ -475,42 +478,49 @@ internal sealed class PerformanceSnapshotService : IDisposable
     {
         try
         {
-            GPUPerformanceSnapshot[] snapshots = _gpuSampler.Sample();
+            _gpuDetailsFailed = false;
+            GPUPerformanceSnapshot[] snapshots = _gpuSampler.Sample(_createGPUDetails);
             _gpuFailureLogged = false;
-            bool hasDetailFailure = false;
-            for (int GPUIndex = 0; GPUIndex < snapshots.Length; GPUIndex++)
-            {
-                GPUPerformanceSnapshot snapshot = snapshots[GPUIndex];
-                try
-                {
-                    GPUPerformanceDetailsSnapshot details = _gpuDetailsReader.Sample(
-                        snapshot,
-                        out string? error);
-                    snapshots[GPUIndex] = snapshot with { Details = details };
-                    if (string.IsNullOrWhiteSpace(error)) continue;
-
-                    hasDetailFailure = true;
-                    if (!_gpuDetailsFailureLogged)
-                    {
-                        _gpuDetailsFailureLogged = true;
-                        TADNLog.Log($"PerformanceSnapshotService GPU details provider: {error}");
-                    }
-                }
-                catch (Exception exception) when (IsRecoverableProviderException(exception))
-                {
-                    hasDetailFailure = true;
-                    snapshots[GPUIndex] = snapshot with { Details = GPUPerformanceDetailsSnapshot.Empty };
-                    LogFailureOnce(ref _gpuDetailsFailureLogged, provider: "GPU details", exception);
-                }
-            }
-
-            if (!hasDetailFailure) _gpuDetailsFailureLogged = false;
+            if (!_gpuDetailsFailed) _gpuDetailsFailureLogged = false;
             return snapshots;
         }
         catch (Exception exception) when (IsRecoverableProviderException(exception))
         {
             LogFailureOnce(ref _gpuFailureLogged, provider: "GPU", exception);
             return [];
+        }
+    }
+
+    private GPUPerformanceDetailsSnapshot CreateGPUDetails(
+        GPUAdapterKey key,
+        ulong dedicatedMemoryCapacityBytes,
+        ReadOnlySpan<GPUPerformanceEngineSnapshot> engines,
+        bool hasUtilizationSample)
+    {
+        try
+        {
+            GPUPerformanceDetailsSnapshot details = _gpuDetailsReader.Sample(
+                key,
+                dedicatedMemoryCapacityBytes,
+                engines,
+                hasUtilizationSample,
+                out string? error);
+            if (string.IsNullOrWhiteSpace(error)) return details;
+
+            _gpuDetailsFailed = true;
+            if (!_gpuDetailsFailureLogged)
+            {
+                _gpuDetailsFailureLogged = true;
+                TADNLog.Log($"PerformanceSnapshotService GPU details provider: {error}");
+            }
+
+            return details;
+        }
+        catch (Exception exception) when (IsRecoverableProviderException(exception))
+        {
+            _gpuDetailsFailed = true;
+            LogFailureOnce(ref _gpuDetailsFailureLogged, provider: "GPU details", exception);
+            return GPUPerformanceDetailsSnapshot.Empty;
         }
     }
 
@@ -531,32 +541,18 @@ internal sealed class PerformanceSnapshotService : IDisposable
 
     private DiskPerformanceSnapshot[] SampleDisks(long samplingTimestamp)
     {
-        DiskPerformanceSnapshot[] snapshots;
+        DiskDeviceMetadataSnapshot[] metadata = ReadDiskMetadata(samplingTimestamp);
         try
         {
-            snapshots = _diskSampler.Sample();
+            DiskPerformanceSnapshot[] snapshots = _diskSampler.Sample(metadata);
             _diskFailureLogged = false;
+            return snapshots;
         }
         catch (Exception exception) when (IsRecoverableProviderException(exception))
         {
             LogFailureOnce(ref _diskFailureLogged, provider: "disk", exception);
             return [];
         }
-
-        DiskDeviceMetadataSnapshot[] metadata = ReadDiskMetadata(samplingTimestamp);
-        for (int diskIndex = 0; diskIndex < snapshots.Length; diskIndex++)
-        {
-            DiskPerformanceSnapshot snapshot = snapshots[diskIndex];
-            DiskDeviceMetadataSnapshot matchingMetadata = FindDiskMetadata(
-                metadata,
-                snapshot.SortKey);
-            snapshots[diskIndex] = snapshot with
-            {
-                Details = DiskPerformanceDetailsFactory.Create(snapshot, matchingMetadata)
-            };
-        }
-
-        return snapshots;
     }
 
     private DiskDeviceMetadataSnapshot[] ReadDiskMetadata(long samplingTimestamp)
@@ -570,7 +566,8 @@ internal sealed class PerformanceSnapshotService : IDisposable
             : long.MaxValue;
         try
         {
-            _diskMetadata = DiskDeviceMetadataReader.Read();
+            // A fresh listing, so a disk added since the sampler's last one gets its metadata now
+            _diskMetadata = DiskDeviceMetadataReader.Read(_diskSampler.GetPhysicalDiskNumbers(forceRefresh: true));
             _diskMetadataFailureLogged = false;
         }
         catch (Exception exception) when (IsRecoverableProviderException(exception))
@@ -579,23 +576,6 @@ internal sealed class PerformanceSnapshotService : IDisposable
         }
 
         return _diskMetadata;
-    }
-
-    private static DiskDeviceMetadataSnapshot FindDiskMetadata(
-        ReadOnlySpan<DiskDeviceMetadataSnapshot> metadata,
-        int physicalDiskNumber)
-    {
-        if (physicalDiskNumber < 0)
-            return DiskDeviceMetadataSnapshot.Unavailable(0);
-
-        uint expectedDiskNumber = checked((uint)physicalDiskNumber);
-        for (int metadataIndex = 0; metadataIndex < metadata.Length; metadataIndex++)
-        {
-            if (metadata[metadataIndex].PhysicalDiskNumber == expectedDiskNumber)
-                return metadata[metadataIndex];
-        }
-
-        return DiskDeviceMetadataSnapshot.Unavailable(expectedDiskNumber);
     }
 
     private CPUPerformanceSnapshot CreateCPUSnapshot(

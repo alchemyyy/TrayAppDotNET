@@ -540,30 +540,47 @@ internal interface IRecentProcessTotals
 /// <summary>Thread-safe holder of the latest published process totals and their capture time.</summary>
 internal sealed class RecentProcessTotals(Func<long> getTimestamp) : IRecentProcessTotals
 {
-    private Reading? _latest;
+    private readonly Lock _gate = new();
+    private SystemProcessTotals _totals;
+    private long _timestamp;
+    private bool _hasTotals;
 
     public RecentProcessTotals()
         : this(Stopwatch.GetTimestamp)
     {
     }
 
-    public void Publish(SystemProcessTotals totals) => Volatile.Write(ref _latest, new Reading(totals, getTimestamp()));
+    public void Publish(SystemProcessTotals totals)
+    {
+        long timestamp = getTimestamp();
+        lock (_gate)
+        {
+            _totals = totals;
+            _timestamp = timestamp;
+            _hasTotals = true;
+        }
+    }
 
-    public void Clear() => Volatile.Write(ref _latest, value: null);
+    public void Clear()
+    {
+        lock (_gate)
+            _hasTotals = false;
+    }
 
     public bool TryGetRecent(TimeSpan maxAge, out SystemProcessTotals totals)
     {
-        Reading? latest = Volatile.Read(ref _latest);
-        if (latest == null
-            || Stopwatch.GetElapsedTime(latest.Timestamp, getTimestamp()) > maxAge)
+        bool hasTotals;
+        long timestamp;
+        lock (_gate)
         {
-            totals = default;
-            return false;
+            hasTotals = _hasTotals;
+            timestamp = _timestamp;
+            totals = _totals;
         }
 
-        totals = latest.Totals;
-        return true;
-    }
+        if (hasTotals && Stopwatch.GetElapsedTime(timestamp, getTimestamp()) <= maxAge) return true;
 
-    private sealed record Reading(SystemProcessTotals Totals, long Timestamp);
+        totals = default;
+        return false;
+    }
 }

@@ -1,3 +1,4 @@
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -95,7 +96,7 @@ internal sealed class PerformanceDeviceCardWindow : Window, IDisposable
         _device = device;
         if (_titleBox != null) _titleBox.PlaceholderText = device.Title;
         if (_descriptionBox != null) _descriptionBox.PlaceholderText = device.Description;
-        if (_valueNames != null) _valueNames.Text = FormatValueNames(device);
+        if (_valueNames != null) _valueNames.Text = FormatValueNames(device, _valueNames.Text);
     }
 
     private Border BuildRoot()
@@ -356,7 +357,7 @@ internal sealed class PerformanceDeviceCardWindow : Window, IDisposable
             _ownedControls.Add(autocomplete);
         }
 
-        _valueNames = TrayAppDotNETSettingsUI.DescriptionText(FormatValueNames(_device), _palette);
+        _valueNames = TrayAppDotNETSettingsUI.DescriptionText(FormatValueNames(_device, previous: null), _palette);
         Grid header = new()
         {
             ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) }
@@ -511,15 +512,21 @@ internal sealed class PerformanceDeviceCardWindow : Window, IDisposable
         return new SearchColumnCatalog(columns, defaultColumnIDs: []);
     }
 
-    /// <summary>Lists the values a line format can insert for this device, e.g. <c>{utilization}</c>.</summary>
-    private static string FormatValueNames(PerformanceDevicePresentation device)
+    /// <summary>
+    /// Lists the values a line format can insert for this device, e.g. <c>{utilization}</c>, keeping
+    /// <paramref name="previous"/> while it already lists them.
+    /// </summary>
+    private static string FormatValueNames(PerformanceDevicePresentation device, string? previous)
     {
         ReadOnlySpan<PerformanceCardValue> values = device.CardValues.Span;
-        string[] names = new string[values.Length + 1];
-        names[0] = string.Concat("{", PerformanceCardValueNames.Description, "}");
+        StringBuilder builder = RentTextBuilder()
+            .Append(L(nameof(AppStrings.PerfCard_Values_Label)))
+            .Append(" {")
+            .Append(PerformanceCardValueNames.Description)
+            .Append('}');
         for (int valueIndex = 0; valueIndex < values.Length; valueIndex++)
-            names[valueIndex + 1] = string.Concat("{", values[valueIndex].Name, "}");
-        return string.Concat(L(nameof(AppStrings.PerfCard_Values_Label)), " ", string.Join("  ", names));
+            builder.Append("  {").Append(values[valueIndex].Name).Append('}');
+        return ToText(builder, previous);
     }
 
     private void Publish(bool save)

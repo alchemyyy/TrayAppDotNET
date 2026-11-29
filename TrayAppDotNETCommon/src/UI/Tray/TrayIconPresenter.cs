@@ -45,7 +45,17 @@ public sealed class TrayIconPresenter<TInput>(
 {
     private readonly TrayIconPresenterOptions _options = options ?? new TrayIconPresenterOptions();
     private readonly TrayIconRenderQueue _renderQueue = new(options?.Log ?? TADNLog.Log);
+    private readonly Lock _requestGate = new();
     private RenderRequest? _lastRequested;
+
+    // The newest request, read by the render thread when its render starts
+    private RenderRequest _pendingRequest;
+
+    // Written on the render thread before the queue posts the result to the UI thread, which reads them
+    private RenderRequest _renderedRequest;
+    private bool _renderUsedFallback;
+    private Func<NativeIcon?>? _renderPending;
+    private Action<NativeIcon>? _applyRendered;
     private bool _fallbackApplied;
     private bool _iconApplied;
     private bool _disposed;
@@ -73,28 +83,32 @@ public sealed class TrayIconPresenter<TInput>(
         // The shell adds the icon only once it has one, so the app icon stands in until the first render lands
         if (!_iconApplied) ApplyFallbackOnce();
 
-        RenderAttempt attempt = new(request);
-        _renderQueue.Request(() => Render(renderer, attempt), icon => Apply(icon, attempt));
+        lock (_requestGate) _pendingRequest = request;
+        _renderQueue.Request(_renderPending ??= RenderPending, _applyRendered ??= ApplyRendered);
     }
 
     /// <summary>Makes the next refresh render even when its input equals the last one.</summary>
     public void Invalidate() => _lastRequested = null;
 
-    private NativeIcon? Render(ITrayIconRenderer<TInput> iconRenderer, RenderAttempt attempt)
+    private NativeIcon? RenderPending()
     {
+        RenderRequest request;
+        lock (_requestGate) request = _pendingRequest;
+        _renderedRequest = request;
+        _renderUsedFallback = false;
         try
         {
-            return iconRenderer.RenderIcon(attempt.Request.Input, attempt.Request.IconSize);
+            return renderer!.RenderIcon(request.Input, request.IconSize);
         }
         catch (Exception ex)
         {
             _options.Log($"TrayIconPresenter.Render: {ex.Message}");
-            attempt.UsedFallback = true;
+            _renderUsedFallback = true;
             return fallbackIcon();
         }
     }
 
-    private void Apply(NativeIcon icon, RenderAttempt attempt)
+    private void ApplyRendered(NativeIcon icon)
     {
         if (_disposed)
         {
@@ -104,10 +118,10 @@ public sealed class TrayIconPresenter<TInput>(
 
         trayIcon.SetOwnedIcon(icon);
         _iconApplied = true;
-        _fallbackApplied = attempt.UsedFallback;
+        _fallbackApplied = _renderUsedFallback;
 
         // A failed render must not satisfy the dedupe, or the same state would keep the fallback icon
-        if (attempt.UsedFallback && _lastRequested is { } last && last.Equals(attempt.Request))
+        if (_renderUsedFallback && _lastRequested is { } last && last.Equals(_renderedRequest))
             _lastRequested = null;
     }
 
@@ -132,11 +146,4 @@ public sealed class TrayIconPresenter<TInput>(
     }
 
     private readonly record struct RenderRequest(TInput Input, int IconSize);
-
-    // Written on the render thread before the queue posts the result to the UI thread, which reads it
-    private sealed class RenderAttempt(RenderRequest request)
-    {
-        public RenderRequest Request { get; } = request;
-        public bool UsedFallback { get; set; }
-    }
 }

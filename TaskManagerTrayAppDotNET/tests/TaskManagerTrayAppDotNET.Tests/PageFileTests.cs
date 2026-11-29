@@ -1,7 +1,10 @@
 using System.Globalization;
+using System.Reflection;
+using Avalonia.Controls;
 using Avalonia.Media;
 using TaskManagerTrayAppDotNET.Models;
 using TaskManagerTrayAppDotNET.Services;
+using TaskManagerTrayAppDotNET.UI;
 using TaskManagerTrayAppDotNET.UI.Performance;
 using static TaskManagerTrayAppDotNET.Tests.TestLocalization;
 using AppStrings = TaskManagerTrayAppDotNET.Localization.Strings;
@@ -38,6 +41,35 @@ public sealed class PageFileTests
                 40.2.ToString("0.0", CultureInfo.CurrentCulture)),
             PageFileHistoryView.FormatLegend(pageFile));
     }
+
+    [Fact]
+    public void ShownLegendMatchesTheFormattedLegendAndKeepsItsStringWhileUnchanged() => AvaloniaTestHost.Run(static () =>
+    {
+        PageFileSnapshot pageFile = new(
+            @"H:\pagefile.sys",
+            "H",
+            InUseBytes: (ulong)(7.9 * Gibibyte),
+            SizeBytes: (ulong)(40.2 * Gibibyte),
+            PeakInUseBytes: 0);
+        PageFileHistoryView view = new(
+            TestPalettes.Default(),
+            new TaskManagerWindowResources(),
+            isLightTheme: false,
+            historyLengthMinutes: 1,
+            sampleIntervalMilliseconds: 1_000);
+        List<TextBlock> legendTexts = (List<TextBlock>)typeof(PageFileHistoryView)
+            .GetField("_legendTexts", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(view)!;
+
+        view.UpdatePresentation([pageFile]);
+        string? shown = legendTexts[0].Text;
+        view.UpdatePresentation([pageFile with { InUseBytes = pageFile.InUseBytes + 1 }]);
+
+        Assert.Equal(PageFileHistoryView.FormatLegend(pageFile), shown);
+        Assert.Same(shown, legendTexts[0].Text);
+        view.UpdatePresentation([pageFile with { InUseBytes = 9 * Gibibyte }]);
+        Assert.Equal(PageFileHistoryView.FormatLegend(pageFile with { InUseBytes = 9 * Gibibyte }), legendTexts[0].Text);
+    });
 
     [Fact]
     public void LaterPageFilesGetLighterShadesOfTheAccentUpToTheLimit()

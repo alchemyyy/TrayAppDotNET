@@ -172,7 +172,9 @@ internal sealed class DiskPerformanceDetailsView : StackPanel
             _writeHistory.GetMaximumValue());
         double scale = CalculateTransferScale(maximumTransfer);
         _graph.SetMaximumValue(scale);
-        _maximumLabel.Text = PerformanceDevicePresentationFactory.FormatBytesPerSecond(scale);
+        _maximumLabel.Text = ToText(
+            PerformanceDevicePresentationFactory.AppendBytesPerSecond(RentTextBuilder(), scale),
+            _maximumLabel.Text);
     }
 
     private PerformanceMetricHistory CreateHistory() => new(

@@ -17,17 +17,29 @@ public sealed class NativeIcon : IDisposable
 
     public IntPtr Handle { get; private set; }
 
-    public static NativeIcon FromIconImage(byte[] imageBytes, int desiredSize)
-    {
-        IntPtr handle = User32.CreateIconFromResourceEx(
+    public static NativeIcon FromIconImage(byte[] imageBytes, int desiredSize) =>
+        FromCreatedHandle(User32.CreateIconFromResourceEx(
             imageBytes,
             (uint)imageBytes.Length,
             fIcon: true,
             IconResourceVersion,
             desiredSize,
             desiredSize,
-            flags: 0);
+            flags: 0));
 
+    /// <summary>Creates an icon from PNG or DIB image bits that stay valid for the duration of the call.</summary>
+    internal static NativeIcon FromIconImage(IntPtr imageBits, int imageLength, int desiredSize) =>
+        FromCreatedHandle(User32.CreateIconFromResourceEx(
+            imageBits,
+            imageLength,
+            fIcon: true,
+            IconExtraction.IconCursorVersion.Default,
+            desiredSize,
+            desiredSize,
+            IconExtraction.LoadImageFlags.LR_DEFAULTCOLOR));
+
+    private static NativeIcon FromCreatedHandle(IntPtr handle)
+    {
         if (handle == IntPtr.Zero)
         {
             int error = Marshal.GetLastWin32Error();

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.NetworkInformation;
+using System.Text;
 using Avalonia.Media;
 using TaskManagerTrayAppDotNET.Services;
 using static TaskManagerTrayAppDotNET.UI.Performance.PerformanceText;
@@ -42,6 +43,12 @@ internal static class PerformanceDevicePresentationFactory
     private const double HertzPerMegahertz = 1_000_000;
     private const string NetworkDeviceNameSeparator = " - ";
 
+    // The graph labels change only with the history length or the language, so samples reuse the latest set
+    private static GraphLabels? s_graphLabels;
+    private static CompositeFormat? s_GPUTitleFormat;
+    private static CompositeFormat? s_diskTitleFormat;
+    private static CompositeFormat? s_diskWithVolumesTitleFormat;
+
     /// <summary>Projects one immutable snapshot into the complete live device list.</summary>
     public static List<PerformanceDevicePresentation> Create(PerformanceSnapshot snapshot) =>
         Create(
@@ -73,13 +80,13 @@ internal static class PerformanceDevicePresentationFactory
         ArgumentNullException.ThrowIfNull(hardwareNameResolver);
         ArgumentNullException.ThrowIfNull(gpuPowerLimits);
 
-        string graphWindow = FormatHistoryWindow(historyLengthMinutes);
+        GraphLabels graphLabels = GetGraphLabels(historyLengthMinutes);
         int capacity = 2 + snapshot.GPUs.Length + snapshot.Networks.Length + snapshot.Disks.Length;
         // Seed separately because the remaining capacity is populated from several spans
         // ReSharper disable once UseObjectOrCollectionInitializer
         List<PerformanceDevicePresentation> devices = new(capacity);
-        devices.Add(CreateCPU(snapshot.CPU, graphWindow, hardwareNameResolver));
-        devices.Add(CreateMemory(snapshot.Memory, graphWindow));
+        devices.Add(CreateCPU(snapshot.CPU, graphLabels.Utilization, hardwareNameResolver));
+        devices.Add(CreateMemory(snapshot.Memory, graphLabels.MemoryUse));
 
         ReadOnlySpan<GPUPerformanceSnapshot> GPUs = snapshot.GPUs.Span;
         for (int GPUIndex = 0; GPUIndex < GPUs.Length; GPUIndex++)
@@ -87,18 +94,18 @@ internal static class PerformanceDevicePresentationFactory
             GPUPerformanceSnapshot GPU = GPUs[GPUIndex];
             devices.Add(CreateGPU(
                 GPU,
-                graphWindow,
+                graphLabels.Utilization,
                 hardwareNameResolver,
                 GetGPUPowerLimitWatts(GPU, gpuPowerLimits)));
         }
 
         ReadOnlySpan<NetworkPerformanceSnapshot> networks = snapshot.Networks.Span;
         for (int networkIndex = 0; networkIndex < networks.Length; networkIndex++)
-            devices.Add(CreateNetwork(networks[networkIndex], graphWindow, hardwareNameResolver));
+            devices.Add(CreateNetwork(networks[networkIndex], graphLabels.LinkUtilization, hardwareNameResolver));
 
         ReadOnlySpan<DiskPerformanceSnapshot> disks = snapshot.Disks.Span;
         for (int diskIndex = 0; diskIndex < disks.Length; diskIndex++)
-            devices.Add(CreateDisk(disks[diskIndex], graphWindow, hardwareNameResolver));
+            devices.Add(CreateDisk(disks[diskIndex], graphLabels.ActiveTime, hardwareNameResolver));
 
         return devices;
     }
@@ -128,6 +135,39 @@ internal static class PerformanceDevicePresentationFactory
             normalizedLength);
     }
 
+    /// <summary>Returns the graph labels for a history length, formatting them again only after it or the language changes.</summary>
+    private static GraphLabels GetGraphLabels(int historyLengthMinutes)
+    {
+        int normalizedLength = PerformanceSamplingSettings.NormalizeHistoryLengthMinutes(
+            historyLengthMinutes);
+        string windowFormat = L(
+            normalizedLength == 1 ? nameof(AppStrings.Perf_MinuteFormat) : nameof(AppStrings.Perf_MinutesFormat));
+        string utilizationFormat = L(nameof(AppStrings.Perf_Graph_UtilizationOverFormat));
+        string memoryUseFormat = L(nameof(AppStrings.Perf_Graph_MemoryUseOverFormat));
+        string linkUtilizationFormat = L(nameof(AppStrings.Perf_Graph_LinkUtilizationOverFormat));
+        string activeTimeFormat = L(nameof(AppStrings.Perf_Graph_ActiveTimeOverFormat));
+        GraphLabels? labels = s_graphLabels;
+        if (labels != null
+            && labels.Matches(
+                normalizedLength,
+                windowFormat,
+                utilizationFormat,
+                memoryUseFormat,
+                linkUtilizationFormat,
+                activeTimeFormat))
+            return labels;
+
+        labels = new GraphLabels(
+            normalizedLength,
+            windowFormat,
+            utilizationFormat,
+            memoryUseFormat,
+            linkUtilizationFormat,
+            activeTimeFormat);
+        s_graphLabels = labels;
+        return labels;
+    }
+
     /// <summary>Returns the saved default power limit in watts a GPU's power should be shown against, or NaN.</summary>
     public static double GetGPUPowerLimitWatts(
         GPUPerformanceSnapshot GPU,
@@ -152,14 +192,24 @@ internal static class PerformanceDevicePresentationFactory
     {
         if (!double.IsFinite(percentOfDefaultLimit) || percentOfDefaultLimit < 0) return Unavailable;
 
+        return AppendGPUPower(RentTextBuilder(), percentOfDefaultLimit, limitWatts).ToString();
+    }
+
+    /// <summary>Appends the text <see cref="FormatGPUPower"/> returns.</summary>
+    internal static StringBuilder AppendGPUPower(StringBuilder builder, double percentOfDefaultLimit, double limitWatts)
+    {
+        if (!double.IsFinite(percentOfDefaultLimit) || percentOfDefaultLimit < 0) return builder.Append(Unavailable);
+
         return double.IsFinite(limitWatts) && limitWatts > 0
-            ? FormatWatts(percentOfDefaultLimit / 100 * limitWatts)
-            : string.Concat(percentOfDefaultLimit.ToString(format: "N0", CultureInfo.CurrentCulture), "%");
+            ? AppendWatts(builder, percentOfDefaultLimit / 100 * limitWatts)
+            : builder.Append(CultureInfo.CurrentCulture, $"{percentOfDefaultLimit:N0}%");
     }
 
     /// <summary>Formats a power reading in whole watts.</summary>
-    internal static string FormatWatts(double watts) =>
-        string.Concat(watts.ToString(format: "N0", CultureInfo.CurrentCulture), " W");
+    internal static string FormatWatts(double watts) => AppendWatts(RentTextBuilder(), watts).ToString();
+
+    private static StringBuilder AppendWatts(StringBuilder builder, double watts) =>
+        builder.Append(CultureInfo.CurrentCulture, $"{watts:N0} W");
 
     /// <summary>Calculates the normalized network value used by cards and history graphs.</summary>
     public static bool TryGetNetworkUtilization(
@@ -181,7 +231,7 @@ internal static class PerformanceDevicePresentationFactory
 
     private static PerformanceDevicePresentation CreateCPU(
         CPUPerformanceSnapshot sample,
-        string graphWindow,
+        string graphLabel,
         PerformanceHardwareNameResolver hardwareNameResolver)
     {
         string hardwareName = hardwareNameResolver.Resolve(sample.Kind, sample.Name);
@@ -246,7 +296,7 @@ internal static class PerformanceDevicePresentationFactory
             Title: L(nameof(AppStrings.Perf_Title_CPU)),
             hardwareName,
             hardwareName,
-            F(nameof(AppStrings.Perf_Graph_UtilizationOverFormat), graphWindow),
+            graphLabel,
             sample.HasUtilizationSample,
             sample.UtilizationPercent,
             cardValues,
@@ -255,7 +305,7 @@ internal static class PerformanceDevicePresentationFactory
 
     private static PerformanceDevicePresentation CreateMemory(
         MemoryPerformanceSnapshot sample,
-        string graphWindow)
+        string graphLabel)
     {
         string? used = sample.HasMemoryData ? FormatBytes(sample.UsedPhysicalBytes) : null;
         string? total = sample.HasMemoryData ? FormatBytes(sample.TotalPhysicalBytes) : null;
@@ -281,7 +331,7 @@ internal static class PerformanceDevicePresentationFactory
             new(Name: "committed", committed),
             new(Name: "cached", cached)
         ];
-        List<PerformanceStatistic> statistics =
+        PerformanceStatistic[] statistics =
         [
             new(Label: L(nameof(AppStrings.Perf_Label_InUseCompressed)), inUse),
             new(Label: L(nameof(AppStrings.Perf_Label_Available)), available ?? Unavailable),
@@ -292,19 +342,16 @@ internal static class PerformanceDevicePresentationFactory
             new(
                 Label: L(nameof(AppStrings.Perf_Label_Speed)),
                 sample.Hardware.SpeedMegatransfersPerSecond > 0
-                    ? string.Concat(
-                        sample.Hardware.SpeedMegatransfersPerSecond.ToString(
-                            format: "0",
-                            CultureInfo.CurrentCulture),
-                        str1: " MT/s")
+                    ? string.Create(
+                        CultureInfo.CurrentCulture,
+                        $"{sample.Hardware.SpeedMegatransfersPerSecond:0} MT/s")
                     : Unavailable),
             new(
                 Label: L(nameof(AppStrings.Perf_Label_SlotsUsed)),
                 sample.Hardware is { UsedSlotCount: > 0, TotalSlotCount: > 0 }
-                    ? string.Concat(
-                        sample.Hardware.UsedSlotCount.ToString(CultureInfo.CurrentCulture),
-                        str1: " of ",
-                        sample.Hardware.TotalSlotCount.ToString(CultureInfo.CurrentCulture))
+                    ? string.Create(
+                        CultureInfo.CurrentCulture,
+                        $"{sample.Hardware.UsedSlotCount} of {sample.Hardware.TotalSlotCount}")
                     : Unavailable),
             new(
                 Label: L(nameof(AppStrings.Perf_Label_FormFactor)),
@@ -320,24 +367,32 @@ internal static class PerformanceDevicePresentationFactory
         MemoryFirmwarePerformance firmware = sample.FirmwarePerformance;
         if (firmware.HasLatency)
         {
-            statistics.Add(new PerformanceStatistic(
-                Label: L(nameof(AppStrings.Perf_Label_FirmwareLatency)),
-                FormatFirmwareMetric(
-                    firmware.AccessLatencyPicoseconds,
-                    firmware.ReadLatencyPicoseconds,
-                    firmware.WriteLatencyPicoseconds,
-                    FormatLatencyRange)));
+            statistics =
+            [
+                .. statistics,
+                new PerformanceStatistic(
+                    Label: L(nameof(AppStrings.Perf_Label_FirmwareLatency)),
+                    FormatFirmwareMetric(
+                        firmware.AccessLatencyPicoseconds,
+                        firmware.ReadLatencyPicoseconds,
+                        firmware.WriteLatencyPicoseconds,
+                        FormatLatencyRange))
+            ];
         }
 
         if (firmware.HasBandwidth)
         {
-            statistics.Add(new PerformanceStatistic(
-                Label: L(nameof(AppStrings.Perf_Label_FirmwareBandwidth)),
-                FormatFirmwareMetric(
-                    firmware.AccessBandwidthMegabytesPerSecond,
-                    firmware.ReadBandwidthMegabytesPerSecond,
-                    firmware.WriteBandwidthMegabytesPerSecond,
-                    FormatBandwidthRange)));
+            statistics =
+            [
+                .. statistics,
+                new PerformanceStatistic(
+                    Label: L(nameof(AppStrings.Perf_Label_FirmwareBandwidth)),
+                    FormatFirmwareMetric(
+                        firmware.AccessBandwidthMegabytesPerSecond,
+                        firmware.ReadBandwidthMegabytesPerSecond,
+                        firmware.WriteBandwidthMegabytesPerSecond,
+                        FormatBandwidthRange))
+            ];
         }
 
         return new PerformanceDevicePresentation(
@@ -347,11 +402,11 @@ internal static class PerformanceDevicePresentationFactory
             Title: L(nameof(AppStrings.Perf_Title_Memory)),
             Description: string.Empty,
             HardwareName: string.Empty,
-            F(nameof(AppStrings.Perf_Graph_MemoryUseOverFormat), graphWindow),
+            graphLabel,
             sample.HasMemoryData,
             sample.UtilizationPercent,
             cardValues,
-            statistics.ToArray());
+            statistics);
     }
 
     /// <summary>Shows the combined access figure, or the read and write figures when only those are declared.</summary>
@@ -389,7 +444,7 @@ internal static class PerformanceDevicePresentationFactory
 
     private static PerformanceDevicePresentation CreateGPU(
         GPUPerformanceSnapshot sample,
-        string graphWindow,
+        string graphLabel,
         PerformanceHardwareNameResolver hardwareNameResolver,
         double powerLimitWatts)
     {
@@ -409,9 +464,7 @@ internal static class PerformanceDevicePresentationFactory
             ? FormatBytePair(sample.SharedMemoryBytes, sample.SharedMemoryCapacityBytes)
             : null;
         string? temperature = details?.HasTemperatureData == true
-            ? string.Concat(
-                details.TemperatureCelsius.ToString(format: "N0", CultureInfo.CurrentCulture),
-                str1: " \u00B0C")
+            ? string.Create(CultureInfo.CurrentCulture, $"{details.TemperatureCelsius:N0} \u00B0C")
             : null;
         string directXVersion = details != null
                                 && !string.IsNullOrWhiteSpace(details.DirectXVersion)
@@ -478,10 +531,13 @@ internal static class PerformanceDevicePresentationFactory
             sample.DeviceID,
             sample.Kind,
             sample.SortKey,
-            F(nameof(AppStrings.Perf_Title_GPUFormat), sample.SortKey),
+            string.Format(
+                CultureInfo.CurrentCulture,
+                GetFormat(ref s_GPUTitleFormat, nameof(AppStrings.Perf_Title_GPUFormat)),
+                sample.SortKey),
             hardwareName,
             hardwareName,
-            F(nameof(AppStrings.Perf_Graph_UtilizationOverFormat), graphWindow),
+            graphLabel,
             sample.HasUtilizationSample,
             sample.UtilizationPercent,
             cardValues,
@@ -504,7 +560,7 @@ internal static class PerformanceDevicePresentationFactory
 
     private static PerformanceDevicePresentation CreateNetwork(
         NetworkPerformanceSnapshot sample,
-        string graphWindow,
+        string graphLabel,
         PerformanceHardwareNameResolver hardwareNameResolver)
     {
         string hardwareName = hardwareNameResolver.Resolve(sample.Kind, sample.Description);
@@ -550,7 +606,7 @@ internal static class PerformanceDevicePresentationFactory
             FormatNetworkTitle(sample.InterfaceType),
             FormatNetworkSubtitle(sample.Name, hardwareName),
             hardwareName,
-            F(nameof(AppStrings.Perf_Graph_LinkUtilizationOverFormat), graphWindow),
+            graphLabel,
             hasNormalizedUtilization,
             utilizationPercent,
             cardValues,
@@ -559,7 +615,7 @@ internal static class PerformanceDevicePresentationFactory
 
     private static PerformanceDevicePresentation CreateDisk(
         DiskPerformanceSnapshot sample,
-        string graphWindow,
+        string graphLabel,
         PerformanceHardwareNameResolver hardwareNameResolver)
     {
         DiskPerformanceDetailsSnapshot? details = sample.Details;
@@ -578,12 +634,17 @@ internal static class PerformanceDevicePresentationFactory
         string hardwareName = hardwareNameResolver.Resolve(sample.Kind, model);
         string? utilization = FormatReportedPercent(hasPerformanceSample, activeTimePercent);
         string title = string.IsNullOrWhiteSpace(volumeNames)
-            ? F(nameof(AppStrings.Perf_Title_DiskFormat), sample.SortKey)
-            : F(nameof(AppStrings.Perf_Title_DiskWithVolumesFormat), sample.SortKey, volumeNames);
+            ? string.Format(
+                CultureInfo.CurrentCulture,
+                GetFormat(ref s_diskTitleFormat, nameof(AppStrings.Perf_Title_DiskFormat)),
+                sample.SortKey)
+            : string.Format(
+                CultureInfo.CurrentCulture,
+                GetFormat(ref s_diskWithVolumesTitleFormat, nameof(AppStrings.Perf_Title_DiskWithVolumesFormat)),
+                sample.SortKey,
+                volumeNames);
         string? responseTime = hasPerformanceSample
-            ? string.Concat(
-                averageResponseTimeMilliseconds.ToString(format: "N1", CultureInfo.CurrentCulture),
-                str1: " ms")
+            ? string.Create(CultureInfo.CurrentCulture, $"{averageResponseTimeMilliseconds:N1} ms")
             : null;
         string? read = hasPerformanceSample ? FormatBytesPerSecond(readBytesPerSecond) : null;
         string? write = hasPerformanceSample ? FormatBytesPerSecond(writeBytesPerSecond) : null;
@@ -627,7 +688,7 @@ internal static class PerformanceDevicePresentationFactory
             title,
             hardwareName,
             hardwareName,
-            F(nameof(AppStrings.Perf_Graph_ActiveTimeOverFormat), graphWindow),
+            graphLabel,
             hasPerformanceSample,
             activeTimePercent,
             cardValues,
@@ -662,13 +723,20 @@ internal static class PerformanceDevicePresentationFactory
     internal static string FormatPercent(bool isAvailable, double value) =>
         FormatReportedPercent(isAvailable, value) ?? Unavailable;
 
+    /// <summary>Appends the text <see cref="FormatPercent"/> returns.</summary>
+    internal static StringBuilder AppendPercent(StringBuilder builder, bool isAvailable, double value) =>
+        isAvailable && double.IsFinite(value)
+            ? AppendReportedPercent(builder, value)
+            : builder.Append(Unavailable);
+
     /// <summary>Formats a whole percentage, or returns null when it was not reported.</summary>
     private static string? FormatReportedPercent(bool isAvailable, double value) =>
         isAvailable && double.IsFinite(value)
-            ? string.Concat(
-                Math.Clamp(value, min: 0, max: 100).ToString(format: "N0", CultureInfo.CurrentCulture),
-                str1: "%")
+            ? AppendReportedPercent(RentTextBuilder(), value).ToString()
             : null;
+
+    private static StringBuilder AppendReportedPercent(StringBuilder builder, double value) =>
+        builder.Append(CultureInfo.CurrentCulture, $"{Math.Clamp(value, min: 0, max: 100):N0}%");
 
     private static string FormatCount(int value) =>
         value > 0 ? value.ToString(format: "N0", CultureInfo.CurrentCulture) : Unavailable;
@@ -716,12 +784,8 @@ internal static class PerformanceDevicePresentationFactory
             suffix = "B";
         }
 
-        return string.Concat(
-            FormatScaledNumber(value / divisor),
-            "/",
-            FormatScaledNumber(limit / divisor),
-            " ",
-            suffix);
+        StringBuilder builder = AppendScaledNumber(RentTextBuilder(), value / divisor).Append('/');
+        return AppendScaledNumber(builder, limit / divisor).Append(' ').Append(suffix).ToString();
     }
 
     private static string? FormatReportedBytes(long value) =>
@@ -729,49 +793,59 @@ internal static class PerformanceDevicePresentationFactory
 
     internal static string FormatBytesPerSecond(double value) =>
         double.IsFinite(value) && value >= 0
-            ? string.Concat(FormatBytes(value), str1: "/s")
+            ? AppendBytesPerSecond(RentTextBuilder(), value).ToString()
             : Unavailable;
+
+    /// <summary>Appends the text <see cref="FormatBytesPerSecond"/> returns.</summary>
+    internal static StringBuilder AppendBytesPerSecond(StringBuilder builder, double value) =>
+        double.IsFinite(value) && value >= 0
+            ? AppendBytes(builder, value).Append("/s")
+            : builder.Append(Unavailable);
 
     internal static string FormatBytes(ulong value) => FormatBytes((double)value);
 
-    internal static string FormatBytes(double value)
+    internal static string FormatBytes(double value) =>
+        double.IsFinite(value) && value >= 0 ? AppendBytes(RentTextBuilder(), value).ToString() : Unavailable;
+
+    /// <summary>Appends the text <see cref="FormatBytes(double)"/> returns.</summary>
+    internal static StringBuilder AppendBytes(StringBuilder builder, double value)
     {
-        if (!double.IsFinite(value) || value < 0) return Unavailable;
+        if (!double.IsFinite(value) || value < 0) return builder.Append(Unavailable);
         if (value >= BytesPerTebibyte)
-            return FormatScaled(value / BytesPerTebibyte, suffix: "TB");
+            return AppendScaled(builder, value / BytesPerTebibyte, suffix: "TB");
         if (value >= BytesPerGibibyte)
-            return FormatScaled(value / BytesPerGibibyte, suffix: "GB");
+            return AppendScaled(builder, value / BytesPerGibibyte, suffix: "GB");
         if (value >= BytesPerMebibyte)
-            return FormatScaled(value / BytesPerMebibyte, suffix: "MB");
+            return AppendScaled(builder, value / BytesPerMebibyte, suffix: "MB");
         if (value >= BytesPerKibibyte)
-            return FormatScaled(value / BytesPerKibibyte, suffix: "KB");
-        return string.Concat(value.ToString(format: "N0", CultureInfo.CurrentCulture), str1: " B");
+            return AppendScaled(builder, value / BytesPerKibibyte, suffix: "KB");
+        return builder.Append(CultureInfo.CurrentCulture, $"{value:N0} B");
     }
 
-    private static string FormatScaled(double value, string suffix) =>
-        string.Concat(FormatScaledNumber(value), str1: " ", suffix);
+    private static StringBuilder AppendScaled(StringBuilder builder, double value, string suffix) =>
+        AppendScaledNumber(builder, value).Append(' ').Append(suffix);
 
-    private static string FormatScaledNumber(double value) =>
-        value.ToString(value >= 100 ? "N0" : "N1", CultureInfo.CurrentCulture);
+    private static StringBuilder AppendScaledNumber(StringBuilder builder, double value) =>
+        value >= 100
+            ? builder.Append(CultureInfo.CurrentCulture, $"{value:N0}")
+            : builder.Append(CultureInfo.CurrentCulture, $"{value:N1}");
 
     private static string FormatHertz(ulong hertz) =>
-        string.Concat(
-            (hertz / HertzPerGigahertz).ToString(format: "N2", CultureInfo.CurrentCulture),
-            str1: " GHz");
+        string.Create(CultureInfo.CurrentCulture, $"{hertz / HertzPerGigahertz:N2} GHz");
 
     /// <summary>Formats a GPU clock in megahertz, the unit GPU vendors publish clocks in.</summary>
     internal static string FormatMegahertz(double hertz) =>
+        double.IsFinite(hertz) && hertz > 0 ? AppendMegahertz(RentTextBuilder(), hertz).ToString() : Unavailable;
+
+    /// <summary>Appends the text <see cref="FormatMegahertz"/> returns.</summary>
+    internal static StringBuilder AppendMegahertz(StringBuilder builder, double hertz) =>
         double.IsFinite(hertz) && hertz > 0
-            ? string.Concat(
-                (hertz / HertzPerMegahertz).ToString(format: "N0", CultureInfo.CurrentCulture),
-                str1: " MHz")
-            : Unavailable;
+            ? builder.Append(CultureInfo.CurrentCulture, $"{hertz / HertzPerMegahertz:N0} MHz")
+            : builder.Append(Unavailable);
 
     private static string FormatBitRate(long bitsPerSecond) =>
         bitsPerSecond > 0
-            ? string.Concat(
-                (bitsPerSecond / BitsPerMegabit).ToString(format: "N0", CultureInfo.CurrentCulture),
-                str1: " Mbps")
+            ? string.Create(CultureInfo.CurrentCulture, $"{bitsPerSecond / BitsPerMegabit:N0} Mbps")
             : Unavailable;
 
     private static string FormatUptime(TimeSpan uptime)
@@ -780,5 +854,56 @@ internal static class PerformanceDevicePresentationFactory
         return string.Create(
             CultureInfo.CurrentCulture,
             $"{(int)uptime.TotalDays}:{uptime.Hours:00}:{uptime.Minutes:00}:{uptime.Seconds:00}");
+    }
+
+    /// <summary>The graph labels for one history length in one language.</summary>
+    private sealed class GraphLabels
+    {
+        private readonly int _historyLengthMinutes;
+        private readonly string _windowFormat;
+        private readonly string _utilizationFormat;
+        private readonly string _memoryUseFormat;
+        private readonly string _linkUtilizationFormat;
+        private readonly string _activeTimeFormat;
+
+        public GraphLabels(
+            int historyLengthMinutes,
+            string windowFormat,
+            string utilizationFormat,
+            string memoryUseFormat,
+            string linkUtilizationFormat,
+            string activeTimeFormat)
+        {
+            _historyLengthMinutes = historyLengthMinutes;
+            _windowFormat = windowFormat;
+            _utilizationFormat = utilizationFormat;
+            _memoryUseFormat = memoryUseFormat;
+            _linkUtilizationFormat = linkUtilizationFormat;
+            _activeTimeFormat = activeTimeFormat;
+            string graphWindow = string.Format(CultureInfo.CurrentCulture, windowFormat, historyLengthMinutes);
+            Utilization = string.Format(CultureInfo.CurrentCulture, utilizationFormat, graphWindow);
+            MemoryUse = string.Format(CultureInfo.CurrentCulture, memoryUseFormat, graphWindow);
+            LinkUtilization = string.Format(CultureInfo.CurrentCulture, linkUtilizationFormat, graphWindow);
+            ActiveTime = string.Format(CultureInfo.CurrentCulture, activeTimeFormat, graphWindow);
+        }
+
+        public string Utilization { get; }
+        public string MemoryUse { get; }
+        public string LinkUtilization { get; }
+        public string ActiveTime { get; }
+
+        public bool Matches(
+            int historyLengthMinutes,
+            string windowFormat,
+            string utilizationFormat,
+            string memoryUseFormat,
+            string linkUtilizationFormat,
+            string activeTimeFormat) =>
+            _historyLengthMinutes == historyLengthMinutes
+            && string.Equals(_windowFormat, windowFormat, StringComparison.Ordinal)
+            && string.Equals(_utilizationFormat, utilizationFormat, StringComparison.Ordinal)
+            && string.Equals(_memoryUseFormat, memoryUseFormat, StringComparison.Ordinal)
+            && string.Equals(_linkUtilizationFormat, linkUtilizationFormat, StringComparison.Ordinal)
+            && string.Equals(_activeTimeFormat, activeTimeFormat, StringComparison.Ordinal);
     }
 }

@@ -88,15 +88,18 @@ internal sealed class PerformanceCardLineFormat
         return new PerformanceCardLineFormat(parts.ToArray());
     }
 
-    /// <summary>Renders the line, inserting <paramref name="description"/> for the description value.</summary>
-    public string Render(ReadOnlySpan<PerformanceCardValue> values, string description)
+    /// <summary>
+    /// Renders the line, inserting <paramref name="description"/> for the description value. Returns
+    /// <paramref name="previous"/> when it already holds the rendered text.
+    /// </summary>
+    public string Render(ReadOnlySpan<PerformanceCardValue> values, string description, string? previous = null)
     {
         if (_parts.Length == 0) return string.Empty;
 
         StringBuilder builder = t_builder ??= new StringBuilder();
         builder.Clear();
         AppendParts(builder, _parts, values, description, isOptional: false);
-        return builder.ToString();
+        return ToText(builder, previous);
     }
 
     private static void AppendParts(
@@ -310,14 +313,17 @@ internal sealed class PerformanceDeviceCardLayout
         return description;
     }
 
-    public PerformanceDeviceCardText Format(PerformanceDevicePresentation device)
+    public PerformanceDeviceCardText Format(PerformanceDevicePresentation device) => Format(device, previous: default);
+
+    /// <summary>Formats the card, keeping the strings of <paramref name="previous"/> whose text is unchanged.</summary>
+    public PerformanceDeviceCardText Format(PerformanceDevicePresentation device, PerformanceDeviceCardText previous)
     {
         string description = ResolveDescription(device);
         ReadOnlySpan<PerformanceCardValue> values = device.CardValues.Span;
         return new PerformanceDeviceCardText(
             ResolveTitle(device),
-            LineCount > 0 ? _lines[0].Render(values, description) : string.Empty,
-            LineCount > 1 ? _lines[1].Render(values, description) : string.Empty);
+            LineCount > 0 ? _lines[0].Render(values, description, previous.FirstLine) : string.Empty,
+            LineCount > 1 ? _lines[1].Render(values, description, previous.SecondLine) : string.Empty);
     }
 }
 

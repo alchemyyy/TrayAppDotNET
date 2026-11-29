@@ -488,9 +488,8 @@ public sealed class AxamlPropertyLinkerGenerator : IIncrementalGenerator
         builder.Append(".AxamlPropertyLinkerRuntime.");
         builder.Append(ReaderMethod(resource.Kind));
         builder.Append("(_owner, ");
-        builder.Append(CSharpNames.StringLiteral(resource.Prefix + "."));
-        builder.Append(", ");
-        builder.Append(CSharpNames.StringLiteral(resource.PropertyName));
+        // One literal key, so a read builds no string
+        builder.Append(CSharpNames.StringLiteral(resource.Prefix + "." + resource.PropertyName));
         builder.AppendLine(");");
     }
 
@@ -506,8 +505,8 @@ public sealed class AxamlPropertyLinkerGenerator : IIncrementalGenerator
         builder.AppendLine("    {");
         builder.Append(
             """
-                    public static double Double(object owner, string prefix, string name) =>
-                        Resource(owner, prefix, name) switch
+                    public static double Double(object owner, string key) =>
+                        Resource(owner, key) switch
                         {
                             double value => value,
                             int value => value,
@@ -515,38 +514,38 @@ public sealed class AxamlPropertyLinkerGenerator : IIncrementalGenerator
                             object value => global::System.Convert.ToDouble(value, global::System.Globalization.CultureInfo.InvariantCulture),
                         };
 
-                    public static int Int(object owner, string prefix, string name) =>
-                        (int)global::System.Math.Round(Double(owner, prefix, name));
+                    public static int Int(object owner, string key) =>
+                        (int)global::System.Math.Round(Double(owner, key));
 
-                    public static string String(object owner, string prefix, string name) =>
-                        Resource(owner, prefix, name) switch
+                    public static string String(object owner, string key) =>
+                        Resource(owner, key) switch
                         {
                             string value => value,
                             object value => global::System.Convert.ToString(value, global::System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
                         };
 
-                    public static global::Avalonia.Thickness Thickness(object owner, string prefix, string name) =>
-                        Resource(owner, prefix, name) is global::Avalonia.Thickness value
+                    public static global::Avalonia.Thickness Thickness(object owner, string key) =>
+                        Resource(owner, key) is global::Avalonia.Thickness value
                             ? value
-                            : throw InvalidType(prefix, name, nameof(global::Avalonia.Thickness));
+                            : throw InvalidType(key, nameof(global::Avalonia.Thickness));
 
-                    public static global::Avalonia.CornerRadius CornerRadius(object owner, string prefix, string name) =>
-                        Resource(owner, prefix, name) is global::Avalonia.CornerRadius value
+                    public static global::Avalonia.CornerRadius CornerRadius(object owner, string key) =>
+                        Resource(owner, key) is global::Avalonia.CornerRadius value
                             ? value
-                            : throw InvalidType(prefix, name, nameof(global::Avalonia.CornerRadius));
+                            : throw InvalidType(key, nameof(global::Avalonia.CornerRadius));
 
-                    public static global::Avalonia.Media.Color Color(object owner, string prefix, string name) =>
-                        Resource(owner, prefix, name) switch
+                    public static global::Avalonia.Media.Color Color(object owner, string key) =>
+                        Resource(owner, key) switch
                         {
                             global::Avalonia.Media.Color value => value,
                             string value => global::Avalonia.Media.Color.Parse(value),
-                            object => throw InvalidType(prefix, name, nameof(global::Avalonia.Media.Color)),
+                            object => throw InvalidType(key, nameof(global::Avalonia.Media.Color)),
                         };
 
-                    public static global::Avalonia.Media.TranslateTransform TranslateTransform(object owner, string prefix, string name)
+                    public static global::Avalonia.Media.TranslateTransform TranslateTransform(object owner, string key)
                     {
-                        if (Resource(owner, prefix, name) is not global::Avalonia.Media.TranslateTransform value)
-                            throw InvalidType(prefix, name, nameof(global::Avalonia.Media.TranslateTransform));
+                        if (Resource(owner, key) is not global::Avalonia.Media.TranslateTransform value)
+                            throw InvalidType(key, nameof(global::Avalonia.Media.TranslateTransform));
 
                         return new global::Avalonia.Media.TranslateTransform(value.X, value.Y);
                     }
@@ -557,13 +556,13 @@ public sealed class AxamlPropertyLinkerGenerator : IIncrementalGenerator
         {
             builder.Append(
                 """
-                        public static global::TrayAppDotNETCommon.Visuals.Glyph Glyph(object owner, string prefix, string name)
+                        public static global::TrayAppDotNETCommon.Visuals.Glyph Glyph(object owner, string key)
                         {
-                            if (Resource(owner, prefix, name) is not global::TrayAppDotNETCommon.Visuals.GlyphDefinition definition)
-                                throw InvalidType(prefix, name, nameof(global::TrayAppDotNETCommon.Visuals.GlyphDefinition));
+                            if (Resource(owner, key) is not global::TrayAppDotNETCommon.Visuals.GlyphDefinition definition)
+                                throw InvalidType(key, nameof(global::TrayAppDotNETCommon.Visuals.GlyphDefinition));
 
                             global::TrayAppDotNETCommon.Visuals.Glyph glyph = definition.ToGlyph();
-                            global::TrayAppDotNETCommon.UI.Debugging.DebugUIProvenance.RegisterGlyphResource(glyph, prefix + name);
+                            global::TrayAppDotNETCommon.UI.Debugging.DebugUIProvenance.RegisterGlyphResource(glyph, key);
                             return glyph;
                         }
 
@@ -574,19 +573,18 @@ public sealed class AxamlPropertyLinkerGenerator : IIncrementalGenerator
         {
             builder.Append(
                 """
-                        public static global::TrayAppDotNETCommon.Visuals.ThemeColor ThemeColor(object owner, string prefix, string name) =>
-                            Resource(owner, prefix, name) is global::TrayAppDotNETCommon.Visuals.ThemeColor value
+                        public static global::TrayAppDotNETCommon.Visuals.ThemeColor ThemeColor(object owner, string key) =>
+                            Resource(owner, key) is global::TrayAppDotNETCommon.Visuals.ThemeColor value
                                 ? value
-                                : throw InvalidType(prefix, name, nameof(global::TrayAppDotNETCommon.Visuals.ThemeColor));
+                                : throw InvalidType(key, nameof(global::TrayAppDotNETCommon.Visuals.ThemeColor));
 
                 """);
         }
 
         builder.Append(
             """
-                    private static object Resource(object owner, string prefix, string name)
+                    private static object Resource(object owner, string key)
                     {
-                        string key = prefix + name;
                         if (owner is global::Avalonia.Controls.ResourceDictionary resources)
                         {
                             object? dictionaryValue = resources[key];
@@ -604,11 +602,8 @@ public sealed class AxamlPropertyLinkerGenerator : IIncrementalGenerator
                         throw new global::System.InvalidOperationException($"Missing AXAML resource '{key}'.");
                     }
 
-                    private static global::System.InvalidOperationException InvalidType(
-                        string prefix,
-                        string name,
-                        string expectedType) =>
-                        new($"AXAML resource '{prefix}{name}' is not a {expectedType}.");
+                    private static global::System.InvalidOperationException InvalidType(string key, string expectedType) =>
+                        new($"AXAML resource '{key}' is not a {expectedType}.");
                 }
             }
 

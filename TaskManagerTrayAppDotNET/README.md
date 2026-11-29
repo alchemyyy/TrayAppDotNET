@@ -32,7 +32,9 @@ User documentation: [documentation/docs/apps/task-manager](../documentation/docs
 The Processes table is one custom-painted Avalonia control. It creates no per-row controls or per-row view models,
 uses arithmetic hit-testing, paints only the effective viewport plus one overscan row, and stores row order in a
 preallocated integer array. Static formatted text caches are keyed by process identity, so inserting or sorting processes does
-not invalidate every row after the insertion point.
+not invalidate every row after the insertion point. Live cells keep their drawings between refreshes and redo only a
+cell whose text changed: numbers are formatted into a reused buffer and drawn as one glyph run per cell, composed from
+a per-font cache of shaped characters, so a refresh lays out no text for them.
 
 Process sampling runs on one dedicated normal-priority thread (below-normal starves whenever normal-priority work
 saturates every core). Each refresh is one `NtQuerySystemInformation(SystemProcessInformation)` query whose records are

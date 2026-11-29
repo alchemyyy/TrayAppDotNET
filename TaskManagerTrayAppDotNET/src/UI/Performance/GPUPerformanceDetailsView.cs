@@ -1,5 +1,6 @@
 using static TaskManagerTrayAppDotNET.UI.Performance.PerformanceText;
 using System.Globalization;
+using System.Text;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -44,6 +45,8 @@ internal sealed class GPUPerformanceDetailsView : Grid
     private readonly PerformanceHistoryGraph _pairedEngineGraph;
     private readonly TextBlock _pairedEngineTitleLabel;
     private readonly TextBlock _pairedEngineValueLabel;
+    private string? _pairedEngineTitlePrimaryName;
+    private string? _pairedEngineTitleSecondaryName;
     private readonly PerformanceMetricHistoryGraph _powerGraph;
     private readonly TextBlock _powerValueLabel;
     private readonly PerformanceMetricHistoryGraph _clockGraph;
@@ -472,22 +475,30 @@ internal sealed class GPUPerformanceDetailsView : Grid
         for (int cellIndex = 0; cellIndex < SingleEngineCellCount; cellIndex++)
         {
             _singleEngineTitleLabels[cellIndex].Text = _engineNames[cellIndex];
-            _singleEngineValueLabels[cellIndex].Text = FormatLaneValue(cellIndex);
+            TextBlock valueLabel = _singleEngineValueLabels[cellIndex];
+            valueLabel.Text = ToText(AppendLaneValue(RentTextBuilder(), cellIndex), valueLabel.Text);
         }
 
-        _pairedEngineTitleLabel.Text = CombineEngineTitles(
-            _engineNames[PairedPrimaryLane],
-            _engineNames[PairedSecondaryLane]);
-        _pairedEngineValueLabel.Text = string.Concat(
-            FormatLaneValue(PairedPrimaryLane),
-            " / ",
-            FormatLaneValue(PairedSecondaryLane));
+        string primaryName = _engineNames[PairedPrimaryLane];
+        string secondaryName = _engineNames[PairedSecondaryLane];
+        if (!string.Equals(primaryName, _pairedEngineTitlePrimaryName, StringComparison.Ordinal)
+            || !string.Equals(secondaryName, _pairedEngineTitleSecondaryName, StringComparison.Ordinal))
+        {
+            _pairedEngineTitlePrimaryName = primaryName;
+            _pairedEngineTitleSecondaryName = secondaryName;
+            _pairedEngineTitleLabel.Text = CombineEngineTitles(primaryName, secondaryName);
+        }
+
+        StringBuilder pairedValue = AppendLaneValue(RentTextBuilder(), PairedPrimaryLane).Append(" / ");
+        _pairedEngineValueLabel.Text = ToText(
+            AppendLaneValue(pairedValue, PairedSecondaryLane),
+            _pairedEngineValueLabel.Text);
     }
 
-    private string FormatLaneValue(int laneIndex) =>
+    private StringBuilder AppendLaneValue(StringBuilder builder, int laneIndex) =>
         _engineHasSample[laneIndex]
-            ? PerformanceDevicePresentationFactory.FormatPercent(isAvailable: true, _engineUtilization[laneIndex])
-            : Unavailable;
+            ? PerformanceDevicePresentationFactory.AppendPercent(builder, isAvailable: true, _engineUtilization[laneIndex])
+            : builder.Append(Unavailable);
 
     private string? FormatPairedEngineHover(long timestamp)
     {
@@ -513,7 +524,14 @@ internal sealed class GPUPerformanceDetailsView : Grid
 
     private void UpdatePowerLabel() =>
         _powerValueLabel.Text = _powerStatus
-                                ?? (_hasPowerSample ? FormatPowerValue(_latestPowerPercent) : Unavailable);
+                                ?? (_hasPowerSample
+                                    ? ToText(
+                                        PerformanceDevicePresentationFactory.AppendGPUPower(
+                                            RentTextBuilder(),
+                                            _latestPowerPercent,
+                                            _powerLimitWatts),
+                                        _powerValueLabel.Text)
+                                    : Unavailable);
 
     /// <summary>
     /// Appends the GPU and memory clocks. The GPU clock is scaled to the driver's maximum (its boost limit) or the
@@ -537,10 +555,14 @@ internal sealed class GPUPerformanceDetailsView : Grid
         }
 
         _clockValueLabel.Text = hasClock
-            ? PerformanceDevicePresentationFactory.FormatMegahertz(details!.ClockHertz)
+            ? ToText(
+                PerformanceDevicePresentationFactory.AppendMegahertz(RentTextBuilder(), details!.ClockHertz),
+                _clockValueLabel.Text)
             : Unavailable;
         _memoryClockValueLabel.Text = hasMemoryClock
-            ? PerformanceDevicePresentationFactory.FormatMegahertz(details!.MemoryClockHertz)
+            ? ToText(
+                PerformanceDevicePresentationFactory.AppendMegahertz(RentTextBuilder(), details!.MemoryClockHertz),
+                _memoryClockValueLabel.Text)
             : Unavailable;
     }
 
@@ -621,7 +643,9 @@ internal sealed class GPUPerformanceDetailsView : Grid
             : Math.Max(val1: 1, _dedicatedMemoryHistory.GetMaximumValue());
         _memoryGraph.SetMaximumValue(dedicatedCapacity);
         _memoryCapacityLabel.Text = dedicatedCapacityBytes > 0
-            ? PerformanceDevicePresentationFactory.FormatBytes(dedicatedCapacityBytes)
+            ? ToText(
+                PerformanceDevicePresentationFactory.AppendBytes(RentTextBuilder(), dedicatedCapacityBytes),
+                _memoryCapacityLabel.Text)
             : Unavailable;
     }
 

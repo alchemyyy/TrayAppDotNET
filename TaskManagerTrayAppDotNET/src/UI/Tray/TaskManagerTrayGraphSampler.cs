@@ -13,14 +13,17 @@ internal static class TaskManagerTrayGraphSampler
         return clampedFraction * clampedFraction;
     }
 
-    /// <summary>Evaluates a caller-specified placement function for every displayed sample's time fraction.</summary>
-    internal static double[] CreateSamplePositions(
+    /// <summary>
+    /// Evaluates a caller-specified placement function for every displayed sample's time fraction into
+    /// <paramref name="samplePositions"/>, which holds one position per time fraction.
+    /// </summary>
+    internal static void CreateSamplePositions(
         ReadOnlySpan<double> timeFractions,
+        Span<double> samplePositions,
         MarqueeSamplePlacementFunction? placementFunction = null)
     {
         MarqueeSamplePlacementFunction effectivePlacementFunction =
             placementFunction ?? DefaultSamplePlacement;
-        double[] samplePositions = new double[timeFractions.Length];
         for (int sampleIndex = 0; sampleIndex < timeFractions.Length; sampleIndex++)
         {
             double samplePosition = effectivePlacementFunction(timeFractions[sampleIndex]);
@@ -38,7 +41,5 @@ internal static class TaskManagerTrayGraphSampler
 
             samplePositions[sampleIndex] = samplePosition;
         }
-
-        return samplePositions;
     }
 }

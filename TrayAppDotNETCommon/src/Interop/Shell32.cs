@@ -38,7 +38,7 @@ public static class Shell32
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool Shell_NotifyIconW(
         NotifyIconMessage message,
-        ref NOTIFYICONDATAW notifyIconData);
+        [In] ref NOTIFYICONDATAW notifyIconData);
 
     // Returns S_OK (0) on success.
     [DllImport("shell32.dll", PreserveSig = true)]

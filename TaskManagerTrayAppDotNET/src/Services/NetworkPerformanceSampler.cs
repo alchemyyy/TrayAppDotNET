@@ -25,16 +25,18 @@ internal sealed unsafe class NetworkPerformanceSampler
     private static readonly int InterfaceTableOffset =
         checked((int)Marshal.OffsetOf<MIB_IF_TABLE2_HEADER>(nameof(MIB_IF_TABLE2_HEADER.FirstRow)));
 
-    private readonly Dictionary<string, NetworkCounterState> _previousCounters =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    private readonly HashSet<string> _activeDeviceIDs = new(StringComparer.OrdinalIgnoreCase);
+    // One entry per interface identity keeps its device ID, display strings and counters between samples
+    private readonly Dictionary<NetworkInterfaceKey, NetworkInterfaceState> _interfaces = [];
+    private readonly List<NetworkInterfaceKey> _missingInterfaces = [];
     private readonly List<NetworkCandidate> _candidates = [];
+    private long _generation;
+    private int _activeInterfaceCount;
 
     /// <summary>Captures connected hardware interfaces and excludes filters, tunnels, and endpoints.</summary>
     public NetworkPerformanceSnapshot[] Sample(long timestamp)
     {
-        _activeDeviceIDs.Clear();
+        _generation++;
+        _activeInterfaceCount = 0;
         _candidates.Clear();
 
         uint status = GetIfTable2(out IntPtr table);
@@ -65,18 +67,16 @@ internal sealed unsafe class NetworkPerformanceSampler
                         row.OperStatus == IfOperStatusUp))
                     continue;
 
-                string deviceID = CreateDeviceID(row.InterfaceGuid, row.InterfaceLUID);
+                NetworkInterfaceState state = GetInterfaceState(row.InterfaceGuid, row.InterfaceLUID);
                 long bytesReceived = ToSignedCounter(row.InOctets);
                 long bytesSent = ToSignedCounter(row.OutOctets);
                 double receiveBytesPerSecond = 0;
                 double sendBytesPerSecond = 0;
-                bool hasThroughputSample = _previousCounters.TryGetValue(
-                                               deviceID,
-                                               out NetworkCounterState previous)
+                bool hasThroughputSample = state.HasCounters
                                            && TryCalculateThroughput(
-                                               previous.BytesReceived,
-                                               previous.BytesSent,
-                                               previous.Timestamp,
+                                               state.Counters.BytesReceived,
+                                               state.Counters.BytesSent,
+                                               state.Counters.Timestamp,
                                                bytesReceived,
                                                bytesSent,
                                                timestamp,
@@ -88,22 +88,23 @@ internal sealed unsafe class NetworkPerformanceSampler
                     sendBytesPerSecond = 0;
                 }
 
-                _previousCounters[deviceID] = new NetworkCounterState(
+                state.Counters = new NetworkCounterState(
                     bytesReceived,
                     bytesSent,
                     timestamp);
-                _activeDeviceIDs.Add(deviceID);
+                state.HasCounters = true;
+                if (state.Generation != _generation)
+                {
+                    state.Generation = _generation;
+                    _activeInterfaceCount++;
+                }
 
-                char* aliasPointer = row.Alias;
-                string alias = ReadFixedString(aliasPointer, InterfaceStringLength);
-                char* descriptionPointer = row.Description;
-                string description = ReadFixedString(descriptionPointer, InterfaceStringLength);
-
+                state.UpdateText(row.Alias, row.Description, row.Type);
                 _candidates.Add(new NetworkCandidate(
-                    deviceID,
-                    ResolveDisplayName(alias, description),
-                    description,
-                    ((NetworkInterfaceType)row.Type).ToString(),
+                    state.DeviceID,
+                    state.Name,
+                    state.Description,
+                    state.InterfaceType,
                     hasThroughputSample,
                     receiveBytesPerSecond,
                     sendBytesPerSecond,
@@ -199,6 +200,19 @@ internal sealed unsafe class NetworkPerformanceSampler
                && sendBytesPerSecond >= 0;
     }
 
+    private NetworkInterfaceState GetInterfaceState(Guid interfaceGuid, ulong interfaceLUID)
+    {
+        // The device ID derives from the GUID alone when there is one, otherwise from the LUID
+        NetworkInterfaceKey key = interfaceGuid != Guid.Empty
+            ? new NetworkInterfaceKey(interfaceGuid, InterfaceLUID: 0)
+            : new NetworkInterfaceKey(Guid.Empty, interfaceLUID);
+        if (_interfaces.TryGetValue(key, out NetworkInterfaceState? state)) return state;
+
+        state = new NetworkInterfaceState(CreateDeviceID(interfaceGuid, interfaceLUID));
+        _interfaces.Add(key, state);
+        return state;
+    }
+
     private static string CreateDeviceID(Guid interfaceGuid, ulong interfaceLUID) =>
         interfaceGuid != Guid.Empty
             ? "network:" + interfaceGuid.ToString("D").ToLowerInvariant()
@@ -213,12 +227,12 @@ internal sealed unsafe class NetworkPerformanceSampler
         return "Network adapter";
     }
 
-    private static string ReadFixedString(char* value, int maximumLength)
+    private static ReadOnlySpan<char> ReadFixedText(char* value, int maximumLength)
     {
         int length = 0;
         while (length < maximumLength && value[length] != '\0')
             length++;
-        return length == 0 ? string.Empty : new string(value, startIndex: 0, length).Trim();
+        return new ReadOnlySpan<char>(value, length).Trim();
     }
 
     private static long ToSignedCounter(ulong value) =>
@@ -226,17 +240,17 @@ internal sealed unsafe class NetworkPerformanceSampler
 
     private void RemoveMissingCounterStates()
     {
-        if (_previousCounters.Count == _activeDeviceIDs.Count) return;
+        if (_interfaces.Count == _activeInterfaceCount) return;
 
-        List<string> missingDeviceIDs = [];
-        foreach (string deviceID in _previousCounters.Keys)
+        _missingInterfaces.Clear();
+        foreach (KeyValuePair<NetworkInterfaceKey, NetworkInterfaceState> pair in _interfaces)
         {
-            if (!_activeDeviceIDs.Contains(deviceID))
-                missingDeviceIDs.Add(deviceID);
+            if (pair.Value.Generation != _generation)
+                _missingInterfaces.Add(pair.Key);
         }
 
-        for (int missingIndex = 0; missingIndex < missingDeviceIDs.Count; missingIndex++)
-            _previousCounters.Remove(missingDeviceIDs[missingIndex]);
+        for (int missingIndex = 0; missingIndex < _missingInterfaces.Count; missingIndex++)
+            _interfaces.Remove(_missingInterfaces[missingIndex]);
     }
 
     [DllImport("iphlpapi.dll")]
@@ -302,6 +316,48 @@ internal sealed unsafe class NetworkPerformanceSampler
         long BytesReceived,
         long BytesSent,
         long Timestamp);
+
+    private readonly record struct NetworkInterfaceKey(Guid InterfaceGuid, ulong InterfaceLUID);
+
+    /// <summary>One interface's counters and display strings, rebuilt only when the native text changes.</summary>
+    private sealed class NetworkInterfaceState(string deviceID)
+    {
+        private uint _type;
+
+        public string DeviceID { get; } = deviceID;
+        public string Alias { get; private set; } = string.Empty;
+        public string Description { get; private set; } = string.Empty;
+        public string Name { get; private set; } = string.Empty;
+        public string InterfaceType { get; private set; } = string.Empty;
+        public NetworkCounterState Counters { get; set; }
+        public bool HasCounters { get; set; }
+        public long Generation { get; set; }
+
+        public void UpdateText(char* alias, char* description, uint type)
+        {
+            bool isInitialized = Name.Length > 0;
+            bool textChanged = !isInitialized;
+            ReadOnlySpan<char> aliasText = ReadFixedText(alias, InterfaceStringLength);
+            if (!aliasText.SequenceEqual(Alias))
+            {
+                Alias = new string(aliasText);
+                textChanged = true;
+            }
+
+            ReadOnlySpan<char> descriptionText = ReadFixedText(description, InterfaceStringLength);
+            if (!descriptionText.SequenceEqual(Description))
+            {
+                Description = new string(descriptionText);
+                textChanged = true;
+            }
+
+            if (textChanged) Name = ResolveDisplayName(Alias, Description);
+            if (isInitialized && type == _type) return;
+
+            _type = type;
+            InterfaceType = ((NetworkInterfaceType)type).ToString();
+        }
+    }
 
     private readonly record struct NetworkCandidate(
         string DeviceID,

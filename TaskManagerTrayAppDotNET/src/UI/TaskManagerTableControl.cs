@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -30,10 +32,19 @@ internal sealed class TaskManagerTableControl : TaskManagerGridControl
     private readonly List<TaskManagerTableRow> _sourceRows = [];
     private readonly HashSet<string> _collapsedGroupKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> _groupKeysWithChildren = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _existingGroupKeys = new(StringComparer.Ordinal);
+    private readonly Predicate<string> _isRemovedGroupKey;
+    private readonly TaskManagerTableProjectionBuffer _projectionBuffer = new();
     private readonly string[] _columnTitles;
     private readonly double[] _columnWidths;
     private readonly double[] _columnLefts;
-    private List<TaskManagerTableRow> _visibleRows = [];
+    private readonly List<TaskManagerTableRow> _visibleRows = [];
+    // Text layouts survive frames that draw the same text with the same style and width
+    private readonly Dictionary<CellTextLayoutKey, CachedTextLayout>[] _cellTextLayouts;
+    private readonly TextLayout?[] _headerTextLayouts;
+    private readonly string?[] _headerTextLayoutTitles;
+    private readonly double[] _headerTextLayoutWidths;
+    private long _renderFrame;
     private Typeface _tableTypeface;
     private Typeface _groupTypeface;
     private readonly Pen _gridPen;
@@ -94,14 +105,20 @@ internal sealed class TaskManagerTableControl : TaskManagerGridControl
         _columnTitles = new string[schema.Columns.Length];
         _columnWidths = new double[schema.Columns.Length];
         _columnLefts = new double[schema.Columns.Length];
+        _cellTextLayouts = new Dictionary<CellTextLayoutKey, CachedTextLayout>[schema.Columns.Length];
+        _headerTextLayouts = new TextLayout?[schema.Columns.Length];
+        _headerTextLayoutTitles = new string?[schema.Columns.Length];
+        _headerTextLayoutWidths = new double[schema.Columns.Length];
         for (int columnIndex = 0; columnIndex < schema.Columns.Length; columnIndex++)
         {
             TaskManagerTableColumn column = schema.Columns[columnIndex];
             _columnTitles[columnIndex] = column.Title;
             _columnWidths[columnIndex] = column.Width;
+            _cellTextLayouts[columnIndex] = [];
         }
 
         RecalculateColumnLefts();
+        _isRemovedGroupKey = IsRemovedGroupKey;
 
         _sortColumnIndex = 0;
         _sortDescending = schema.Columns[0].SortDescendingByDefault;
@@ -332,11 +349,12 @@ internal sealed class TaskManagerTableControl : TaskManagerGridControl
             _rowHeight,
             out int firstRow,
             out int lastRowExclusive);
-
+        _renderFrame++;
         for (int rowIndex = firstRow; rowIndex < lastRowExclusive; rowIndex++)
             DrawRow(context, rowIndex);
         DrawColumnGrid(context, viewport);
         DrawHeader(context, stickyHeaderTop);
+        DisposeUnusedCellTextLayouts();
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs eventArgs)
@@ -532,6 +550,7 @@ internal sealed class TaskManagerTableControl : TaskManagerGridControl
         _groupTypeface = CreateTypeface(Math.Max(
             _resources.AxamlTaskManagerTable.GroupFontWeightMinimum,
             fontWeight));
+        DisposeTextLayouts();
     }
 
     protected override void OnTaskManagerGridMetricsChanged()
@@ -559,18 +578,21 @@ internal sealed class TaskManagerTableControl : TaskManagerGridControl
         RowActivated = null;
         SortChanged = null;
         FilterErrorChanged = null;
+        DisposeTextLayouts();
     }
 
     private void RebuildProjection(bool notifySelectionRemoval)
     {
-        _visibleRows = TaskManagerTableProjection.Build(
+        TaskManagerTableProjection.Build(
             _sourceRows,
             _schema.Columns.Length,
             _sortColumnIndex,
             _sortDescending,
             _collapsedGroupKeys,
             _filterQuery,
-            _schema.ResolveSearchValue);
+            _schema.ResolveSearchValue,
+            _projectionBuffer,
+            _visibleRows);
 
         // Publish after matching, since a regex can time out while it runs
         string? errorMessage = _filterQuery.ErrorMessage;
@@ -606,16 +628,19 @@ internal sealed class TaskManagerTableControl : TaskManagerGridControl
     private void RebuildGroupIndex()
     {
         _groupKeysWithChildren.Clear();
-        HashSet<string> existingGroupKeys = new(StringComparer.Ordinal);
+        _existingGroupKeys.Clear();
         for (int rowIndex = 0; rowIndex < _sourceRows.Count; rowIndex++)
         {
             TaskManagerTableRow row = _sourceRows[rowIndex];
-            if (row.IsGroup) existingGroupKeys.Add(row.Key);
+            if (row.IsGroup) _existingGroupKeys.Add(row.Key);
             if (row.ParentKey != null) _groupKeysWithChildren.Add(row.ParentKey);
         }
 
-        _collapsedGroupKeys.RemoveWhere(key => !existingGroupKeys.Contains(key));
+        _collapsedGroupKeys.RemoveWhere(_isRemovedGroupKey);
+        _existingGroupKeys.Clear();
     }
+
+    private bool IsRemovedGroupKey(string groupKey) => !_existingGroupKeys.Contains(groupKey);
 
     private void SortBy(int columnIndex)
     {
@@ -733,13 +758,11 @@ internal sealed class TaskManagerTableControl : TaskManagerGridControl
         }
 
         double maximumWidth = Math.Max(val1: 0, columnWidth - leftInset - _cellPadding);
-        IBrush textBrush = row.IsEnabled ? _foregroundBrush : _secondaryForegroundBrush;
-        Typeface typeface = row.IsGroup ? _groupTypeface : _tableTypeface;
-        using TextLayout text = CreateTextLayout(
+        TextLayout text = GetCellTextLayout(
+            columnIndex,
             row.Cells[columnIndex].Text,
-            typeface,
-            _fontSize,
-            textBrush,
+            row.IsGroup,
+            row.IsEnabled,
             maximumWidth,
             column.Alignment);
         // TextLayout performs right alignment within maximumWidth, so both alignments
@@ -820,13 +843,7 @@ internal sealed class TaskManagerTableControl : TaskManagerGridControl
                 ? _resources.AxamlProcessTable.SortCaretRightMargin * 2
                 : 0;
             double maximumWidth = Math.Max(val1: 0, columnWidth - _cellPadding * 2 - caretReserve);
-            using TextLayout text = CreateTextLayout(
-                _columnTitles[columnIndex],
-                _tableTypeface,
-                _headerFontSize,
-                _foregroundBrush,
-                maximumWidth,
-                column.Alignment);
+            TextLayout text = GetHeaderTextLayout(columnIndex, maximumWidth, column.Alignment);
             // TextLayout performs right alignment within maximumWidth
             double textX = columnLeft + _cellPadding;
             double textY = headerTop + Math.Max(val1: 0, (_headerHeight - text.Height) / 2);
@@ -959,6 +976,91 @@ internal sealed class TaskManagerTableControl : TaskManagerGridControl
         return measurement.Height / AppSettings.GridFontSizeDefault;
     }
 
+    private TextLayout GetCellTextLayout(
+        int columnIndex,
+        string value,
+        bool isGroup,
+        bool isEnabled,
+        double maximumWidth,
+        TaskManagerTableAlignment alignment)
+    {
+        Dictionary<CellTextLayoutKey, CachedTextLayout> layouts = _cellTextLayouts[columnIndex];
+        CellTextLayoutKey key = new(value, isGroup, isEnabled, maximumWidth);
+        ref CachedTextLayout cached = ref CollectionsMarshal.GetValueRefOrNullRef(layouts, key);
+        if (!Unsafe.IsNullRef(ref cached))
+        {
+            cached.LastUsedFrame = _renderFrame;
+            return cached.Layout;
+        }
+
+        TextLayout layout = CreateTextLayout(
+            value,
+            isGroup ? _groupTypeface : _tableTypeface,
+            _fontSize,
+            isEnabled ? _foregroundBrush : _secondaryForegroundBrush,
+            maximumWidth,
+            alignment);
+        layouts.Add(key, new CachedTextLayout(layout, _renderFrame));
+        return layout;
+    }
+
+    private TextLayout GetHeaderTextLayout(
+        int columnIndex,
+        double maximumWidth,
+        TaskManagerTableAlignment alignment)
+    {
+        string title = _columnTitles[columnIndex];
+        TextLayout? layout = _headerTextLayouts[columnIndex];
+        if (layout != null
+            && ReferenceEquals(_headerTextLayoutTitles[columnIndex], title)
+            && _headerTextLayoutWidths[columnIndex].Equals(maximumWidth))
+            return layout;
+
+        layout?.Dispose();
+        layout = CreateTextLayout(
+            title,
+            _tableTypeface,
+            _headerFontSize,
+            _foregroundBrush,
+            maximumWidth,
+            alignment);
+        _headerTextLayouts[columnIndex] = layout;
+        _headerTextLayoutTitles[columnIndex] = title;
+        _headerTextLayoutWidths[columnIndex] = maximumWidth;
+        return layout;
+    }
+
+    /// <summary>Disposes the cell layouts that the latest frame did not draw.</summary>
+    private void DisposeUnusedCellTextLayouts()
+    {
+        for (int columnIndex = 0; columnIndex < _cellTextLayouts.Length; columnIndex++)
+        {
+            Dictionary<CellTextLayoutKey, CachedTextLayout> layouts = _cellTextLayouts[columnIndex];
+            foreach (KeyValuePair<CellTextLayoutKey, CachedTextLayout> entry in layouts)
+            {
+                if (entry.Value.LastUsedFrame == _renderFrame) continue;
+
+                entry.Value.Layout.Dispose();
+                layouts.Remove(entry.Key);
+            }
+        }
+    }
+
+    private void DisposeTextLayouts()
+    {
+        for (int columnIndex = 0; columnIndex < _cellTextLayouts.Length; columnIndex++)
+        {
+            Dictionary<CellTextLayoutKey, CachedTextLayout> layouts = _cellTextLayouts[columnIndex];
+            foreach (CachedTextLayout cached in layouts.Values)
+                cached.Layout.Dispose();
+            layouts.Clear();
+
+            _headerTextLayouts[columnIndex]?.Dispose();
+            _headerTextLayouts[columnIndex] = null;
+            _headerTextLayoutTitles[columnIndex] = null;
+        }
+    }
+
     private static TextLayout CreateTextLayout(
         string value,
         Typeface typeface,
@@ -985,6 +1087,18 @@ internal sealed class TaskManagerTableControl : TaskManagerGridControl
 
         int prefixLength = MaximumTextLayoutCharacters - TextEllipsis.Length;
         return string.Concat(value.AsSpan(start: 0, prefixLength), TextEllipsis.AsSpan());
+    }
+
+    private readonly record struct CellTextLayoutKey(
+        string Text,
+        bool IsGroup,
+        bool IsEnabled,
+        double MaximumWidth);
+
+    private struct CachedTextLayout(TextLayout layout, long lastUsedFrame)
+    {
+        public readonly TextLayout Layout = layout;
+        public long LastUsedFrame = lastUsedFrame;
     }
 }
 

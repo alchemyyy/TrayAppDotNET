@@ -3,12 +3,15 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
-using Microsoft.Win32.SafeHandles;
 using TaskManagerTrayAppDotNET.Interop;
 
 namespace TaskManagerTrayAppDotNET.Services;
 
 /// <summary>Discovers Windows physical disks and samples them through IOCTL_DISK_PERFORMANCE.</summary>
+/// <remarks>
+/// Per-disk state, query buffers and identity strings are kept between samples; an identity is decoded again only
+/// when the disk's storage descriptors change.
+/// </remarks>
 internal sealed class DiskPerformanceSampler
 {
     private const string PhysicalDrivePrefix = "PhysicalDrive";
@@ -23,7 +26,9 @@ internal sealed class DiskPerformanceSampler
     private const int StorageDeviceProperty = 0;
     private const int StorageDeviceIDProperty = 2;
     private const int PropertyStandardQuery = 0;
+    private const int StoragePropertyQuerySize = 12;
     private const int StorageDescriptorBufferSize = 4_096;
+    private const int StorageDeviceDescriptorMinimumSize = 36;
     private const int StorageDescriptorHeaderSize = 8;
     private const int StorageDeviceIDDescriptorHeaderSize = 12;
     private const int StorageIdentifierHeaderSize = 16;
@@ -42,6 +47,12 @@ internal sealed class DiskPerformanceSampler
     private const int ErrorPathNotFound = 3;
     private const int ErrorNoSuchDevice = 433;
     private const int ErrorDeviceNotConnected = 1167;
+    private const uint DriveRemovable = 2;
+    private const uint DriveFixed = 3;
+    private const uint InvalidFileAttributes = 0xFFFFFFFF;
+    private const uint FileAttributeDirectory = 0x00000010;
+    private const uint SemFailCriticalErrors = 0x0001;
+    private const int DriveLetterCount = 26;
     private const double HundredNanosecondsPerSecond = TimeSpan.TicksPerSecond;
     private const double HundredNanosecondsPerMillisecond = TimeSpan.TicksPerMillisecond;
 
@@ -49,80 +60,152 @@ internal sealed class DiskPerformanceSampler
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly HashSet<string> _activeDeviceIDs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _usedDeviceIDs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> _missingDeviceIDs = [];
+    private readonly Dictionary<uint, DiskEntry> _disks = [];
+    private readonly List<uint> _sampleDiskNumbers = [];
+    private readonly List<uint> _staleDiskNumbers = [];
+    private readonly List<uint> _parsedDiskNumbers = [];
+    private readonly List<DiskPerformanceSnapshot> _snapshots = [];
+    private readonly VolumeRoot?[] _volumeRoots = new VolumeRoot?[DriveLetterCount];
+    private readonly byte[] _propertyQuery = new byte[StoragePropertyQuerySize];
+    private readonly byte[] _deviceDescriptor = new byte[StorageDescriptorBufferSize];
+    private readonly byte[] _deviceIDDescriptorHeader = new byte[StorageDescriptorHeaderSize];
+    private readonly byte[] _driveGeometry = new byte[DriveGeometryBufferSize];
+    private byte[] _deviceIDDescriptor = [];
+    private char[] _dosDeviceNames = [];
     private uint[] _physicalDiskNumbers = [];
     private long _physicalDiskNumbersTimestamp;
+    private long _generation;
 
     /// <summary>Captures every exposed physical disk and merges any ready-volume metadata.</summary>
-    public DiskPerformanceSnapshot[] Sample()
+    /// <param name="metadata">The static disk metadata the details of each snapshot combine with.</param>
+    public DiskPerformanceSnapshot[] Sample(ReadOnlySpan<DiskDeviceMetadataSnapshot> metadata = default)
     {
-        Dictionary<uint, DiskCandidateBuilder> disksByNumber = EnumeratePhysicalDisks();
-        List<DiskPerformanceSnapshot> snapshots = new(disksByNumber.Count);
-        HashSet<string> usedDeviceIDs = new(StringComparer.OrdinalIgnoreCase);
+        BeginSample();
+        _usedDeviceIDs.Clear();
         _activeDeviceIDs.Clear();
+        _snapshots.Clear();
 
-        foreach ((uint physicalDiskNumber, DiskCandidateBuilder candidate) in
-                 disksByNumber.OrderBy(static pair => pair.Key))
+        for (int diskIndex = 0; diskIndex < _sampleDiskNumbers.Count; diskIndex++)
         {
-            string physicalDiskPath = string.Create(
-                CultureInfo.InvariantCulture,
-                $@"\\.\PhysicalDrive{physicalDiskNumber}");
-            using SafeFileHandle diskHandle = OpenDevice(physicalDiskPath);
-            if (diskHandle.IsInvalid && IsDiskGone(Marshal.GetLastPInvokeError()))
+            uint physicalDiskNumber = _sampleDiskNumbers[diskIndex];
+            DiskEntry disk = _disks[physicalDiskNumber];
+            IntPtr diskHandle = OpenDevice(disk.DevicePath);
+            bool hasHandle = diskHandle != Kernel32.INVALID_HANDLE_VALUE;
+            if (!hasHandle && IsDiskGone(Marshal.GetLastPInvokeError()))
             {
                 // Removed since the list was read: no ghost card, and re-read the list next tick
                 _physicalDiskNumbersTimestamp = 0;
                 continue;
             }
 
-            DiskIdentity identity = diskHandle.IsInvalid
-                ? DiskIdentity.Fallback(physicalDiskNumber)
-                : ReadDiskIdentity(diskHandle, physicalDiskNumber);
-            string deviceID = identity.DeviceID;
-            if (!usedDeviceIDs.Add(deviceID))
+            try
             {
-                deviceID = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"{deviceID}:physical:{physicalDiskNumber}");
-                usedDeviceIDs.Add(deviceID);
+                _snapshots.Add(SampleDisk(disk, diskHandle, hasHandle, metadata));
             }
-
-            ulong capacityBytes = diskHandle.IsInvalid
-                ? candidate.FormattedCapacityBytes
-                : ReadDiskCapacityBytes(diskHandle, candidate.FormattedCapacityBytes);
-            bool hasPerformanceSample = false;
-            DiskPerformanceDelta delta = default;
-            DISK_PERFORMANCE currentCounters = default;
-            if (!diskHandle.IsInvalid && TryReadDiskPerformance(diskHandle, out currentCounters))
+            finally
             {
-                hasPerformanceSample = _previousCounters.TryGetValue(deviceID, out DiskCounterState previous)
-                                       && TryCalculatePerformance(
-                                           previous.Counters,
-                                           currentCounters,
-                                           out delta);
-                _previousCounters[deviceID] = new DiskCounterState(currentCounters);
-                _activeDeviceIDs.Add(deviceID);
+                if (hasHandle) Kernel32.CloseHandle(diskHandle);
             }
-
-            snapshots.Add(new DiskPerformanceSnapshot(
-                deviceID,
-                PerformanceDeviceKind.Disk,
-                checked((int)Math.Min(physicalDiskNumber, int.MaxValue)),
-                identity.Name,
-                candidate.GetVolumeNames(),
-                identity.DeviceType,
-                hasPerformanceSample,
-                delta.ActiveTimePercent,
-                delta.ReadBytesPerSecond,
-                delta.WriteBytesPerSecond,
-                delta.AverageResponseTimeMilliseconds,
-                currentCounters.QueueDepth,
-                capacityBytes,
-                candidate.FormattedCapacityBytes,
-                candidate.AvailableBytes));
         }
 
+        RemoveStaleDisks();
         RemoveMissingCounterStates();
-        return [.. snapshots];
+        DiskPerformanceSnapshot[] snapshots = [.. _snapshots];
+        _snapshots.Clear();
+        return snapshots;
+    }
+
+    private DiskPerformanceSnapshot SampleDisk(
+        DiskEntry disk,
+        IntPtr diskHandle,
+        bool hasHandle,
+        ReadOnlySpan<DiskDeviceMetadataSnapshot> metadata)
+    {
+        uint physicalDiskNumber = disk.PhysicalDiskNumber;
+        DiskIdentity identity = hasHandle
+            ? ReadDiskIdentity(diskHandle, disk)
+            : disk.GetFallbackIdentity();
+        string deviceID = identity.DeviceID;
+        if (!_usedDeviceIDs.Add(deviceID))
+        {
+            deviceID = disk.GetDuplicateDeviceID(deviceID);
+            _usedDeviceIDs.Add(deviceID);
+        }
+
+        ulong capacityBytes = hasHandle
+            ? ReadDiskCapacityBytes(diskHandle, disk.FormattedCapacityBytes)
+            : disk.FormattedCapacityBytes;
+        bool hasPerformanceSample = false;
+        DiskPerformanceDelta delta = default;
+        DISK_PERFORMANCE currentCounters = default;
+        if (hasHandle && TryReadDiskPerformance(diskHandle, out currentCounters))
+        {
+            hasPerformanceSample = _previousCounters.TryGetValue(deviceID, out DiskCounterState previous)
+                                   && TryCalculatePerformance(
+                                       previous.Counters,
+                                       currentCounters,
+                                       out delta);
+            _previousCounters[deviceID] = new DiskCounterState(currentCounters);
+            _activeDeviceIDs.Add(deviceID);
+        }
+
+        int sortKey = checked((int)Math.Min(physicalDiskNumber, int.MaxValue));
+        string volumeNames = disk.GetVolumeNames();
+        DiskDeviceMetadataSnapshot matchingMetadata = FindDiskMetadata(metadata, sortKey);
+        DiskPerformanceDetailsSnapshot details = DiskPerformanceDetailsFactory.Create(
+            deviceID,
+            sortKey,
+            identity.Name,
+            volumeNames,
+            disk.FormatDeviceType(
+                DiskPerformanceDetailsFactory.GetMatchingMediaKind(sortKey, matchingMetadata),
+                identity.DeviceType),
+            hasPerformanceSample,
+            delta.ActiveTimePercent,
+            delta.ReadBytesPerSecond,
+            delta.WriteBytesPerSecond,
+            delta.AverageResponseTimeMilliseconds,
+            capacityBytes,
+            disk.FormattedCapacityBytes,
+            matchingMetadata);
+        return new DiskPerformanceSnapshot(
+            deviceID,
+            PerformanceDeviceKind.Disk,
+            sortKey,
+            identity.Name,
+            volumeNames,
+            identity.DeviceType,
+            hasPerformanceSample,
+            delta.ActiveTimePercent,
+            delta.ReadBytesPerSecond,
+            delta.WriteBytesPerSecond,
+            delta.AverageResponseTimeMilliseconds,
+            currentCounters.QueueDepth,
+            capacityBytes,
+            disk.FormattedCapacityBytes,
+            disk.AvailableBytes)
+        {
+            Details = details
+        };
+    }
+
+    private static DiskDeviceMetadataSnapshot FindDiskMetadata(
+        ReadOnlySpan<DiskDeviceMetadataSnapshot> metadata,
+        int physicalDiskNumber)
+    {
+        if (physicalDiskNumber < 0)
+            return DiskDeviceMetadataSnapshot.Unavailable(0);
+
+        uint expectedDiskNumber = checked((uint)physicalDiskNumber);
+        for (int metadataIndex = 0; metadataIndex < metadata.Length; metadataIndex++)
+        {
+            if (metadata[metadataIndex].PhysicalDiskNumber == expectedDiskNumber)
+                return metadata[metadataIndex];
+        }
+
+        return DiskDeviceMetadataSnapshot.Unavailable(expectedDiskNumber);
     }
 
     /// <summary>Calculates disk rates from two cumulative kernel counter snapshots.</summary>
@@ -177,118 +260,175 @@ internal sealed class DiskPerformanceSampler
         win32Error is ErrorFileNotFound or ErrorPathNotFound or ErrorNoSuchDevice or ErrorDeviceNotConnected;
 
     /// <summary>
-    /// The PhysicalDrive numbers, re-read at most every <see cref="PhysicalDiskListLifetime"/>: listing every DOS
-    /// device name returns tens of KiB, too much to repeat each tick. A disk that disappears in between fails to
-    /// open with a not-found error; it is skipped and the list is re-read on the next tick.
+    /// The PhysicalDrive numbers, re-read at most every <see cref="PhysicalDiskListLifetime"/> unless
+    /// <paramref name="forceRefresh"/>: listing every DOS device name returns tens of KiB, too much to repeat each
+    /// tick. A disk that disappears in between fails to open with a not-found error; it is skipped and the list is
+    /// re-read on the next tick.
     /// </summary>
-    private uint[] GetPhysicalDiskNumbers()
+    internal uint[] GetPhysicalDiskNumbers(bool forceRefresh)
     {
         long now = Stopwatch.GetTimestamp();
-        if (_physicalDiskNumbersTimestamp == 0
+        if (forceRefresh
+            || _physicalDiskNumbersTimestamp == 0
             || Stopwatch.GetElapsedTime(_physicalDiskNumbersTimestamp, now) >= PhysicalDiskListLifetime)
         {
-            _physicalDiskNumbers = EnumeratePhysicalDiskNumbers();
+            int characterCount = DosDevices.ListNames(ref _dosDeviceNames);
+            _parsedDiskNumbers.Clear();
+            AddPhysicalDiskNumbers(_dosDeviceNames.AsSpan(start: 0, characterCount), _parsedDiskNumbers);
+            if (!CollectionsMarshal.AsSpan(_parsedDiskNumbers).SequenceEqual(_physicalDiskNumbers))
+                _physicalDiskNumbers = [.. _parsedDiskNumbers];
             _physicalDiskNumbersTimestamp = now;
         }
 
         return _physicalDiskNumbers;
     }
 
-    private Dictionary<uint, DiskCandidateBuilder> EnumeratePhysicalDisks()
+    /// <summary>Collects this sample's disks, PhysicalDrive numbers and ready-volume disks, in disk-number order.</summary>
+    private void BeginSample()
     {
-        Dictionary<uint, DiskCandidateBuilder> disksByNumber = [];
-        uint[] physicalDiskNumbers = GetPhysicalDiskNumbers();
+        _generation++;
+        _sampleDiskNumbers.Clear();
+        uint[] physicalDiskNumbers = GetPhysicalDiskNumbers(forceRefresh: false);
         for (int diskIndex = 0; diskIndex < physicalDiskNumbers.Length; diskIndex++)
-            disksByNumber.Add(physicalDiskNumbers[diskIndex], new DiskCandidateBuilder());
+            _ = GetSampleDisk(physicalDiskNumbers[diskIndex]);
 
-        AddReadyVolumeMetadata(disksByNumber);
-        return disksByNumber;
+        AddReadyVolumeMetadata();
+        _sampleDiskNumbers.Sort();
+    }
+
+    private DiskEntry GetSampleDisk(uint physicalDiskNumber)
+    {
+        if (!_disks.TryGetValue(physicalDiskNumber, out DiskEntry? disk))
+        {
+            disk = new DiskEntry(physicalDiskNumber);
+            _disks.Add(physicalDiskNumber, disk);
+        }
+
+        if (disk.Generation != _generation)
+        {
+            disk.BeginSample(_generation);
+            _sampleDiskNumbers.Add(physicalDiskNumber);
+        }
+
+        return disk;
+    }
+
+    private void RemoveStaleDisks()
+    {
+        if (_disks.Count == _sampleDiskNumbers.Count) return;
+
+        _staleDiskNumbers.Clear();
+        foreach (KeyValuePair<uint, DiskEntry> pair in _disks)
+        {
+            if (pair.Value.Generation != _generation)
+                _staleDiskNumbers.Add(pair.Key);
+        }
+
+        for (int staleIndex = 0; staleIndex < _staleDiskNumbers.Count; staleIndex++)
+            _disks.Remove(_staleDiskNumbers[staleIndex]);
     }
 
     /// <summary>Enumerates PhysicalDrive DOS-device names without probing arbitrary indices.</summary>
-    internal static uint[] EnumeratePhysicalDiskNumbers() => ParsePhysicalDiskNumbers(DosDevices.ListNames());
+    internal static uint[] EnumeratePhysicalDiskNumbers()
+    {
+        char[] deviceNames = [];
+        int characterCount = DosDevices.ListNames(ref deviceNames);
+        return ParsePhysicalDiskNumbers(deviceNames.AsSpan(start: 0, characterCount));
+    }
 
     /// <summary>Parses, de-duplicates, and sorts PhysicalDrive names from a DOS-device multi-string.</summary>
-    internal static uint[] ParsePhysicalDiskNumbers(ReadOnlySpan<char> deviceNames) =>
-        ParsePhysicalDiskNumbers(DosDevices.ParseMultiString(deviceNames));
-
-    private static uint[] ParsePhysicalDiskNumbers(string[] deviceNames)
+    internal static uint[] ParsePhysicalDiskNumbers(ReadOnlySpan<char> deviceNames)
     {
-        HashSet<uint> physicalDiskNumbers = [];
-        for (int nameIndex = 0; nameIndex < deviceNames.Length; nameIndex++)
+        List<uint> physicalDiskNumbers = [];
+        AddPhysicalDiskNumbers(deviceNames, physicalDiskNumbers);
+        return [.. physicalDiskNumbers];
+    }
+
+    private static void AddPhysicalDiskNumbers(ReadOnlySpan<char> deviceNames, List<uint> physicalDiskNumbers)
+    {
+        int position = 0;
+        while (DosDevices.TryReadMultiStringItem(deviceNames, ref position, out ReadOnlySpan<char> deviceName))
         {
-            ReadOnlySpan<char> deviceName = deviceNames[nameIndex];
             if (deviceName.StartsWith(PhysicalDrivePrefix, StringComparison.OrdinalIgnoreCase)
                 && uint.TryParse(
                     deviceName[PhysicalDrivePrefix.Length..],
                     NumberStyles.None,
                     CultureInfo.InvariantCulture,
-                    out uint physicalDiskNumber))
+                    out uint physicalDiskNumber)
+                && !physicalDiskNumbers.Contains(physicalDiskNumber))
                 physicalDiskNumbers.Add(physicalDiskNumber);
         }
 
-        uint[] result = new uint[physicalDiskNumbers.Count];
-        physicalDiskNumbers.CopyTo(result);
-        Array.Sort(result);
-        return result;
+        physicalDiskNumbers.Sort();
     }
 
-    private static void AddReadyVolumeMetadata(
-        Dictionary<uint, DiskCandidateBuilder> disksByNumber)
+    /// <summary>Adds the size and free space of every ready fixed or removable drive-letter volume to its disk.</summary>
+    private void AddReadyVolumeMetadata()
     {
-        DriveInfo[] drives = DriveInfo.GetDrives();
-        for (int driveIndex = 0; driveIndex < drives.Length; driveIndex++)
+        uint logicalDrives = GetLogicalDrives();
+        if (logicalDrives == 0) return;
+
+        // Like DriveInfo, a removable drive without media must not raise a critical-error dialog
+        bool hasErrorMode = SetThreadErrorMode(SemFailCriticalErrors, out uint previousErrorMode);
+        try
         {
-            DriveInfo drive = drives[driveIndex];
-            try
+            for (int letterIndex = 0; letterIndex < DriveLetterCount; letterIndex++)
             {
-                // NOTE: DriveType needs no I/O, but IsReady on a disconnected network share blocks for about
-                // 21 seconds and stalls every Performance metric, so the type filter must run first
-                if (drive.DriveType is not (DriveType.Fixed or DriveType.Removable) || !drive.IsReady)
-                    continue;
-                if (!TryCreateVolumeDevicePath(drive.Name, out string volumePath)) continue;
+                if ((logicalDrives & (1U << letterIndex)) == 0) continue;
 
-                using SafeFileHandle volumeHandle = OpenDevice(volumePath);
-                if (volumeHandle.IsInvalid
-                    || !TryReadStorageDeviceNumber(volumeHandle, out STORAGE_DEVICE_NUMBER deviceNumber))
-                    continue;
-
-                if (!disksByNumber.TryGetValue(deviceNumber.DeviceNumber, out DiskCandidateBuilder? candidate))
-                {
-                    candidate = new DiskCandidateBuilder();
-                    disksByNumber.Add(deviceNumber.DeviceNumber, candidate);
-                }
-
-                candidate.AddVolume(
-                    drive.Name,
-                    ToUnsigned(drive.TotalSize),
-                    ToUnsigned(drive.AvailableFreeSpace));
+                VolumeRoot volume = _volumeRoots[letterIndex] ??= new VolumeRoot((char)('A' + letterIndex));
+                AddVolumeMetadata(volume);
             }
-            catch (Exception exception) when (exception is IOException
-                                                  or UnauthorizedAccessException
-                                                  or ArgumentException)
-            {
-                // A volume can be removed or become unavailable during enumeration
-                TADNLog.LogDebug(
-                    $"DiskPerformanceSampler skipped volume '{drive.Name}': {exception.Message}");
-            }
+        }
+        finally
+        {
+            if (hasErrorMode) _ = SetThreadErrorMode(previousErrorMode, out _);
         }
     }
 
-    private static bool TryCreateVolumeDevicePath(string driveName, out string devicePath)
+    private void AddVolumeMetadata(VolumeRoot volume)
     {
-        string root = driveName.Trim();
-        if (root is [_, ':', ..])
+        // NOTE: the drive type needs no I/O, but a readiness check on a disconnected network share blocks for about
+        // 21 seconds and stalls every Performance metric, so the type filter must run first
+        uint driveType = GetDriveTypeW(volume.RootPath);
+        if (driveType is not (DriveFixed or DriveRemovable) || !IsReady(volume.RootPath)) return;
+
+        IntPtr volumeHandle = OpenDevice(volume.DevicePath);
+        if (volumeHandle == Kernel32.INVALID_HANDLE_VALUE) return;
+
+        STORAGE_DEVICE_NUMBER deviceNumber;
+        try
         {
-            devicePath = @"\\.\" + root[..2];
-            return true;
+            if (!TryReadStorageDeviceNumber(volumeHandle, out deviceNumber)) return;
+        }
+        finally
+        {
+            Kernel32.CloseHandle(volumeHandle);
         }
 
-        devicePath = string.Empty;
-        return false;
+        DiskEntry disk = GetSampleDisk(deviceNumber.DeviceNumber);
+        if (!GetDiskFreeSpaceExW(
+                volume.RootPath,
+                out ulong availableBytes,
+                out ulong totalBytes,
+                out _))
+        {
+            // A volume can be removed or become unavailable during enumeration
+            TADNLog.LogDebug(
+                $"DiskPerformanceSampler skipped volume '{volume.RootPath}': error {Marshal.GetLastPInvokeError()}");
+            return;
+        }
+
+        disk.AddVolume(volume.Name, totalBytes, availableBytes);
     }
 
-    private static SafeFileHandle OpenDevice(string path) =>
+    private static bool IsReady(string rootPath)
+    {
+        uint attributes = GetFileAttributesW(rootPath);
+        return attributes != InvalidFileAttributes && (attributes & FileAttributeDirectory) != 0;
+    }
+
+    private static IntPtr OpenDevice(string path) =>
         CreateFileW(
             path,
             desiredAccess: 0,
@@ -299,7 +439,7 @@ internal sealed class DiskPerformanceSampler
             IntPtr.Zero);
 
     private static bool TryReadStorageDeviceNumber(
-        SafeFileHandle handle,
+        IntPtr handle,
         out STORAGE_DEVICE_NUMBER deviceNumber) =>
         DeviceIoControlStorageDeviceNumber(
             handle,
@@ -312,22 +452,28 @@ internal sealed class DiskPerformanceSampler
             IntPtr.Zero)
         && bytesReturned >= Marshal.SizeOf<STORAGE_DEVICE_NUMBER>();
 
-    private static DiskIdentity ReadDiskIdentity(SafeFileHandle handle, uint physicalDiskNumber)
+    /// <summary>Reads both storage descriptors and decodes the identity only when either differs from last time.</summary>
+    private DiskIdentity ReadDiskIdentity(IntPtr handle, DiskEntry disk)
     {
-        byte[] query = new byte[12];
-        BitConverter.GetBytes(StorageDeviceProperty).CopyTo(query, index: 0);
-        BitConverter.GetBytes(PropertyStandardQuery).CopyTo(query, sizeof(int));
-        byte[] descriptor = new byte[StorageDescriptorBufferSize];
+        WritePropertyQuery(StorageDeviceProperty);
         bool hasDeviceDescriptor = DeviceIoControlByteBuffers(
                                        handle,
                                        IOCTLStorageQueryProperty,
-                                       query,
-                                       (uint)query.Length,
-                                       descriptor,
-                                       (uint)descriptor.Length,
+                                       _propertyQuery,
+                                       (uint)_propertyQuery.Length,
+                                       _deviceDescriptor,
+                                       (uint)_deviceDescriptor.Length,
                                        out uint bytesReturned,
                                        IntPtr.Zero)
-                                   && bytesReturned >= 36;
+                                   && bytesReturned >= StorageDeviceDescriptorMinimumSize;
+        ReadOnlySpan<byte> deviceDescriptor = hasDeviceDescriptor
+            ? _deviceDescriptor.AsSpan(start: 0, (int)Math.Min(bytesReturned, (uint)_deviceDescriptor.Length))
+            : [];
+        int deviceIDDescriptorLength = ReadPage83Descriptor(handle);
+        ReadOnlySpan<byte> deviceIDDescriptor = deviceIDDescriptorLength > 0
+            ? _deviceIDDescriptor.AsSpan(start: 0, deviceIDDescriptorLength)
+            : [];
+        if (disk.HasIdentityFor(deviceDescriptor, deviceIDDescriptor)) return disk.Identity;
 
         string vendor = string.Empty;
         string product = string.Empty;
@@ -335,19 +481,23 @@ internal sealed class DiskPerformanceSampler
         string busName = "Disk";
         if (hasDeviceDescriptor)
         {
-            vendor = ReadDescriptorString(descriptor, bytesReturned, offsetFieldOffset: 12);
-            product = ReadDescriptorString(descriptor, bytesReturned, offsetFieldOffset: 16);
-            serial = ReadDescriptorString(descriptor, bytesReturned, offsetFieldOffset: 24);
-            busName = ResolveBusType(BitConverter.ToInt32(descriptor, startIndex: 28));
+            vendor = ReadDescriptorString(_deviceDescriptor, bytesReturned, offsetFieldOffset: 12);
+            product = ReadDescriptorString(_deviceDescriptor, bytesReturned, offsetFieldOffset: 16);
+            serial = ReadDescriptorString(_deviceDescriptor, bytesReturned, offsetFieldOffset: 24);
+            busName = ResolveBusType(BitConverter.ToInt32(_deviceDescriptor, startIndex: 28));
         }
 
+        uint physicalDiskNumber = disk.PhysicalDiskNumber;
         string name = string.Join(
             separator: " ",
             new[] { vendor, product }.Where(static value => value.Length > 0));
         if (name.Length == 0)
             name = string.Create(CultureInfo.InvariantCulture, $"Disk {physicalDiskNumber}");
 
-        string page83DeviceID = ReadPage83DeviceID(handle);
+        string page83DeviceID = deviceIDDescriptorLength > 0
+                                && TryCreatePage83DeviceID(deviceIDDescriptor, out string vpdDeviceID)
+            ? vpdDeviceID
+            : string.Empty;
         string deviceID;
         if (page83DeviceID.Length > 0)
             deviceID = page83DeviceID;
@@ -360,48 +510,52 @@ internal sealed class DiskPerformanceSampler
                 $"disk:physical:{physicalDiskNumber}");
         }
 
-        return new DiskIdentity(deviceID, name, busName);
+        DiskIdentity identity = new(deviceID, name, busName);
+        disk.SetIdentity(identity, deviceDescriptor, deviceIDDescriptor);
+        return identity;
     }
 
-    private static string ReadPage83DeviceID(SafeFileHandle handle)
+    /// <summary>Reads the VPD page 0x83 device-ID descriptor into the reused buffer; returns its length, 0 when absent.</summary>
+    private int ReadPage83Descriptor(IntPtr handle)
     {
-        byte[] query = new byte[12];
-        BitConverter.GetBytes(StorageDeviceIDProperty).CopyTo(query, index: 0);
-        BitConverter.GetBytes(PropertyStandardQuery).CopyTo(query, sizeof(int));
-        byte[] header = new byte[StorageDescriptorHeaderSize];
+        WritePropertyQuery(StorageDeviceIDProperty);
         if (!DeviceIoControlByteBuffers(
                 handle,
                 IOCTLStorageQueryProperty,
-                query,
-                (uint)query.Length,
-                header,
-                (uint)header.Length,
+                _propertyQuery,
+                (uint)_propertyQuery.Length,
+                _deviceIDDescriptorHeader,
+                (uint)_deviceIDDescriptorHeader.Length,
                 out uint headerBytesReturned,
                 IntPtr.Zero)
             || headerBytesReturned < StorageDescriptorHeaderSize)
-            return string.Empty;
+            return 0;
 
-        uint descriptorSize = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(sizeof(uint)));
+        uint descriptorSize = BinaryPrimitives.ReadUInt32LittleEndian(
+            _deviceIDDescriptorHeader.AsSpan(sizeof(uint)));
         if (descriptorSize is < StorageDeviceIDDescriptorHeaderSize
             or > MaximumStorageDeviceIDDescriptorSize)
-            return string.Empty;
+            return 0;
 
-        byte[] descriptor = new byte[descriptorSize];
+        if (_deviceIDDescriptor.Length < descriptorSize) _deviceIDDescriptor = new byte[descriptorSize];
         if (!DeviceIoControlByteBuffers(
                 handle,
                 IOCTLStorageQueryProperty,
-                query,
-                (uint)query.Length,
-                descriptor,
-                (uint)descriptor.Length,
+                _propertyQuery,
+                (uint)_propertyQuery.Length,
+                _deviceIDDescriptor,
+                descriptorSize,
                 out uint bytesReturned,
                 IntPtr.Zero))
-            return string.Empty;
+            return 0;
 
-        int validLength = Math.Min(descriptor.Length, checked((int)bytesReturned));
-        return TryCreatePage83DeviceID(descriptor.AsSpan(start: 0, validLength), out string deviceID)
-            ? deviceID
-            : string.Empty;
+        return (int)Math.Min(descriptorSize, bytesReturned);
+    }
+
+    private void WritePropertyQuery(int propertyID)
+    {
+        BinaryPrimitives.WriteInt32LittleEndian(_propertyQuery, propertyID);
+        BinaryPrimitives.WriteInt32LittleEndian(_propertyQuery.AsSpan(sizeof(int)), PropertyStandardQuery);
     }
 
     /// <summary>Selects a deterministic device-associated identifier from a VPD page 0x83 descriptor.</summary>
@@ -550,26 +704,25 @@ internal sealed class DiskPerformanceSampler
         _ => "Disk"
     };
 
-    private static ulong ReadDiskCapacityBytes(SafeFileHandle handle, ulong fallback)
+    private ulong ReadDiskCapacityBytes(IntPtr handle, ulong fallback)
     {
-        byte[] geometry = new byte[DriveGeometryBufferSize];
         if (!DeviceIoControlOutputBuffer(
                 handle,
                 IOCTLDiskGetDriveGeometryEx,
                 IntPtr.Zero,
                 inputBufferSize: 0,
-                geometry,
-                (uint)geometry.Length,
+                _driveGeometry,
+                (uint)_driveGeometry.Length,
                 out uint bytesReturned,
                 IntPtr.Zero)
             || bytesReturned < DiskSizeOffset + sizeof(long))
             return fallback;
 
-        return ToUnsigned(BitConverter.ToInt64(geometry, DiskSizeOffset));
+        return ToUnsigned(BitConverter.ToInt64(_driveGeometry, DiskSizeOffset));
     }
 
     private static bool TryReadDiskPerformance(
-        SafeFileHandle handle,
+        IntPtr handle,
         out DISK_PERFORMANCE counters) =>
         DeviceIoControlDiskPerformance(
             handle,
@@ -584,21 +737,23 @@ internal sealed class DiskPerformanceSampler
 
     private void RemoveMissingCounterStates()
     {
-        List<string> missingDeviceIDs = [];
+        if (_previousCounters.Count == _activeDeviceIDs.Count) return;
+
+        _missingDeviceIDs.Clear();
         foreach (string deviceID in _previousCounters.Keys)
         {
             if (!_activeDeviceIDs.Contains(deviceID))
-                missingDeviceIDs.Add(deviceID);
+                _missingDeviceIDs.Add(deviceID);
         }
 
-        for (int missingIndex = 0; missingIndex < missingDeviceIDs.Count; missingIndex++)
-            _previousCounters.Remove(missingDeviceIDs[missingIndex]);
+        for (int missingIndex = 0; missingIndex < _missingDeviceIDs.Count; missingIndex++)
+            _previousCounters.Remove(_missingDeviceIDs[missingIndex]);
     }
 
     private static ulong ToUnsigned(long value) => value > 0 ? (ulong)value : 0;
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern SafeFileHandle CreateFileW(
+    private static extern IntPtr CreateFileW(
         string fileName,
         uint desiredAccess,
         uint shareMode,
@@ -607,10 +762,31 @@ internal sealed class DiskPerformanceSampler
         uint flagsAndAttributes,
         IntPtr templateFile);
 
+    [DllImport("kernel32.dll")]
+    private static extern uint GetLogicalDrives();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint GetDriveTypeW(string rootPathName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFileAttributesW(string fileName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceExW(
+        string directoryName,
+        out ulong freeBytesAvailableToCaller,
+        out ulong totalNumberOfBytes,
+        out ulong totalNumberOfFreeBytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetThreadErrorMode(uint newMode, out uint oldMode);
+
     [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DeviceIoControlStorageDeviceNumber(
-        SafeFileHandle device,
+        IntPtr device,
         uint controlCode,
         IntPtr inputBuffer,
         uint inputBufferSize,
@@ -622,7 +798,7 @@ internal sealed class DiskPerformanceSampler
     [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DeviceIoControlDiskPerformance(
-        SafeFileHandle device,
+        IntPtr device,
         uint controlCode,
         IntPtr inputBuffer,
         uint inputBufferSize,
@@ -634,7 +810,7 @@ internal sealed class DiskPerformanceSampler
     [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DeviceIoControlByteBuffers(
-        SafeFileHandle device,
+        IntPtr device,
         uint controlCode,
         byte[] inputBuffer,
         uint inputBufferSize,
@@ -646,7 +822,7 @@ internal sealed class DiskPerformanceSampler
     [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DeviceIoControlOutputBuffer(
-        SafeFileHandle device,
+        IntPtr device,
         uint controlCode,
         IntPtr inputBuffer,
         uint inputBufferSize,
@@ -690,21 +866,105 @@ internal sealed class DiskPerformanceSampler
             value.QueryTime);
     }
 
-    private sealed class DiskCandidateBuilder
+    /// <summary>The cached path strings of one drive letter.</summary>
+    private sealed class VolumeRoot(char driveLetter)
+    {
+        public string RootPath { get; } = string.Concat(driveLetter.ToString(), @":\");
+        public string DevicePath { get; } = string.Concat(@"\\.\", driveLetter.ToString(), ":");
+        public string Name { get; } = string.Concat(driveLetter.ToString(), ":");
+    }
+
+    /// <summary>One physical disk's per-sample volume totals and the strings derived from its unchanged inputs.</summary>
+    private sealed class DiskEntry(uint physicalDiskNumber)
     {
         private readonly List<string> _volumeNames = [];
+        private string[] _joinedVolumeNames = [];
+        private string _volumeNamesText = string.Empty;
+        private byte[]? _deviceDescriptor;
+        private byte[]? _deviceIDDescriptor;
+        private DiskIdentity? _fallbackIdentity;
+        private string? _duplicateBaseDeviceID;
+        private string _duplicateDeviceID = string.Empty;
+        private string? _formattedBusType;
+        private DiskMediaKind _formattedMediaKind;
+        private string _formattedDeviceType = string.Empty;
 
+        public uint PhysicalDiskNumber { get; } = physicalDiskNumber;
+
+        public string DevicePath { get; } = string.Create(
+            CultureInfo.InvariantCulture,
+            $@"\\.\PhysicalDrive{physicalDiskNumber}");
+
+        public long Generation { get; private set; }
         public ulong FormattedCapacityBytes { get; private set; }
         public ulong AvailableBytes { get; private set; }
+        public DiskIdentity Identity { get; private set; }
+
+        public void BeginSample(long generation)
+        {
+            Generation = generation;
+            _volumeNames.Clear();
+            FormattedCapacityBytes = 0;
+            AvailableBytes = 0;
+        }
 
         public void AddVolume(string volumeName, ulong formattedCapacityBytes, ulong availableBytes)
         {
-            _volumeNames.Add(volumeName.TrimEnd(Path.DirectorySeparatorChar));
+            _volumeNames.Add(volumeName);
             FormattedCapacityBytes = SaturatingAdd(FormattedCapacityBytes, formattedCapacityBytes);
             AvailableBytes = SaturatingAdd(AvailableBytes, availableBytes);
         }
 
-        public string GetVolumeNames() => string.Join(separator: ", ", _volumeNames);
+        public string GetVolumeNames()
+        {
+            if (CollectionsMarshal.AsSpan(_volumeNames).SequenceEqual(_joinedVolumeNames)) return _volumeNamesText;
+
+            _joinedVolumeNames = [.. _volumeNames];
+            _volumeNamesText = string.Join(separator: ", ", _joinedVolumeNames);
+            return _volumeNamesText;
+        }
+
+        public bool HasIdentityFor(ReadOnlySpan<byte> deviceDescriptor, ReadOnlySpan<byte> deviceIDDescriptor) =>
+            _deviceDescriptor != null
+            && deviceDescriptor.SequenceEqual(_deviceDescriptor)
+            && deviceIDDescriptor.SequenceEqual(_deviceIDDescriptor);
+
+        public void SetIdentity(
+            DiskIdentity identity,
+            ReadOnlySpan<byte> deviceDescriptor,
+            ReadOnlySpan<byte> deviceIDDescriptor)
+        {
+            Identity = identity;
+            _deviceDescriptor = deviceDescriptor.ToArray();
+            _deviceIDDescriptor = deviceIDDescriptor.ToArray();
+        }
+
+        public DiskIdentity GetFallbackIdentity() =>
+            _fallbackIdentity ??= DiskIdentity.Fallback(PhysicalDiskNumber);
+
+        /// <summary>Distinguishes a device ID that an earlier disk of this sample already uses.</summary>
+        public string GetDuplicateDeviceID(string deviceID)
+        {
+            if (string.Equals(deviceID, _duplicateBaseDeviceID, StringComparison.Ordinal)) return _duplicateDeviceID;
+
+            _duplicateBaseDeviceID = deviceID;
+            _duplicateDeviceID = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{deviceID}:physical:{PhysicalDiskNumber}");
+            return _duplicateDeviceID;
+        }
+
+        public string FormatDeviceType(DiskMediaKind mediaKind, string busType)
+        {
+            if (mediaKind == _formattedMediaKind
+                && string.Equals(busType, _formattedBusType, StringComparison.Ordinal))
+                return _formattedDeviceType;
+
+            _formattedMediaKind = mediaKind;
+            _formattedBusType = busType;
+            _formattedDeviceType = DiskPerformanceDetailsFactory.FormatDeviceType(mediaKind, busType);
+            return _formattedDeviceType;
+        }
 
         private static ulong SaturatingAdd(ulong left, ulong right) =>
             left > ulong.MaxValue - right ? ulong.MaxValue : left + right;

@@ -40,7 +40,7 @@ public sealed class TaskManagerTrayTooltipFormatterTests
             Networks = new[] { ethernet, wifi }
         };
 
-        string tooltip = TaskManagerTrayTooltipFormatter.Format(
+        string tooltip = new TaskManagerTrayTooltipFormatter().Format(
             snapshot,
             performanceDeviceOrder: [wifi.DeviceID, ethernet.DeviceID],
             culture: CultureInfo.InvariantCulture);
@@ -53,13 +53,47 @@ public sealed class TaskManagerTrayTooltipFormatterTests
     [Fact]
     public void EmptySnapshotReportsUnavailableMetrics()
     {
-        string tooltip = TaskManagerTrayTooltipFormatter.Format(
+        string tooltip = new TaskManagerTrayTooltipFormatter().Format(
             PerformanceSnapshot.Empty,
             culture: CultureInfo.InvariantCulture);
 
         Assert.Equal(
             "CPU Unavailable\nMemory Unavailable\nDisk Unavailable\nNetwork Unavailable",
             tooltip);
+    }
+
+    [Fact]
+    public void RepeatedTextReusesTheStringAndOrderChangesPickAnotherNetwork()
+    {
+        NetworkPerformanceSnapshot ethernet = CreateNetwork(
+            sortKey: 0,
+            sendBytesPerSecond: 400_000,
+            receiveBytesPerSecond: 6_000_000,
+            linkSpeedBitsPerSecond: 100_000_000);
+        NetworkPerformanceSnapshot wifi = CreateNetwork(
+            sortKey: 1,
+            sendBytesPerSecond: 12_500,
+            receiveBytesPerSecond: 250_000,
+            linkSpeedBitsPerSecond: 10_000_000);
+        PerformanceSnapshot snapshot = PerformanceSnapshot.Empty with { Networks = new[] { ethernet, wifi } };
+        TaskManagerTrayTooltipFormatter formatter = new();
+        List<string> deviceOrder = [];
+
+        string first = formatter.Format(snapshot, deviceOrder, CultureInfo.InvariantCulture);
+        string repeated = formatter.Format(snapshot, deviceOrder, CultureInfo.InvariantCulture);
+        deviceOrder.Add(wifi.DeviceID);
+        string reordered = formatter.Format(snapshot, deviceOrder, CultureInfo.InvariantCulture);
+        string withoutNetworks = formatter.Format(
+            snapshot with { Networks = Array.Empty<NetworkPerformanceSnapshot>() },
+            deviceOrder,
+            CultureInfo.InvariantCulture);
+
+        Assert.Equal("CPU Unavailable\nMemory Unavailable\nDisk Unavailable\nNetwork 48%", first);
+        Assert.Same(first, repeated);
+        Assert.Equal("CPU Unavailable\nMemory Unavailable\nDisk Unavailable\nNetwork 20%", reordered);
+        Assert.Equal(
+            "CPU Unavailable\nMemory Unavailable\nDisk Unavailable\nNetwork Unavailable",
+            withoutNetworks);
     }
 
     private static DiskPerformanceSnapshot CreateDisk(

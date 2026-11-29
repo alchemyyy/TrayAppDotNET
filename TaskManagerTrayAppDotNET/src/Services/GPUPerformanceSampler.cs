@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using TaskManagerTrayAppDotNET.Interop;
@@ -21,7 +22,18 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
     private const int MaximumCounterInstanceNameLength = 1_024;
     private static readonly TimeSpan AdapterRefreshInterval = TimeSpan.FromSeconds(30);
 
+    private static readonly Comparison<GPUDeviceLayout> CompareDeviceOrder = static (left, right) =>
+    {
+        int displayComparison = left.DisplayIndex.CompareTo(right.DisplayIndex);
+        return displayComparison != 0
+            ? displayComparison
+            : StringComparer.OrdinalIgnoreCase.Compare(left.DeviceID, right.DeviceID);
+    };
+
+    // Accumulators persist between ticks; only those touched in the current generation hold this tick's counters
     private readonly Dictionary<GPUAdapterKey, GPUCounterAccumulator> _accumulators = [];
+    private readonly List<GPUAdapterKey> _activeKeys = [];
+    private readonly List<GPUAdapterKey> _staleKeys = [];
     private readonly PdhQuery _query;
     private IntPtr _utilizationCounter;
     private IntPtr _dedicatedMemoryCounter;
@@ -36,6 +48,12 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
     private HashSet<ulong> _currentReportingLUIDs = [];
     private GPUAdapterMetadata[] _adapters = [];
     private long _adaptersReadTimestamp;
+    private GPUDeviceLayout[] _layout = [];
+    private GPUAdapterMetadata[]? _layoutAdapters;
+    private long _generation;
+    private int _previousActiveKeyCount;
+    private bool _activeKeysChanged;
+    private bool _layoutComplete;
     private bool _disposed;
 
     public GPUPerformanceSampler() => _query = new PdhQuery(nameof(GPUPerformanceSampler), AddCounters);
@@ -63,8 +81,8 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
     private GPUAdapterMetadata[] GetAdapters(bool countersRead)
     {
         _currentReportingLUIDs.Clear();
-        foreach (GPUAdapterKey key in _accumulators.Keys)
-            _currentReportingLUIDs.Add(key.LUID);
+        for (int keyIndex = 0; keyIndex < _activeKeys.Count; keyIndex++)
+            _currentReportingLUIDs.Add(_activeKeys[keyIndex].LUID);
 
         long now = Stopwatch.GetTimestamp();
         bool refresh = _adaptersReadTimestamp == 0
@@ -77,9 +95,19 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
                            _currentReportingLUIDs);
         if (refresh)
         {
-            _adapters = DXGIAdapterEnumerator.Enumerate();
+            GPUAdapterMetadata[] adapters = DXGIAdapterEnumerator.Enumerate();
             _adaptersReadTimestamp = now;
-            _identities.Clear();
+            // An unchanged list keeps the previous array, so the device layout and identities stay valid
+            if (!adapters.AsSpan().SequenceEqual(_adapters))
+            {
+                _adapters = adapters;
+                _identities.Clear();
+            }
+            else
+            {
+                RemovePartialIdentities();
+            }
+
             _listedLUIDs.Clear();
             for (int adapterIndex = 0; adapterIndex < _adapters.Length; adapterIndex++)
                 _listedLUIDs.Add(_adapters[adapterIndex].LUID);
@@ -99,8 +127,8 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
     }
 
     /// <summary>
-    /// Reads a kernel identity once per adapter key until the next adapter enumeration. A failed read is not
-    /// cached, so a transient failure does not leave the card under a fallback ID until the next enumeration.
+    /// Reads a kernel identity once per adapter key until the adapter list changes. A failed read is not cached, so
+    /// a transient failure does not leave the card under a fallback ID until the next enumeration.
     /// </summary>
     private GPUAdapterPersistentIdentity ReadIdentity(GPUAdapterKey key)
     {
@@ -109,6 +137,26 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
         identity = D3DKMTAdapterIdentityReader.Read(key);
         if (IsKnownIdentity(identity)) _identities.Add(key, identity);
         return identity;
+    }
+
+    /// <summary>
+    /// Drops each kept identity that has only one of its two parts, so it is read again as it was at every
+    /// enumeration before the list was kept, and rebuilds the layout from the new reads.
+    /// </summary>
+    private void RemovePartialIdentities()
+    {
+        _staleKeys.Clear();
+        foreach (KeyValuePair<GPUAdapterKey, GPUAdapterPersistentIdentity> pair in _identities)
+        {
+            if (string.IsNullOrWhiteSpace(pair.Value.HardwarePNPKey) || pair.Value.UniqueAdapterGUID == Guid.Empty)
+                _staleKeys.Add(pair.Key);
+        }
+
+        if (_staleKeys.Count == 0) return;
+
+        for (int staleIndex = 0; staleIndex < _staleKeys.Count; staleIndex++)
+            _identities.Remove(_staleKeys[staleIndex]);
+        _layoutAdapters = null;
     }
 
     internal static bool IsKnownIdentity(GPUAdapterPersistentIdentity identity) =>
@@ -142,10 +190,11 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
     }
 
     /// <summary>Captures one card per hardware PNP display device and attaches raw PDH values.</summary>
-    public GPUPerformanceSnapshot[] Sample()
+    /// <param name="createDetails">Creates each card's optional details before its snapshot is constructed.</param>
+    public GPUPerformanceSnapshot[] Sample(GPUPerformanceDetailsFactory? createDetails = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        _accumulators.Clear();
+        BeginCounterSample();
 
         bool hasUtilizationQuery = false;
         bool hasDedicatedMemoryQuery = false;
@@ -162,9 +211,62 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
             }
         }
 
+        CompleteCounterSample();
         GPUAdapterMetadata[] adapters = GetAdapters(
             countersRead: hasUtilizationQuery || hasDedicatedMemoryQuery || hasSharedMemoryQuery);
+        if (!ReferenceEquals(_layoutAdapters, adapters) || _activeKeysChanged || !_layoutComplete)
+            RebuildLayout(adapters);
+        if (_layout.Length == 0) return [];
 
+        GPUPerformanceSnapshot[] snapshots = new GPUPerformanceSnapshot[_layout.Length];
+        for (int deviceIndex = 0; deviceIndex < _layout.Length; deviceIndex++)
+        {
+            snapshots[deviceIndex] = CreateSnapshot(
+                _layout[deviceIndex],
+                deviceIndex,
+                hasUtilizationQuery,
+                hasDedicatedMemoryQuery,
+                hasSharedMemoryQuery,
+                createDetails);
+        }
+
+        return snapshots;
+    }
+
+    private void BeginCounterSample()
+    {
+        _generation++;
+        _activeKeys.Clear();
+    }
+
+    /// <summary>Orders each active key's engines and drops accumulators whose key stopped reporting.</summary>
+    private void CompleteCounterSample()
+    {
+        for (int keyIndex = 0; keyIndex < _activeKeys.Count; keyIndex++)
+            _accumulators[_activeKeys[keyIndex]].CompleteSample();
+
+        // Every key active now that was not active last tick has a new accumulator, so equal counts mean equal sets
+        if (_activeKeys.Count != _previousActiveKeyCount) _activeKeysChanged = true;
+        _previousActiveKeyCount = _activeKeys.Count;
+        if (_accumulators.Count == _activeKeys.Count) return;
+
+        _staleKeys.Clear();
+        foreach (KeyValuePair<GPUAdapterKey, GPUCounterAccumulator> pair in _accumulators)
+        {
+            if (pair.Value.Generation != _generation)
+                _staleKeys.Add(pair.Key);
+        }
+
+        for (int staleIndex = 0; staleIndex < _staleKeys.Count; staleIndex++)
+            _accumulators.Remove(_staleKeys[staleIndex]);
+    }
+
+    /// <summary>
+    /// Groups the display device keys into cards. It depends only on the adapter list, the reporting keys and the
+    /// kernel identities, so it is rebuilt when one of them changes or an identity read has not succeeded yet.
+    /// </summary>
+    private void RebuildLayout(GPUAdapterMetadata[] adapters)
+    {
         Dictionary<ulong, GPUAdapterMetadata> metadataByLUID = [];
         for (int adapterIndex = 0; adapterIndex < adapters.Length; adapterIndex++)
         {
@@ -174,9 +276,10 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
                 metadataByLUID[adapter.LUID] = adapter;
         }
 
-        GPUAdapterKey[] displayDeviceKeys = ResolveDisplayDeviceKeys(adapters, _accumulators.Keys);
+        GPUAdapterKey[] displayDeviceKeys = ResolveDisplayDeviceKeys(adapters, _activeKeys);
         Dictionary<ulong, GPUAdapterPersistentIdentity> baseIdentitiesByLUID = [];
         Dictionary<string, GPUDeviceGroupBuilder> groups = new(StringComparer.OrdinalIgnoreCase);
+        bool isComplete = true;
         for (int keyIndex = 0; keyIndex < displayDeviceKeys.Length; keyIndex++)
         {
             GPUAdapterKey key = displayDeviceKeys[keyIndex];
@@ -188,11 +291,13 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
             {
                 baseIdentity = ReadIdentity(key with { PhysicalAdapterIndex = 0 });
                 baseIdentitiesByLUID.Add(key.LUID, baseIdentity);
+                isComplete &= IsKnownIdentity(baseIdentity);
             }
 
             GPUAdapterPersistentIdentity physicalIdentity = key.PhysicalAdapterIndex == 0
                 ? baseIdentity
                 : ReadIdentity(key);
+            if (key.PhysicalAdapterIndex != 0) isComplete &= IsKnownIdentity(physicalIdentity);
             string? hardwarePNPKey = !string.IsNullOrWhiteSpace(physicalIdentity.HardwarePNPKey)
                 ? physicalIdentity.HardwarePNPKey
                 : baseIdentity.HardwarePNPKey;
@@ -220,88 +325,116 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
                 groups.Add(deviceID, group);
             }
 
-            _accumulators.TryGetValue(key, out GPUCounterAccumulator? accumulator);
-            group.Add(key, metadata, accumulator);
+            group.Add(key, metadata);
         }
 
-        List<GPUDeviceCandidate> candidates = new(groups.Count);
+        GPUDeviceLayout[] layout = new GPUDeviceLayout[groups.Count];
+        int layoutIndex = 0;
         foreach (GPUDeviceGroupBuilder group in groups.Values)
+            layout[layoutIndex++] = group.CreateLayout();
+        Array.Sort(layout, CompareDeviceOrder);
+        for (int deviceIndex = 0; deviceIndex < layout.Length; deviceIndex++)
         {
-            candidates.Add(group.CreateCandidate(
-                hasUtilizationQuery,
-                hasDedicatedMemoryQuery,
-                hasSharedMemoryQuery));
+            if (layout[deviceIndex].Name == "GPU")
+                layout[deviceIndex].Name = string.Create(CultureInfo.InvariantCulture, $"GPU {deviceIndex}");
         }
 
-        candidates.Sort(static (left, right) =>
-        {
-            int displayComparison = left.DisplayIndex.CompareTo(right.DisplayIndex);
-            return displayComparison != 0
-                ? displayComparison
-                : StringComparer.OrdinalIgnoreCase.Compare(left.DeviceID, right.DeviceID);
-        });
-
-        GPUPerformanceSnapshot[] snapshots = new GPUPerformanceSnapshot[candidates.Count];
-        for (int candidateIndex = 0; candidateIndex < candidates.Count; candidateIndex++)
-        {
-            GPUDeviceCandidate candidate = candidates[candidateIndex];
-            string displayName = candidate.Name == "GPU"
-                ? string.Create(CultureInfo.InvariantCulture, $"GPU {candidateIndex}")
-                : candidate.Name;
-            snapshots[candidateIndex] = new GPUPerformanceSnapshot(
-                candidate.DeviceID,
-                PerformanceDeviceKind.GPU,
-                candidateIndex,
-                displayName,
-                candidate.Key.LUID,
-                candidate.Key.PhysicalAdapterIndex,
-                candidate.HasUtilizationSample,
-                candidate.UtilizationPercent,
-                candidate.Engines,
-                candidate.HasDedicatedMemoryData,
-                candidate.DedicatedMemoryBytes,
-                candidate.DedicatedMemoryCapacityBytes,
-                candidate.HasSharedMemoryData,
-                candidate.SharedMemoryBytes,
-                candidate.SharedMemoryCapacityBytes);
-        }
-
-        return snapshots;
+        _layout = layout;
+        _layoutAdapters = adapters;
+        _layoutComplete = isComplete;
+        // Cleared only by a layout that was built, so a failed rebuild is retried on the next tick
+        _activeKeysChanged = false;
     }
+
+    private GPUPerformanceSnapshot CreateSnapshot(
+        GPUDeviceLayout device,
+        int sortKey,
+        bool hasUtilizationQuery,
+        bool hasDedicatedMemoryQuery,
+        bool hasSharedMemoryQuery,
+        GPUPerformanceDetailsFactory? createDetails)
+    {
+        int engineCount = 0;
+        for (int keyIndex = 0; keyIndex < device.Keys.Length; keyIndex++)
+        {
+            if (TryGetActiveAccumulator(device.Keys[keyIndex], out GPUCounterAccumulator? accumulator))
+                engineCount += accumulator.EngineCount;
+        }
+
+        GPUPerformanceEngineSnapshot[] engines = engineCount == 0
+            ? []
+            : new GPUPerformanceEngineSnapshot[engineCount];
+        int engineOffset = 0;
+        bool hasDedicatedMemoryData = false;
+        ulong dedicatedMemoryBytes = 0;
+        bool hasSharedMemoryData = false;
+        ulong sharedMemoryBytes = 0;
+        for (int keyIndex = 0; keyIndex < device.Keys.Length; keyIndex++)
+        {
+            if (!TryGetActiveAccumulator(device.Keys[keyIndex], out GPUCounterAccumulator? accumulator)) continue;
+
+            engineOffset += accumulator.CopyEngines(engines.AsSpan(engineOffset));
+            if (accumulator.HasDedicatedMemoryData)
+            {
+                hasDedicatedMemoryData = true;
+                dedicatedMemoryBytes = SaturatingAdd(dedicatedMemoryBytes, accumulator.DedicatedMemoryBytes);
+            }
+
+            if (accumulator.HasSharedMemoryData)
+            {
+                hasSharedMemoryData = true;
+                sharedMemoryBytes = SaturatingAdd(sharedMemoryBytes, accumulator.SharedMemoryBytes);
+            }
+        }
+
+        double utilizationPercent = 0;
+        for (int engineIndex = 0; engineIndex < engines.Length; engineIndex++)
+            utilizationPercent = Math.Max(utilizationPercent, engines[engineIndex].UtilizationPercent);
+
+        bool hasUtilizationSample = hasUtilizationQuery && engines.Length > 0;
+        return new GPUPerformanceSnapshot(
+            device.DeviceID,
+            PerformanceDeviceKind.GPU,
+            sortKey,
+            device.Name,
+            device.RepresentativeKey.LUID,
+            device.RepresentativeKey.PhysicalAdapterIndex,
+            hasUtilizationSample,
+            utilizationPercent,
+            engines,
+            hasDedicatedMemoryQuery && hasDedicatedMemoryData,
+            dedicatedMemoryBytes,
+            device.DedicatedMemoryCapacityBytes,
+            hasSharedMemoryQuery && hasSharedMemoryData,
+            sharedMemoryBytes,
+            device.SharedMemoryCapacityBytes)
+        {
+            Details = createDetails?.Invoke(
+                device.RepresentativeKey,
+                device.DedicatedMemoryCapacityBytes,
+                engines,
+                hasUtilizationSample)
+        };
+    }
+
+    private bool TryGetActiveAccumulator(
+        GPUAdapterKey key,
+        [NotNullWhen(true)] out GPUCounterAccumulator? accumulator) =>
+        _accumulators.TryGetValue(key, out accumulator) && accumulator.Generation == _generation;
 
     /// <summary>Aggregates all process instances belonging to the same physical GPU engine.</summary>
     internal static GPUPerformanceEngineSnapshot[] AggregateEngineSamples(
         IEnumerable<GPUEngineCounterSample> samples)
     {
         ArgumentNullException.ThrowIfNull(samples);
-        Dictionary<int, MutableEngineSample> byEngineIndex = [];
+        GPUCounterAccumulator accumulator = new();
+        accumulator.BeginSample(generation: 1);
         foreach (GPUEngineCounterSample sample in samples)
-        {
-            if (sample.EngineIndex < 0
-                || !double.IsFinite(sample.UtilizationPercent)
-                || sample.UtilizationPercent < 0)
-                continue;
+            accumulator.AddEngineSample(sample.EngineIndex, sample.Name, sample.UtilizationPercent);
+        accumulator.CompleteSample();
 
-            if (!byEngineIndex.TryGetValue(sample.EngineIndex, out MutableEngineSample? aggregate))
-            {
-                aggregate = new MutableEngineSample(sample.Name);
-                byEngineIndex.Add(sample.EngineIndex, aggregate);
-            }
-
-            aggregate.UtilizationPercent += sample.UtilizationPercent;
-        }
-
-        GPUPerformanceEngineSnapshot[] result = new GPUPerformanceEngineSnapshot[byEngineIndex.Count];
-        int resultIndex = 0;
-        foreach (KeyValuePair<int, MutableEngineSample> pair in byEngineIndex.OrderBy(static pair => pair.Key))
-        {
-            result[resultIndex] = new GPUPerformanceEngineSnapshot(
-                pair.Key,
-                pair.Value.Name,
-                Math.Clamp(pair.Value.UtilizationPercent, min: 0, max: 100));
-            resultIndex++;
-        }
-
+        GPUPerformanceEngineSnapshot[] result = new GPUPerformanceEngineSnapshot[accumulator.EngineCount];
+        accumulator.CopyEngines(result);
         return result;
     }
 
@@ -373,12 +506,10 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
                 continue;
 
             GPUAdapterKey adapterKey = new(instance.AdapterLUID, instance.PhysicalAdapterIndex);
-            GPUCounterAccumulator accumulator = GetOrCreateAccumulator(adapterKey);
-            string engineName = GPUEngineNames.Normalize(instanceName[instance.EngineTypeStart..]);
-            accumulator.EngineSamples.Add(new GPUEngineCounterSample(
+            GetActiveAccumulator(adapterKey).AddEngineSample(
                 instance.EngineIndex,
-                engineName,
-                item.Value.DoubleValue));
+                instanceName[instance.EngineTypeStart..],
+                item.Value.DoubleValue);
         }
 
         return true;
@@ -409,7 +540,7 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
                     out int physicalAdapterIndex))
                 continue;
 
-            GPUCounterAccumulator accumulator = GetOrCreateAccumulator(
+            GPUCounterAccumulator accumulator = GetActiveAccumulator(
                 new GPUAdapterKey(adapterLUID, physicalAdapterIndex));
             ulong memoryBytes = (ulong)item.Value.LargeValue;
             if (isDedicated)
@@ -427,11 +558,21 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
         return true;
     }
 
-    private GPUCounterAccumulator GetOrCreateAccumulator(GPUAdapterKey key)
+    private GPUCounterAccumulator GetActiveAccumulator(GPUAdapterKey key)
     {
-        if (_accumulators.TryGetValue(key, out GPUCounterAccumulator? accumulator)) return accumulator;
-        accumulator = new GPUCounterAccumulator();
-        _accumulators.Add(key, accumulator);
+        if (!_accumulators.TryGetValue(key, out GPUCounterAccumulator? accumulator))
+        {
+            accumulator = new GPUCounterAccumulator();
+            _accumulators.Add(key, accumulator);
+            _activeKeysChanged = true;
+        }
+
+        if (accumulator.Generation != _generation)
+        {
+            accumulator.BeginSample(_generation);
+            _activeKeys.Add(key);
+        }
+
         return accumulator;
     }
 
@@ -594,41 +735,106 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
         public double DoubleValue;
     }
 
+    /// <summary>One adapter key's counters for the current sample; engine totals persist between samples.</summary>
     private sealed class GPUCounterAccumulator
     {
-        public List<GPUEngineCounterSample> EngineSamples { get; } = [];
+        private static readonly Comparison<GPUEngineTotal> CompareEngineIndex =
+            static (left, right) => left.EngineIndex.CompareTo(right.EngineIndex);
+
+        private readonly Dictionary<int, GPUEngineTotal> _engines = [];
+        private readonly List<GPUEngineTotal> _sampleEngines = [];
+
+        public long Generation { get; private set; }
         public bool HasDedicatedMemoryData { get; set; }
         public ulong DedicatedMemoryBytes { get; set; }
         public bool HasSharedMemoryData { get; set; }
         public ulong SharedMemoryBytes { get; set; }
+        public int EngineCount => _sampleEngines.Count;
+
+        public void BeginSample(long generation)
+        {
+            Generation = generation;
+            _sampleEngines.Clear();
+            HasDedicatedMemoryData = false;
+            DedicatedMemoryBytes = 0;
+            HasSharedMemoryData = false;
+            SharedMemoryBytes = 0;
+        }
+
+        /// <summary>Adds one process instance's utilization; the engine keeps the first instance's type name.</summary>
+        public void AddEngineSample(int engineIndex, ReadOnlySpan<char> engineType, double utilizationPercent)
+        {
+            if (engineIndex < 0
+                || !double.IsFinite(utilizationPercent)
+                || utilizationPercent < 0)
+                return;
+
+            if (!_engines.TryGetValue(engineIndex, out GPUEngineTotal? engine))
+            {
+                engine = new GPUEngineTotal(engineIndex);
+                _engines.Add(engineIndex, engine);
+            }
+
+            if (engine.Generation != Generation)
+            {
+                engine.BeginSample(Generation, engineType);
+                _sampleEngines.Add(engine);
+            }
+
+            engine.UtilizationPercent += utilizationPercent;
+        }
+
+        public void CompleteSample() => _sampleEngines.Sort(CompareEngineIndex);
+
+        public int CopyEngines(Span<GPUPerformanceEngineSnapshot> destination)
+        {
+            for (int engineIndex = 0; engineIndex < _sampleEngines.Count; engineIndex++)
+            {
+                GPUEngineTotal engine = _sampleEngines[engineIndex];
+                destination[engineIndex] = new GPUPerformanceEngineSnapshot(
+                    engine.EngineIndex,
+                    engine.Name,
+                    Math.Clamp(engine.UtilizationPercent, min: 0, max: 100));
+            }
+
+            return _sampleEngines.Count;
+        }
     }
 
-    private sealed class MutableEngineSample(string name)
+    private sealed class GPUEngineTotal(int engineIndex)
     {
-        public string Name { get; } = name;
+        private string? _engineType;
+
+        public int EngineIndex { get; } = engineIndex;
+        public string Name { get; private set; } = GPUEngineNames.Fallback;
+        public long Generation { get; private set; }
         public double UtilizationPercent { get; set; }
+
+        /// <summary>Starts a sample, normalizing the engine type only when its counter text changed.</summary>
+        public void BeginSample(long generation, ReadOnlySpan<char> engineType)
+        {
+            Generation = generation;
+            UtilizationPercent = 0;
+            if (_engineType != null && engineType.SequenceEqual(_engineType)) return;
+
+            _engineType = engineType.ToString();
+            Name = GPUEngineNames.Normalize(engineType);
+        }
     }
 
     private sealed class GPUDeviceGroupBuilder(string deviceID)
     {
-        private readonly HashSet<GPUAdapterKey> _keys = [];
-        private readonly List<GPUPerformanceEngineSnapshot> _engines = [];
+        private readonly List<GPUAdapterKey> _keys = [];
         private GPUAdapterKey _representativeKey;
         private int _displayIndex = int.MaxValue;
         private string _name = "GPU";
-        private bool _hasDedicatedMemoryData;
-        private ulong _dedicatedMemoryBytes;
         private ulong _dedicatedMemoryCapacityBytes;
-        private bool _hasSharedMemoryData;
-        private ulong _sharedMemoryBytes;
         private ulong _sharedMemoryCapacityBytes;
 
-        public void Add(
-            GPUAdapterKey key,
-            GPUAdapterMetadata metadata,
-            GPUCounterAccumulator? accumulator)
+        public void Add(GPUAdapterKey key, GPUAdapterMetadata metadata)
         {
-            if (!_keys.Add(key)) return;
+            if (_keys.Contains(key)) return;
+            _keys.Add(key);
 
             if (metadata.DisplayIndex < _displayIndex)
             {
@@ -643,71 +849,44 @@ internal sealed unsafe class GPUPerformanceSampler : IDisposable
             _sharedMemoryCapacityBytes = Math.Max(
                 _sharedMemoryCapacityBytes,
                 metadata.SharedMemoryCapacityBytes);
-            if (accumulator == null) return;
-
-            GPUPerformanceEngineSnapshot[] keyEngines = AggregateEngineSamples(accumulator.EngineSamples);
-            for (int engineIndex = 0; engineIndex < keyEngines.Length; engineIndex++)
-                _engines.Add(keyEngines[engineIndex]);
-
-            if (accumulator.HasDedicatedMemoryData)
-            {
-                _hasDedicatedMemoryData = true;
-                _dedicatedMemoryBytes = SaturatingAdd(
-                    _dedicatedMemoryBytes,
-                    accumulator.DedicatedMemoryBytes);
-            }
-
-            if (accumulator.HasSharedMemoryData)
-            {
-                _hasSharedMemoryData = true;
-                _sharedMemoryBytes = SaturatingAdd(
-                    _sharedMemoryBytes,
-                    accumulator.SharedMemoryBytes);
-            }
         }
 
-        public GPUDeviceCandidate CreateCandidate(
-            bool hasUtilizationQuery,
-            bool hasDedicatedMemoryQuery,
-            bool hasSharedMemoryQuery)
-        {
-            GPUPerformanceEngineSnapshot[] engines = [.. _engines];
-            double utilizationPercent = 0;
-            for (int engineIndex = 0; engineIndex < engines.Length; engineIndex++)
-                utilizationPercent = Math.Max(utilizationPercent, engines[engineIndex].UtilizationPercent);
-
-            return new GPUDeviceCandidate(
-                deviceID,
-                _representativeKey,
-                _displayIndex,
-                _name,
-                hasUtilizationQuery && engines.Length > 0,
-                utilizationPercent,
-                engines,
-                hasDedicatedMemoryQuery && _hasDedicatedMemoryData,
-                _dedicatedMemoryBytes,
-                _dedicatedMemoryCapacityBytes,
-                hasSharedMemoryQuery && _hasSharedMemoryData,
-                _sharedMemoryBytes,
-                _sharedMemoryCapacityBytes);
-        }
+        public GPUDeviceLayout CreateLayout() => new(
+            deviceID,
+            _representativeKey,
+            _displayIndex,
+            _name,
+            [.. _keys],
+            _dedicatedMemoryCapacityBytes,
+            _sharedMemoryCapacityBytes);
     }
 
-    private readonly record struct GPUDeviceCandidate(
-        string DeviceID,
-        GPUAdapterKey Key,
-        int DisplayIndex,
-        string Name,
-        bool HasUtilizationSample,
-        double UtilizationPercent,
-        GPUPerformanceEngineSnapshot[] Engines,
-        bool HasDedicatedMemoryData,
-        ulong DedicatedMemoryBytes,
-        ulong DedicatedMemoryCapacityBytes,
-        bool HasSharedMemoryData,
-        ulong SharedMemoryBytes,
-        ulong SharedMemoryCapacityBytes);
+    /// <summary>One card: its counter keys in display-key order and the values that only change with them.</summary>
+    private sealed class GPUDeviceLayout(
+        string deviceID,
+        GPUAdapterKey representativeKey,
+        int displayIndex,
+        string name,
+        GPUAdapterKey[] keys,
+        ulong dedicatedMemoryCapacityBytes,
+        ulong sharedMemoryCapacityBytes)
+    {
+        public string DeviceID { get; } = deviceID;
+        public GPUAdapterKey RepresentativeKey { get; } = representativeKey;
+        public int DisplayIndex { get; } = displayIndex;
+        public string Name { get; set; } = name;
+        public GPUAdapterKey[] Keys { get; } = keys;
+        public ulong DedicatedMemoryCapacityBytes { get; } = dedicatedMemoryCapacityBytes;
+        public ulong SharedMemoryCapacityBytes { get; } = sharedMemoryCapacityBytes;
+    }
 }
+
+/// <summary>Creates one GPU card's optional details from its adapter key and live engine values.</summary>
+internal delegate GPUPerformanceDetailsSnapshot? GPUPerformanceDetailsFactory(
+    GPUAdapterKey key,
+    ulong dedicatedMemoryCapacityBytes,
+    ReadOnlySpan<GPUPerformanceEngineSnapshot> engines,
+    bool hasUtilizationSample);
 
 internal readonly record struct GPUEngineCounterSample(
     int EngineIndex,

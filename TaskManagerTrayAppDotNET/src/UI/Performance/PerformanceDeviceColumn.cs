@@ -135,12 +135,14 @@ internal sealed class PerformanceDeviceColumn : StackPanel, IDisposable
     /// <summary>
     /// Reconciles the column to the supplied order while retaining unchanged content hosts.
     /// </summary>
-    internal void ReconcileRows(IEnumerable<PerformanceDeviceColumnRow> rows)
+    internal void ReconcileRows(ReadOnlySpan<PerformanceDeviceColumnRow> rows)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(rows);
 
-        List<PerformanceDeviceColumnRow> requestedRows = [];
+        // The current rows passed validation when they were attached
+        if (MatchesCurrentRows(rows)) return;
+
+        List<PerformanceDeviceColumnRow> requestedRows = new(rows.Length);
         HashSet<string> requestedStableIDs = new(StringComparer.Ordinal);
         HashSet<Control> requestedContent = new(ReferenceEqualityComparer.Instance);
         foreach (PerformanceDeviceColumnRow row in rows)
@@ -159,8 +161,6 @@ internal sealed class PerformanceDeviceColumn : StackPanel, IDisposable
 
             requestedRows.Add(row);
         }
-
-        if (MatchesCurrentRows(requestedRows)) return;
 
         ResetGesture(true);
 
@@ -491,10 +491,10 @@ internal sealed class PerformanceDeviceColumn : StackPanel, IDisposable
         return null;
     }
 
-    private bool MatchesCurrentRows(List<PerformanceDeviceColumnRow> rows)
+    private bool MatchesCurrentRows(ReadOnlySpan<PerformanceDeviceColumnRow> rows)
     {
-        if (rows.Count != _rows.Count) return false;
-        for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
+        if (rows.Length != _rows.Count) return false;
+        for (int rowIndex = 0; rowIndex < rows.Length; rowIndex++)
         {
             PerformanceDeviceColumnRow requestedRow = rows[rowIndex];
             RowEntry currentRow = _rows[rowIndex];

@@ -11,45 +11,59 @@ internal static class DosDevices
     private const int MaximumBufferLength = 1_048_576;
     private const int ErrorInsufficientBuffer = 122;
 
-    /// <summary>Every DOS device name (QueryDosDevice with a null name); empty when the call fails.</summary>
-    internal static string[] ListNames() => Query(deviceName: null);
+    /// <summary>
+    /// Writes every DOS device name (QueryDosDevice with a null name) as a multi-string into a caller-owned buffer that
+    /// grows as needed and is reused by the next call; returns the character count, 0 when the call fails.
+    /// </summary>
+    internal static int ListNames(ref char[] buffer) => Query(deviceName: null, ref buffer);
 
     /// <summary>The native targets of one DOS device name, current mapping first; empty when it has none.</summary>
-    internal static string[] QueryTargets(string deviceName) => Query(deviceName);
+    internal static string[] QueryTargets(string deviceName)
+    {
+        char[] buffer = [];
+        int characterCount = Query(deviceName, ref buffer);
+        return characterCount > 0 ? ParseMultiString(buffer.AsSpan(start: 0, characterCount)) : [];
+    }
 
     /// <summary>Splits a double-null-terminated multi-string into its items.</summary>
     internal static string[] ParseMultiString(ReadOnlySpan<char> value)
     {
         List<string> items = [];
         int position = 0;
-        while (position < value.Length)
-        {
-            ReadOnlySpan<char> remaining = value[position..];
-            int terminatorOffset = remaining.IndexOf('\0');
-            int itemLength = terminatorOffset >= 0 ? terminatorOffset : remaining.Length;
-            if (itemLength == 0) break;
-
-            items.Add(remaining[..itemLength].ToString());
-            position += itemLength + 1;
-        }
+        while (TryReadMultiStringItem(value, ref position, out ReadOnlySpan<char> item))
+            items.Add(item.ToString());
 
         return [.. items];
     }
 
-    private static string[] Query(string? deviceName)
+    /// <summary>Reads the multi-string item at <paramref name="position"/> and advances past its terminator.</summary>
+    internal static bool TryReadMultiStringItem(ReadOnlySpan<char> value, ref int position, out ReadOnlySpan<char> item)
     {
-        int bufferLength = InitialBufferLength;
+        item = [];
+        if (position >= value.Length) return false;
+
+        ReadOnlySpan<char> remaining = value[position..];
+        int terminatorOffset = remaining.IndexOf('\0');
+        int itemLength = terminatorOffset >= 0 ? terminatorOffset : remaining.Length;
+        if (itemLength == 0) return false;
+
+        item = remaining[..itemLength];
+        position += itemLength + 1;
+        return true;
+    }
+
+    private static int Query(string? deviceName, ref char[] buffer)
+    {
+        if (buffer.Length < InitialBufferLength) buffer = new char[InitialBufferLength];
         while (true)
         {
-            char[] buffer = new char[bufferLength];
             uint characterCount = QueryDosDeviceW(deviceName, buffer, (uint)buffer.Length);
-            if (characterCount > 0)
-                return ParseMultiString(buffer.AsSpan(start: 0, Math.Min(buffer.Length, checked((int)characterCount))));
+            if (characterCount > 0) return Math.Min(buffer.Length, checked((int)characterCount));
 
-            if (Marshal.GetLastPInvokeError() != ErrorInsufficientBuffer || bufferLength == MaximumBufferLength)
-                return [];
+            if (Marshal.GetLastPInvokeError() != ErrorInsufficientBuffer || buffer.Length >= MaximumBufferLength)
+                return 0;
 
-            bufferLength = Math.Min(checked(bufferLength * 2), MaximumBufferLength);
+            buffer = new char[Math.Min(checked(buffer.Length * 2), MaximumBufferLength)];
         }
     }
 

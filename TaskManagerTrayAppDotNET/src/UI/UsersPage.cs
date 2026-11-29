@@ -1,10 +1,11 @@
+using System.Globalization;
 using TaskManagerTrayAppDotNET.Services;
 using TrayAppDotNETCommon.UI.ControlMapping;
 
 namespace TaskManagerTrayAppDotNET.UI;
 
 /// <summary>Displays interactive Windows sessions and their process resource usage.</summary>
-internal sealed class UsersPage : TaskManagerTablePage
+internal sealed class UsersPage : TaskManagerTablePage, IThreadPoolWorkItem
 {
     private static readonly int[] NoWarmProcessIDs = [];
 
@@ -18,6 +19,24 @@ internal sealed class UsersPage : TaskManagerTablePage
     private readonly SettingsButton _disconnectButton;
     private readonly SettingsButton _manageUsersButton;
     private readonly SettingsButton _moreButton;
+    private readonly SendOrPostCallback _completeRefresh;
+    // Render data is built on the thread pool and applied on the UI thread; one refresh runs at a time
+    private readonly List<TaskManagerTableRow> _renderRows = [];
+    private readonly ColumnHeaderText _CPUHeader = new(nameof(AppStrings.Users_Column_CPU));
+    private readonly ColumnHeaderText _memoryHeader = new(nameof(AppStrings.Users_Column_Memory));
+    private readonly ColumnHeaderText _diskHeader = new(nameof(AppStrings.Users_Column_Disk));
+    private readonly ColumnHeaderText _networkHeader = new(nameof(AppStrings.Users_Column_Network));
+    // The previous refresh's rows, so unchanged rows and cell text are reused
+    private Dictionary<int, TaskManagerTableRow> _groupRows = [];
+    private Dictionary<int, TaskManagerTableRow> _nextGroupRows = [];
+    private Dictionary<ProcessInstanceKey, TaskManagerTableRow> _processRows = [];
+    private Dictionary<ProcessInstanceKey, TaskManagerTableRow> _nextProcessRows = [];
+    private char[] _textBuffer = new char[64];
+    private CultureInfo? _rowCulture;
+    private SynchronizationContext? _refreshContext;
+    private CultureInfo _refreshCulture = CultureInfo.CurrentCulture;
+    private Exception? _refreshException;
+    private bool _hasRenderData;
     private long _snapshotVersion = -1;
     private bool _disconnectPending;
     private bool _refreshPending;
@@ -57,6 +76,7 @@ internal sealed class UsersPage : TaskManagerTablePage
         _startProcess = startProcess;
         _confirmAction = confirmAction;
         _reportMessage = reportMessage;
+        _completeRefresh = CompleteRefresh;
         _schema = ProcessDataSchema.Create(
             [],
             UserSnapshotBuilder.RequiredColumnMask);
@@ -126,7 +146,7 @@ internal sealed class UsersPage : TaskManagerTablePage
                 count: 0,
                 sampleEveryProcess: true);
             _snapshotService.RequestRefresh();
-            _ = RefreshFromSnapshotServiceAsync();
+            RequestRefresh();
             return;
         }
 
@@ -134,9 +154,10 @@ internal sealed class UsersPage : TaskManagerTablePage
         _refreshRequested = false;
     }
 
-    private void OnSnapshotAvailable() => _ = RefreshFromSnapshotServiceAsync();
+    private void OnSnapshotAvailable() => RequestRefresh();
 
-    private async Task RefreshFromSnapshotServiceAsync()
+    /// <summary>Builds render data on the thread pool, or marks one more build while a build is running.</summary>
+    private void RequestRefresh()
     {
         if (_disposed || !_isPageActive) return;
         if (_refreshPending)
@@ -146,12 +167,43 @@ internal sealed class UsersPage : TaskManagerTablePage
         }
 
         _refreshPending = true;
+        // Completion posts to the requesting context, which keeps its dispatcher priority
+        _refreshContext = SynchronizationContext.Current;
+        _refreshCulture = CultureInfo.CurrentCulture;
+        ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+    }
+
+    void IThreadPoolWorkItem.Execute()
+    {
         try
         {
-            UserPageRenderData? renderData = await Task.Run(BuildRenderData);
-            if (_disposed || !_isPageActive || renderData == null) return;
+            _hasRenderData = BuildRenderData();
+        }
+        catch (Exception exception)
+        {
+            _hasRenderData = false;
+            _refreshException = exception;
+        }
 
-            ApplyRenderData(renderData);
+        SynchronizationContext? context = _refreshContext;
+        if (context == null)
+            CompleteRefresh(state: null);
+        else
+            context.Post(_completeRefresh, state: null);
+    }
+
+    private void CompleteRefresh(object? state)
+    {
+        try
+        {
+            Exception? buildException = _refreshException;
+            if (buildException != null)
+            {
+                _refreshException = null;
+                TADNLog.Log($"Users refresh failed: {buildException}");
+            }
+            else if (!_disposed && _isPageActive && _hasRenderData)
+                ApplyRenderData();
         }
         catch (Exception exception)
         {
@@ -163,12 +215,12 @@ internal sealed class UsersPage : TaskManagerTablePage
             if (_isPageActive && _refreshRequested)
             {
                 _refreshRequested = false;
-                _ = RefreshFromSnapshotServiceAsync();
+                RequestRefresh();
             }
         }
     }
 
-    private UserPageRenderData? BuildRenderData()
+    private bool BuildRenderData()
     {
         if (!_snapshotService.TryCopyLatest(
                 _snapshot,
@@ -176,34 +228,41 @@ internal sealed class UsersPage : TaskManagerTablePage
                 out int count,
                 out long version)
             || version == _snapshotVersion)
-            return null;
+            return false;
 
         _snapshotVersion = version;
         _ = count;
         IReadOnlyList<UserSessionInfo> sessions = _sessionService.ReadSessions();
         if (!UserSnapshotBuilder.TryBuild(_snapshot, sessions, out UserSnapshot userSnapshot))
-            return null;
+            return false;
 
-        return CreateRenderData(
+        PopulateRenderData(
             userSnapshot,
             _snapshotService.GetLatestSystemPerformanceSample());
+        return true;
     }
 
-    private static string FormatHeader(string value, string labelKey) =>
-        string.Format(
-            System.Globalization.CultureInfo.CurrentCulture,
-            LocalizationManager.Instance[nameof(AppStrings.Users_HeaderFormat)],
-            value,
-            LocalizationManager.Instance[labelKey]);
-
-    private static UserPageRenderData CreateRenderData(
+    private void PopulateRenderData(
         UserSnapshot snapshot,
         SystemPerformanceSample systemSample)
     {
+        CultureInfo culture = _refreshCulture;
+        if (!ReferenceEquals(_rowCulture, culture))
+        {
+            _rowCulture = culture;
+            _groupRows.Clear();
+            _processRows.Clear();
+            _CPUHeader.Reset();
+            _memoryHeader.Reset();
+            _diskHeader.Reset();
+            _networkHeader.Reset();
+        }
+
         int totalRowCount = snapshot.Groups.Count;
         for (int groupIndex = 0; groupIndex < snapshot.Groups.Count; groupIndex++)
             totalRowCount += snapshot.Groups[groupIndex].Processes.Count;
-        List<TaskManagerTableRow> rows = new(totalRowCount);
+        _renderRows.Clear();
+        _renderRows.EnsureCapacity(totalRowCount);
 
         double totalDiskBytesPerSecond = 0;
         double totalNetworkBytesPerSecond = 0;
@@ -212,10 +271,10 @@ internal sealed class UsersPage : TaskManagerTablePage
         for (int groupIndex = 0; groupIndex < snapshot.Groups.Count; groupIndex++)
         {
             UserGroupSnapshot group = snapshot.Groups[groupIndex];
-            string groupKey = CreateGroupKey(group.Session.SessionID);
-            rows.Add(CreateGroupRow(groupKey, group));
+            TaskManagerTableRow groupRow = CreateGroupRow(group, culture);
+            _renderRows.Add(groupRow);
             for (int processIndex = 0; processIndex < group.Processes.Count; processIndex++)
-                rows.Add(CreateProcessRow(groupKey, group.Processes[processIndex]));
+                _renderRows.Add(GetProcessRow(groupRow.Key, group.Processes[processIndex], culture));
 
             if (group.HasDiskUsage)
             {
@@ -230,71 +289,131 @@ internal sealed class UsersPage : TaskManagerTablePage
             }
         }
 
-        string CPUHeader = FormatHeader(
-            TaskManagerUsageFormatter.FormatCPUPercent(systemSample.CPUAveragePercent),
-            nameof(AppStrings.Users_Column_CPU));
-        string memoryHeader = FormatHeader(
-            TaskManagerUsageFormatter.FormatCPUPercent(systemSample.MemoryPercent),
-            nameof(AppStrings.Users_Column_Memory));
-        string diskHeader = FormatHeader(
-            TaskManagerUsageFormatter.FormatDiskRate(hasDiskUsage, totalDiskBytesPerSecond),
-            nameof(AppStrings.Users_Column_Disk));
-        string networkHeader = FormatHeader(
-            TaskManagerUsageFormatter.FormatNetworkRate(hasNetworkUsage, totalNetworkBytesPerSecond),
-            nameof(AppStrings.Users_Column_Network));
-        return new UserPageRenderData(
-            rows,
-            CPUHeader,
-            memoryHeader,
-            diskHeader,
-            networkHeader);
+        (_groupRows, _nextGroupRows) = (_nextGroupRows, _groupRows);
+        _nextGroupRows.Clear();
+        (_processRows, _nextProcessRows) = (_nextProcessRows, _processRows);
+        _nextProcessRows.Clear();
+
+        _CPUHeader.Update(
+            TaskManagerUsageFormatter.FormatCPUPercent(
+                systemSample.CPUAveragePercent,
+                culture,
+                _CPUHeader.Value),
+            culture);
+        _memoryHeader.Update(
+            TaskManagerUsageFormatter.FormatCPUPercent(
+                systemSample.MemoryPercent,
+                culture,
+                _memoryHeader.Value),
+            culture);
+        _diskHeader.Update(
+            TaskManagerUsageFormatter.FormatDiskRate(
+                hasDiskUsage,
+                totalDiskBytesPerSecond,
+                culture,
+                _diskHeader.Value),
+            culture);
+        _networkHeader.Update(
+            TaskManagerUsageFormatter.FormatNetworkRate(
+                hasNetworkUsage,
+                totalNetworkBytesPerSecond,
+                culture,
+                _networkHeader.Value),
+            culture);
     }
 
-    private void ApplyRenderData(UserPageRenderData renderData)
+    private void ApplyRenderData()
     {
-        SetColumnTitle(columnIndex: 2, renderData.CPUHeader);
-        SetColumnTitle(columnIndex: 3, renderData.MemoryHeader);
-        SetColumnTitle(columnIndex: 4, renderData.DiskHeader);
-        SetColumnTitle(columnIndex: 5, renderData.NetworkHeader);
-        SetRows(renderData.Rows);
+        SetColumnTitle(columnIndex: 2, _CPUHeader.Text);
+        SetColumnTitle(columnIndex: 3, _memoryHeader.Text);
+        SetColumnTitle(columnIndex: 4, _diskHeader.Text);
+        SetColumnTitle(columnIndex: 5, _networkHeader.Text);
+        SetRows(_renderRows);
         UpdateDisconnectButton(SelectedRow?.Tag as UserGroupSnapshot);
     }
 
-    private static TaskManagerTableRow CreateGroupRow(string groupKey, UserGroupSnapshot group) =>
-        new()
+    private TaskManagerTableRow CreateGroupRow(UserGroupSnapshot group, CultureInfo culture)
+    {
+        int sessionID = group.Session.SessionID;
+        _groupRows.TryGetValue(sessionID, out TaskManagerTableRow? previous);
+        TaskManagerTableRow row = new()
         {
-            Key = groupKey,
+            Key = previous?.Key ?? CreateGroupKey(sessionID),
             IsGroup = true,
             Tag = group,
             Cells =
             [
-                TaskManagerTableCell.TextCell(
-                    $"{group.Session.UserName} ({group.ProcessCount})"),
+                TaskManagerTableCell.TextCell(FormatGroupName(group, culture, PreviousText(previous, columnIndex: 0))),
                 TaskManagerTableCell.TextCell(
                     TaskManagerUsageFormatter.FormatSessionState(group.Session.State)),
                 TaskManagerTableCell.DecimalCell(
-                    TaskManagerUsageFormatter.FormatCPUPercent(group.CPUPercent),
+                    TaskManagerUsageFormatter.FormatCPUPercent(
+                        group.CPUPercent,
+                        culture,
+                        PreviousText(previous, columnIndex: 2)),
                     group.CPUPercent),
                 TaskManagerTableCell.SignedCell(
-                    TaskManagerUsageFormatter.FormatMemory(group.WorkingSetBytes),
+                    TaskManagerUsageFormatter.FormatMemory(
+                        group.WorkingSetBytes,
+                        culture,
+                        PreviousText(previous, columnIndex: 3)),
                     group.WorkingSetBytes),
                 CreateRateCell(
                     group.HasDiskUsage,
                     group.DiskBytesPerSecond,
-                    TaskManagerUsageFormatter.FormatDiskRate),
+                    TaskManagerUsageFormatter.FormatDiskRate,
+                    culture,
+                    PreviousText(previous, columnIndex: 4)),
                 CreateRateCell(
                     group.HasNetworkUsage,
                     group.NetworkBytesPerSecond,
-                    TaskManagerUsageFormatter.FormatNetworkRate)
+                    TaskManagerUsageFormatter.FormatNetworkRate,
+                    culture,
+                    PreviousText(previous, columnIndex: 5))
             ]
         };
+        _nextGroupRows[sessionID] = row;
+        return row;
+    }
+
+    /// <summary>Formats "user (process count)" into the reused buffer.</summary>
+    private string FormatGroupName(UserGroupSnapshot group, CultureInfo culture, string? previous)
+    {
+        int written;
+        while (!MemoryExtensions.TryWrite(
+                   _textBuffer,
+                   culture,
+                   $"{group.Session.UserName} ({group.ProcessCount})",
+                   out written))
+            _textBuffer = new char[_textBuffer.Length * 2];
+
+        return TaskManagerUsageFormatter.ReuseOrCreate(_textBuffer.AsSpan(start: 0, written), previous);
+    }
+
+    /// <summary>Returns the previous row when its process sample is unchanged, otherwise a refreshed row.</summary>
+    private TaskManagerTableRow GetProcessRow(
+        string groupKey,
+        UserProcessSnapshot process,
+        CultureInfo culture)
+    {
+        _processRows.TryGetValue(process.Key, out TaskManagerTableRow? previous);
+        TaskManagerTableRow row = previous is { Tag: UserProcessSnapshot previousProcess }
+                                  && ReferenceEquals(previous.ParentKey, groupKey)
+                                  && previousProcess.Equals(process)
+            ? previous
+            : CreateProcessRow(groupKey, process, previous, culture);
+        _nextProcessRows[process.Key] = row;
+        return row;
+    }
 
     private static TaskManagerTableRow CreateProcessRow(
         string groupKey,
-        UserProcessSnapshot process) =>
+        UserProcessSnapshot process,
+        TaskManagerTableRow? previous,
+        CultureInfo culture) =>
         new()
         {
-            Key = $"process:{process.Key.ProcessID}:{process.Key.CreationTimeTicks}",
+            Key = previous?.Key ?? $"process:{process.Key.ProcessID}:{process.Key.CreationTimeTicks}",
             ParentKey = groupKey,
             IconSource = process.IconSource,
             Tag = process,
@@ -303,31 +422,46 @@ internal sealed class UsersPage : TaskManagerTablePage
                 TaskManagerTableCell.TextCell(process.Name),
                 TaskManagerTableCell.Empty,
                 TaskManagerTableCell.DecimalCell(
-                    TaskManagerUsageFormatter.FormatCPUPercent(process.CPUPercent),
+                    TaskManagerUsageFormatter.FormatCPUPercent(
+                        process.CPUPercent,
+                        culture,
+                        PreviousText(previous, columnIndex: 2)),
                     process.CPUPercent),
                 TaskManagerTableCell.SignedCell(
-                    TaskManagerUsageFormatter.FormatMemory(process.WorkingSetBytes),
+                    TaskManagerUsageFormatter.FormatMemory(
+                        process.WorkingSetBytes,
+                        culture,
+                        PreviousText(previous, columnIndex: 3)),
                     process.WorkingSetBytes),
                 CreateRateCell(
                     process.HasDiskUsage,
                     process.DiskBytesPerSecond,
-                    TaskManagerUsageFormatter.FormatDiskRate),
+                    TaskManagerUsageFormatter.FormatDiskRate,
+                    culture,
+                    PreviousText(previous, columnIndex: 4)),
                 CreateRateCell(
                     process.HasNetworkUsage,
                     process.NetworkBytesPerSecond,
-                    TaskManagerUsageFormatter.FormatNetworkRate)
+                    TaskManagerUsageFormatter.FormatNetworkRate,
+                    culture,
+                    PreviousText(previous, columnIndex: 5))
             ]
         };
 
     private static TaskManagerTableCell CreateRateCell(
         bool isAvailable,
         double bytesPerSecond,
-        Func<bool, double, System.Globalization.CultureInfo?, string> formatter) =>
+        Func<bool, double, CultureInfo?, string?, string> formatter,
+        CultureInfo culture,
+        string? previous) =>
         isAvailable
             ? TaskManagerTableCell.DecimalCell(
-                formatter(arg1: true, bytesPerSecond, arg3: null),
+                formatter(arg1: true, bytesPerSecond, culture, previous),
                 bytesPerSecond)
             : TaskManagerTableCell.Empty;
+
+    private static string? PreviousText(TaskManagerTableRow? previous, int columnIndex) =>
+        previous?.Cells[columnIndex].Text;
 
     private static string CreateGroupKey(int sessionID) => $"user:{sessionID}";
 
@@ -456,10 +590,28 @@ internal sealed class UsersPage : TaskManagerTablePage
         base.Dispose();
     }
 
-    private sealed record UserPageRenderData(
-        IReadOnlyList<TaskManagerTableRow> Rows,
-        string CPUHeader,
-        string MemoryHeader,
-        string DiskHeader,
-        string NetworkHeader);
+    /// <summary>Holds one live aggregate column header, formatted again only when its value text changes.</summary>
+    private sealed class ColumnHeaderText(string labelKey)
+    {
+        public string? Value { get; private set; }
+        public string Text { get; private set; } = string.Empty;
+
+        public void Update(string value, CultureInfo culture)
+        {
+            if (ReferenceEquals(value, Value)) return;
+
+            Value = value;
+            Text = string.Format(
+                culture,
+                LocalizationManager.Instance[nameof(AppStrings.Users_HeaderFormat)],
+                value,
+                LocalizationManager.Instance[labelKey]);
+        }
+
+        public void Reset()
+        {
+            Value = null;
+            Text = string.Empty;
+        }
+    }
 }

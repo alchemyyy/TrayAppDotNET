@@ -12,7 +12,8 @@ public sealed class TaskManagerTrayGraphSamplerTests
         for (int sampleIndex = 0; sampleIndex < timeFractions.Length; sampleIndex++)
             timeFractions[sampleIndex] = sampleIndex / 15.0;
 
-        double[] samplePositions = TaskManagerTrayGraphSampler.CreateSamplePositions(timeFractions);
+        double[] samplePositions = new double[timeFractions.Length];
+        TaskManagerTrayGraphSampler.CreateSamplePositions(timeFractions, samplePositions);
 
         Assert.Equal(expected: 0, samplePositions[0]);
         Assert.Equal(expected: 1, samplePositions[^1]);
@@ -33,8 +34,10 @@ public sealed class TaskManagerTrayGraphSamplerTests
         List<double> arguments = [];
         MarqueeSamplePlacementFunction placementFunction = Placement;
 
-        double[] samplePositions = TaskManagerTrayGraphSampler.CreateSamplePositions(
+        double[] samplePositions = new double[4];
+        TaskManagerTrayGraphSampler.CreateSamplePositions(
             [0, 0.5, 0.75, 1],
+            samplePositions,
             placementFunction);
 
         Assert.Equal([0, 0.5, 0.75, 1], samplePositions);

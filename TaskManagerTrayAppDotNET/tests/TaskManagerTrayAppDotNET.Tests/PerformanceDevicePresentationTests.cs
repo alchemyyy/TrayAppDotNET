@@ -489,4 +489,61 @@ public sealed class PerformanceDevicePresentationTests
             CPU.GraphLabel);
         Assert.DoesNotContain(expectedSubstring: "60 seconds", CPU.GraphLabel, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(1, nameof(AppStrings.Perf_MinuteFormat))]
+    [InlineData(5, nameof(AppStrings.Perf_MinutesFormat))]
+    public void TitlesGraphLabelsAndRatesUseTheirFormats(int historyLengthMinutes, string historyWindowKey)
+    {
+        GPUPerformanceSnapshot GPU = new(
+            DeviceID: "gpu:1", Kind: PerformanceDeviceKind.GPU, SortKey: 1, Name: "GPU", AdapterLUID: 1,
+            PhysicalAdapterIndex: 0, HasUtilizationSample: true, UtilizationPercent: 12,
+            Engines: ReadOnlyMemory<GPUPerformanceEngineSnapshot>.Empty, HasDedicatedMemoryData: false,
+            DedicatedMemoryBytes: 0, DedicatedMemoryCapacityBytes: 0, HasSharedMemoryData: false,
+            SharedMemoryBytes: 0, SharedMemoryCapacityBytes: 0);
+        NetworkPerformanceSnapshot network = new(
+            DeviceID: "network:0", Kind: PerformanceDeviceKind.Network, SortKey: 0, Name: "Ethernet",
+            Description: "Adapter", InterfaceType: "Ethernet", IsOperational: true, HasThroughputSample: true,
+            ReceiveBytesPerSecond: 0, SendBytesPerSecond: 400_000, LinkSpeedBitsPerSecond: 1_000_000_000,
+            TotalBytesReceived: 0, TotalBytesSent: 0);
+        DiskPerformanceSnapshot disk = new(
+            DeviceID: "disk:2", Kind: PerformanceDeviceKind.Disk, SortKey: 2, Name: "Disk", VolumeNames: string.Empty,
+            DeviceType: "SSD", HasPerformanceSample: true, ActiveTimePercent: 7, ReadBytesPerSecond: 1_572_864,
+            WriteBytesPerSecond: 0, AverageResponseTimeMilliseconds: 0.4, QueueDepth: 0, CapacityBytes: 0,
+            FormattedCapacityBytes: 0, AvailableBytes: 0);
+        PerformanceSnapshot snapshot = PerformanceSnapshot.Empty with
+        {
+            GPUs = new[] { GPU },
+            Networks = new[] { network },
+            Disks = new[] { disk }
+        };
+
+        List<PerformanceDevicePresentation> devices =
+            PerformanceDevicePresentationFactory.Create(snapshot, historyLengthMinutes);
+
+        string window = F(historyWindowKey, historyLengthMinutes);
+        PerformanceDevicePresentation presentedGPU = devices.Single(static device => device.Kind == PerformanceDeviceKind.GPU);
+        PerformanceDevicePresentation presentedNetwork =
+            devices.Single(static device => device.Kind == PerformanceDeviceKind.Network);
+        PerformanceDevicePresentation presentedDisk = devices.Single(static device => device.Kind == PerformanceDeviceKind.Disk);
+        Assert.Equal(F(nameof(AppStrings.Perf_Graph_UtilizationOverFormat), window), devices[0].GraphLabel);
+        Assert.Equal(F(nameof(AppStrings.Perf_Graph_MemoryUseOverFormat), window), devices[1].GraphLabel);
+        Assert.Equal(F(nameof(AppStrings.Perf_Graph_UtilizationOverFormat), window), presentedGPU.GraphLabel);
+        Assert.Equal(F(nameof(AppStrings.Perf_Graph_LinkUtilizationOverFormat), window), presentedNetwork.GraphLabel);
+        Assert.Equal(F(nameof(AppStrings.Perf_Graph_ActiveTimeOverFormat), window), presentedDisk.GraphLabel);
+        Assert.Equal(F(nameof(AppStrings.Perf_Title_GPUFormat), 1), presentedGPU.Title);
+        Assert.Equal(F(nameof(AppStrings.Perf_Title_DiskFormat), 2), presentedDisk.Title);
+        Dictionary<string, string> networkValues = presentedNetwork.Statistics.ToArray().ToDictionary(
+            static statistic => statistic.Label,
+            static statistic => statistic.Value);
+        Assert.Equal(expected: "391 KB/s", networkValues[L(nameof(AppStrings.Perf_Label_Send))]);
+        Assert.Equal(expected: "0 B/s", networkValues[L(nameof(AppStrings.Perf_Label_Receive))]);
+        Assert.Equal(expected: "1,000 Mbps", networkValues[L(nameof(AppStrings.Perf_Label_LinkSpeed))]);
+        Dictionary<string, string> diskValues = presentedDisk.Statistics.ToArray().ToDictionary(
+            static statistic => statistic.Label,
+            static statistic => statistic.Value);
+        Assert.Equal(expected: "0.4 ms", diskValues[L(nameof(AppStrings.Perf_Label_AverageResponseTime))]);
+        Assert.Equal(expected: "1.5 MB/s", diskValues[L(nameof(AppStrings.Perf_Label_ReadSpeed))]);
+        Assert.Equal(expected: "7%", diskValues[L(nameof(AppStrings.Perf_Label_ActiveTime))]);
+    }
 }

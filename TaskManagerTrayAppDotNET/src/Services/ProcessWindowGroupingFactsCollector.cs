@@ -9,10 +9,17 @@ internal readonly record struct ProcessWindowGroupingFacts(
     bool IsApplicationUserModelIDAmbiguous);
 
 /// <summary>Captures qualifying top-level windows once per semantic process snapshot.</summary>
+// Per-process facts and their AppUserModelID strings are kept between captures and reused while unchanged
 internal sealed class ProcessWindowGroupingFactsCollector
 {
+    // IPropertyStore::GetValue in the interface's vtable
+    private const int PropertyStoreGetValueSlot = 5;
+
     private readonly User32.EnumWindowsProc _enumerateWindowCallback;
     private readonly Dictionary<int, MutableProcessWindowFacts> _factsByProcessID = new(256);
+    private readonly List<int> _staleProcessIDs = [];
+    private long _generation;
+    private int _capturedProcessCount;
     private bool _captureSucceeded;
     private bool _callbackFailureLogged;
 
@@ -21,8 +28,10 @@ internal sealed class ProcessWindowGroupingFactsCollector
     /// <summary>Replaces all prior window facts with one complete desktop enumeration.</summary>
     public void Capture()
     {
-        _factsByProcessID.Clear();
+        _generation++;
+        _capturedProcessCount = 0;
         _captureSucceeded = User32.EnumWindows(_enumerateWindowCallback, IntPtr.Zero);
+        RemoveStaleFacts();
     }
 
     public ProcessWindowGroupingFacts GetFacts(int processID)
@@ -35,7 +44,8 @@ internal sealed class ProcessWindowGroupingFactsCollector
                 IsApplicationUserModelIDAmbiguous: false);
         }
 
-        if (!_factsByProcessID.TryGetValue(processID, out MutableProcessWindowFacts? facts))
+        if (!_factsByProcessID.TryGetValue(processID, out MutableProcessWindowFacts? facts)
+            || facts.Generation != _generation)
         {
             return new ProcessWindowGroupingFacts(
                 ProcessIndependentWindowState.None,
@@ -48,13 +58,10 @@ internal sealed class ProcessWindowGroupingFactsCollector
             : facts.HadClassificationFailure
                 ? ProcessIndependentWindowState.Unknown
                 : ProcessIndependentWindowState.None;
-        string? applicationUserModelID = facts.ApplicationUserModelIDs?.Count == 1
-            ? facts.ApplicationUserModelIDs.First()
-            : null;
         return new ProcessWindowGroupingFacts(
             windowState,
-            applicationUserModelID,
-            facts.ApplicationUserModelIDs is { Count: > 1 });
+            facts.IsApplicationUserModelIDAmbiguous ? null : facts.ApplicationUserModelID,
+            facts.IsApplicationUserModelIDAmbiguous);
     }
 
     private bool OnEnumerateWindow(IntPtr windowHandle, IntPtr parameter)
@@ -95,6 +102,12 @@ internal sealed class ProcessWindowGroupingFactsCollector
             _factsByProcessID.Add(processID, facts);
         }
 
+        if (facts.Generation != _generation)
+        {
+            facts.Reset(_generation);
+            _capturedProcessCount++;
+        }
+
         if (qualification == TopLevelWindowClass.Unknown)
         {
             facts.HadClassificationFailure = true;
@@ -102,24 +115,21 @@ internal sealed class ProcessWindowGroupingFactsCollector
         }
 
         facts.HasQualifyingWindow = true;
-        string? applicationUserModelID = TryReadWindowApplicationUserModelID(windowHandle);
-        if (applicationUserModelID is not { Length: > 0 }) return;
-        facts.ApplicationUserModelIDs ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        facts.ApplicationUserModelIDs.Add(applicationUserModelID);
+        AddWindowApplicationUserModelID(windowHandle, facts);
     }
 
-    private static string? TryReadWindowApplicationUserModelID(IntPtr windowHandle)
+    private static void AddWindowApplicationUserModelID(IntPtr windowHandle, MutableProcessWindowFacts facts)
     {
         Guid interfaceID = PropertyStore.InterfaceID;
         int result = NativeMethods.SHGetPropertyStoreForWindow(
             windowHandle,
             ref interfaceID,
             out IntPtr propertyStore);
-        if (result < 0 || propertyStore == IntPtr.Zero) return null;
+        if (result < 0 || propertyStore == IntPtr.Zero) return;
 
         try
         {
-            return PropertyStore.TryGetString(propertyStore, PropertyStore.AppUserModelIDKey);
+            AddApplicationUserModelID(propertyStore, facts);
         }
         finally
         {
@@ -127,11 +137,82 @@ internal sealed class ProcessWindowGroupingFactsCollector
         }
     }
 
+    /// <summary>Compares the VT_LPWSTR value in place, so an unchanged ID is not copied into a new string.</summary>
+    private static unsafe void AddApplicationUserModelID(IntPtr propertyStore, MutableProcessWindowFacts facts)
+    {
+        void** virtualTable = *(void***)propertyStore;
+        delegate* unmanaged[Stdcall]<IntPtr, PROPERTYKEY*, PROPVARIANT*, int> getValue =
+            (delegate* unmanaged[Stdcall]<IntPtr, PROPERTYKEY*, PROPVARIANT*, int>)virtualTable[
+                PropertyStoreGetValueSlot];
+        PROPERTYKEY key = PropertyStore.AppUserModelIDKey;
+        PROPVARIANT value = default;
+        try
+        {
+            if (getValue(propertyStore, &key, &value) < 0
+                || value.vt != PROPVARIANT.VT_LPWSTR
+                || value.p1 == IntPtr.Zero)
+                return;
+
+            facts.AddApplicationUserModelID(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((char*)value.p1));
+        }
+        finally
+        {
+            _ = PropertyStore.PropVariantClear(ref value);
+        }
+    }
+
+    private void RemoveStaleFacts()
+    {
+        if (_factsByProcessID.Count == _capturedProcessCount) return;
+
+        _staleProcessIDs.Clear();
+        foreach (KeyValuePair<int, MutableProcessWindowFacts> pair in _factsByProcessID)
+        {
+            if (pair.Value.Generation != _generation)
+                _staleProcessIDs.Add(pair.Key);
+        }
+
+        for (int staleIndex = 0; staleIndex < _staleProcessIDs.Count; staleIndex++)
+            _factsByProcessID.Remove(_staleProcessIDs[staleIndex]);
+    }
+
     private sealed class MutableProcessWindowFacts
     {
-        public HashSet<string>? ApplicationUserModelIDs;
+        private string? _previousApplicationUserModelID;
+
+        public long Generation;
+        public string? ApplicationUserModelID;
+        public bool IsApplicationUserModelIDAmbiguous;
         public bool HasQualifyingWindow;
         public bool HadClassificationFailure;
+
+        public void Reset(long generation)
+        {
+            Generation = generation;
+            if (ApplicationUserModelID != null) _previousApplicationUserModelID = ApplicationUserModelID;
+            ApplicationUserModelID = null;
+            IsApplicationUserModelIDAmbiguous = false;
+            HasQualifyingWindow = false;
+            HadClassificationFailure = false;
+        }
+
+        /// <summary>Keeps the first ID; a second, case-insensitively different ID makes the process ambiguous.</summary>
+        public void AddApplicationUserModelID(ReadOnlySpan<char> value)
+        {
+            if (value.IsEmpty) return;
+
+            if (ApplicationUserModelID == null)
+            {
+                ApplicationUserModelID = _previousApplicationUserModelID != null
+                                         && value.SequenceEqual(_previousApplicationUserModelID)
+                    ? _previousApplicationUserModelID
+                    : value.ToString();
+                return;
+            }
+
+            if (!value.Equals(ApplicationUserModelID, StringComparison.OrdinalIgnoreCase))
+                IsApplicationUserModelIDAmbiguous = true;
+        }
     }
 
     private static class NativeMethods

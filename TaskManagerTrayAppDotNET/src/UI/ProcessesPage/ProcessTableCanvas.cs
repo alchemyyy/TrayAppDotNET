@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using Avalonia;
@@ -32,7 +33,10 @@ internal readonly record struct ProcessRowContextMenuRequest(
     public bool IsMultiple => EndTaskRequest.Count > 1;
 }
 
-/// <summary>Composites bounded viewport rows from shared visible-column text layouts.</summary>
+/// <summary>
+/// Composites bounded viewport rows from shared visible-column text layouts, and live numbers from glyph runs composed
+/// out of a per-font cache of shaped characters.
+/// </summary>
 internal sealed class ProcessTableCanvas : TaskManagerGridControl
 {
     [Flags]
@@ -64,6 +68,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     }
 
     private const int DynamicRefreshBatchSize = 16;
+    private const int CellTextBufferLength = 64;
     private const int MaximumTextLayoutCharacters = 2_048;
     private const string RowTextMeasurementText = "Ag";
     private const string TextEllipsis = "\u2026";
@@ -125,6 +130,14 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     private readonly Dictionary<ProcessSharedCellKey, SharedCellLayout> _sharedCellLayouts = new();
     private readonly List<SharedCellLayout> _sharedCellBuffer = new(8);
     private readonly List<CellTextLayout> _cellTextLayoutBuffer = new(8);
+    private readonly Dictionary<ProcessInstanceKey, SyntheticStaticRow> _syntheticStaticRows = [];
+    private readonly List<ProcessInstanceKey> _staleSyntheticStaticRowKeys = [];
+    private long[] _syntheticDynamicNumericValues = [];
+    private string?[] _syntheticDynamicTextValues = [];
+    private int _syntheticStaticRowGeneration;
+    private ProcessGroupingFacts[] _semanticGroupingFacts = [];
+    private char[] _cellTextBuffer = new char[CellTextBufferLength];
+    private ProcessTableGlyphText? _glyphText;
     private readonly List<ProcessInstanceKey> _staleProcessKeys = new(256);
     private readonly HashSet<ProcessInstanceKey> _collapsedProcesses = [];
     // A search starts fully expanded so every match shows, then tracks the trees collapsed while it is active
@@ -617,23 +630,26 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             _groupMembersByRootKey.Clear();
             _semanticParentByInstance.Clear();
             _semanticClassificationByInstance.Clear();
+            _syntheticStaticRows.Clear();
             return;
         }
 
-        ProcessGroupingFacts[] groupingFacts = new ProcessGroupingFacts[sourceCount];
+        if (_semanticGroupingFacts.Length < sourceCount)
+            _semanticGroupingFacts = new ProcessGroupingFacts[_sourceSnapshot.StaticRows.Length];
         for (int rowIndex = 0; rowIndex < sourceCount; rowIndex++)
         {
             ProcessStaticData row = _sourceSnapshot.StaticRows[rowIndex]
                                     ?? throw new InvalidOperationException(
                                         "A source process row is missing static data.");
             ProcessGroupingFacts facts = _sourceSnapshot.GroupingFacts[rowIndex];
-            groupingFacts[rowIndex] = facts.InstanceKey == row.InstanceKey
+            _semanticGroupingFacts[rowIndex] = facts.InstanceKey == row.InstanceKey
                 ? facts
                 : CreateFallbackGroupingFacts(row);
         }
 
+        // The builder copies the facts it keeps, so the buffer is reused
         SemanticProcessForest forest = SemanticProcessTreeBuilder.Build(
-            groupingFacts,
+            new ArraySegment<ProcessGroupingFacts>(_semanticGroupingFacts, offset: 0, sourceCount),
             _semanticTreeState);
         _semanticTreeState = forest.RetainedState;
 
@@ -663,6 +679,8 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         _snapshot.BeginWrite(
             schema,
             checked(sourceCount + syntheticCount + sectionRowCount));
+        EnsureSyntheticDynamicValueCapacity(schema);
+        _syntheticStaticRowGeneration = unchecked(_syntheticStaticRowGeneration + 1);
         Array.Copy(_sourceSnapshot.StaticRows, _snapshot.StaticRows, sourceCount);
         Array.Copy(_sourceSnapshot.GroupingFacts, _snapshot.GroupingFacts, sourceCount);
         Array.Copy(
@@ -722,8 +740,8 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             int representativeRowIndex = memberRowIndexes[0];
             _snapshot.SetRow(
                 presentationRowIndex,
-                CreateSyntheticStaticData(group, groupInstanceKey, representativeRowIndex, schema),
-                CreateGroupDynamicNumericValues(memberRowIndexes, representativeRowIndex, schema),
+                GetSyntheticStaticData(group, groupInstanceKey, representativeRowIndex, schema),
+                AggregateGroupDynamicNumericValues(memberRowIndexes, representativeRowIndex, schema),
                 CopySourceDynamicTextValues(representativeRowIndex, schema));
             _membersBySyntheticKey.Add(groupInstanceKey, memberInstanceKeys);
             _semanticParentByInstance.Add(groupInstanceKey, value: null);
@@ -737,6 +755,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         _snapshot.CompleteWrite(presentationRowIndex);
         _rowCount = presentationRowIndex;
         PruneSyntheticGroupKeys();
+        PruneSyntheticStaticRows();
     }
 
     private void ResetSemanticSectionPresentation()
@@ -795,29 +814,38 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         ProcessInstanceKey instanceKey = SemanticProcessSections.GetInstanceKey(
             classification,
             rowKind);
-        string title = rowKind == SemanticProcessSectionRowKind.Header
-            ? SemanticProcessSections.GetTitle(classification, entryCount)
-            : string.Empty;
-        ProcessImageIdentity image = new(
-            key: $"semantic-section:{instanceKey.ProcessID.ToString(TableCulture)}",
-            title,
-            imagePath: string.Empty,
-            description: string.Empty,
-            iconSource: default);
-        ProcessStaticData staticData = new()
+        // Only the header shows the count; the title text is fixed while the app runs
+        int titleCount = rowKind == SemanticProcessSectionRowKind.Header ? entryCount : -1;
+        if (!TryReuseSyntheticStaticRow(instanceKey, source: null, titleCount, schema, out ProcessStaticData? staticData))
         {
-            InstanceKey = instanceKey,
-            IsCreationTimeKnown = true,
-            Image = image,
-            UserName = string.Empty,
-            NumericValues = new long[schema.StaticNumericCount],
-            TextValues = new string?[schema.StaticTextCount]
-        };
+            string title = rowKind == SemanticProcessSectionRowKind.Header
+                ? SemanticProcessSections.GetTitle(classification, entryCount)
+                : string.Empty;
+            ProcessImageIdentity image = new(
+                key: $"semantic-section:{instanceKey.ProcessID.ToString(TableCulture)}",
+                title,
+                imagePath: string.Empty,
+                description: string.Empty,
+                iconSource: default);
+            staticData = new ProcessStaticData
+            {
+                InstanceKey = instanceKey,
+                IsCreationTimeKnown = true,
+                Image = image,
+                UserName = string.Empty,
+                NumericValues = new long[schema.StaticNumericCount],
+                TextValues = new string?[schema.StaticTextCount]
+            };
+            StoreSyntheticStaticRow(instanceKey, staticData, source: null, titleCount, schema);
+        }
+
+        Array.Clear(_syntheticDynamicNumericValues, index: 0, schema.DynamicNumericCount);
+        Array.Clear(_syntheticDynamicTextValues, index: 0, schema.DynamicTextCount);
         _snapshot.SetRow(
             presentationRowIndex,
             staticData,
-            new long[schema.DynamicNumericCount],
-            new string?[schema.DynamicTextCount]);
+            _syntheticDynamicNumericValues,
+            _syntheticDynamicTextValues);
         presentationRowIndex++;
     }
 
@@ -932,14 +960,14 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         int leadRowIndex = subtreeRowIndexes[0];
         ProcessInstanceKey rootLineInstanceKey = GetOrCreateRootLineInstanceKey(leadInstanceKey);
         Array.Copy(
-            CreateGroupDynamicNumericValues(subtreeRowIndexes, leadRowIndex, schema),
+            AggregateGroupDynamicNumericValues(subtreeRowIndexes, leadRowIndex, schema),
             sourceIndex: 0,
             _snapshot.DynamicNumericValues,
             checked(leadRowIndex * schema.DynamicNumericCount),
             schema.DynamicNumericCount);
         _snapshot.SetRow(
             presentationRowIndex,
-            CreateRootLineStaticData(rootLineInstanceKey, leadRowIndex),
+            GetRootLineStaticData(rootLineInstanceKey, leadRowIndex, schema),
             CopySourceDynamicNumericValues(leadRowIndex, schema),
             CopySourceDynamicTextValues(leadRowIndex, schema));
         _membersBySyntheticKey.Add(rootLineInstanceKey, [leadInstanceKey]);
@@ -1013,7 +1041,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         return instanceKey;
     }
 
-    private ProcessStaticData CreateSyntheticStaticData(
+    private ProcessStaticData GetSyntheticStaticData(
         SemanticProcessGroup group,
         ProcessInstanceKey instanceKey,
         int representativeRowIndex,
@@ -1022,6 +1050,10 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         ProcessStaticData representative = _sourceSnapshot.StaticRows[representativeRowIndex]
                                            ?? throw new InvalidOperationException(
                                                "A semantic group representative row is missing.");
+        int memberCount = group.Nodes.Length;
+        if (TryReuseSyntheticStaticRow(instanceKey, representative, memberCount, schema, out ProcessStaticData? reused))
+            return reused;
+
         string representativeDescription = representative.Image.Description;
         string displayName = representativeDescription.Length > 0
                              && !string.Equals(
@@ -1030,7 +1062,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
                                  StringComparison.OrdinalIgnoreCase)
             ? representativeDescription
             : representative.Image.Name;
-        string aggregateName = $"{displayName} ({group.Nodes.Length.ToString(TableCulture)})";
+        string aggregateName = $"{displayName} ({memberCount.ToString(TableCulture)})";
         ProcessImageIdentity aggregateImage = new(
             key: $"semantic-group:{instanceKey.ProcessID.ToString(TableCulture)}",
             aggregateName,
@@ -1046,7 +1078,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         int packageSlot = schema.GetStaticTextSlot(ProcessTableColumnKind.PackageName);
         if (packageSlot >= 0) textValues[packageSlot] = representative.TextValues[packageSlot];
 
-        return new ProcessStaticData
+        ProcessStaticData staticData = new()
         {
             InstanceKey = instanceKey,
             IsCreationTimeKnown = true,
@@ -1060,21 +1092,29 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             NumericValues = numericValues,
             TextValues = textValues
         };
+        StoreSyntheticStaticRow(instanceKey, staticData, representative, memberCount, schema);
+        return staticData;
     }
 
     /// <summary>Presents the root process's own usage as the Root line beneath its group totals.</summary>
-    private ProcessStaticData CreateRootLineStaticData(ProcessInstanceKey instanceKey, int rootRowIndex)
+    private ProcessStaticData GetRootLineStaticData(
+        ProcessInstanceKey instanceKey,
+        int rootRowIndex,
+        ProcessDataSchema schema)
     {
         ProcessStaticData root = _sourceSnapshot.StaticRows[rootRowIndex]
                                  ?? throw new InvalidOperationException(
                                      "A semantic group root row is missing.");
+        if (TryReuseSyntheticStaticRow(instanceKey, root, count: 0, schema, out ProcessStaticData? reused))
+            return reused;
+
         ProcessImageIdentity rootLineImage = new(
             key: $"semantic-root:{instanceKey.ProcessID.ToString(TableCulture)}",
             SemanticProcessGroupRoots.RootLineName,
             root.Image.ImagePath,
             root.Image.Description,
             root.Image.IconSource);
-        return new ProcessStaticData
+        ProcessStaticData staticData = new()
         {
             InstanceKey = instanceKey,
             IsCreationTimeKnown = true,
@@ -1091,15 +1131,78 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             NumericValues = root.NumericValues,
             TextValues = root.TextValues
         };
+        StoreSyntheticStaticRow(instanceKey, staticData, root, count: 0, schema);
+        return staticData;
     }
 
-    /// <summary>Aggregates a group's members; a column that cannot be summed shows the lead process's value.</summary>
-    private long[] CreateGroupDynamicNumericValues(
+    /// <summary>
+    /// Returns the static data a synthetic row last used when it was built from the same source, count and schema.
+    /// A synthetic row keeps its retained drawings only while its static data object stays the same.
+    /// </summary>
+    private bool TryReuseSyntheticStaticRow(
+        ProcessInstanceKey instanceKey,
+        object? source,
+        int count,
+        ProcessDataSchema schema,
+        [NotNullWhen(true)] out ProcessStaticData? staticData)
+    {
+        if (_syntheticStaticRows.TryGetValue(instanceKey, out SyntheticStaticRow? row)
+            && ReferenceEquals(row.Source, source)
+            && row.Count == count
+            && ReferenceEquals(row.Schema, schema))
+        {
+            row.LastSeenGeneration = _syntheticStaticRowGeneration;
+            staticData = row.StaticData;
+            return true;
+        }
+
+        staticData = null;
+        return false;
+    }
+
+    private void StoreSyntheticStaticRow(
+        ProcessInstanceKey instanceKey,
+        ProcessStaticData staticData,
+        object? source,
+        int count,
+        ProcessDataSchema schema) =>
+        _syntheticStaticRows[instanceKey] = new SyntheticStaticRow(staticData, source, count, schema)
+        {
+            LastSeenGeneration = _syntheticStaticRowGeneration
+        };
+
+    private void PruneSyntheticStaticRows()
+    {
+        _staleSyntheticStaticRowKeys.Clear();
+        foreach (KeyValuePair<ProcessInstanceKey, SyntheticStaticRow> pair in _syntheticStaticRows)
+        {
+            if (pair.Value.LastSeenGeneration != _syntheticStaticRowGeneration)
+                _staleSyntheticStaticRowKeys.Add(pair.Key);
+        }
+
+        for (int staleIndex = 0; staleIndex < _staleSyntheticStaticRowKeys.Count; staleIndex++)
+            _syntheticStaticRows.Remove(_staleSyntheticStaticRowKeys[staleIndex]);
+    }
+
+    /// <summary>Sizes the reused synthetic-row value arrays, which <see cref="ProcessSnapshotBuffer.SetRow"/> copies.</summary>
+    private void EnsureSyntheticDynamicValueCapacity(ProcessDataSchema schema)
+    {
+        if (_syntheticDynamicNumericValues.Length < schema.DynamicNumericCount)
+            _syntheticDynamicNumericValues = new long[schema.DynamicNumericCount];
+        if (_syntheticDynamicTextValues.Length < schema.DynamicTextCount)
+            _syntheticDynamicTextValues = new string?[schema.DynamicTextCount];
+    }
+
+    /// <summary>
+    /// Aggregates a group's members into the reused synthetic-row values; a column that cannot be summed shows the
+    /// lead process's value.
+    /// </summary>
+    private long[] AggregateGroupDynamicNumericValues(
         int[] memberRowIndexes,
         int leadRowIndex,
         ProcessDataSchema schema)
     {
-        long[] values = new long[schema.DynamicNumericCount];
+        long[] values = _syntheticDynamicNumericValues;
         for (int definitionIndex = 0;
              definitionIndex < ProcessTableColumnCatalog.Definitions.Length;
              definitionIndex++)
@@ -1129,7 +1232,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         int rowIndex,
         ProcessDataSchema schema)
     {
-        long[] values = new long[schema.DynamicNumericCount];
+        long[] values = _syntheticDynamicNumericValues;
         if (schema.DynamicNumericCount == 0) return values;
 
         Array.Copy(
@@ -1145,7 +1248,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         int rowIndex,
         ProcessDataSchema schema)
     {
-        string?[] values = new string?[schema.DynamicTextCount];
+        string?[] values = _syntheticDynamicTextValues;
         if (schema.DynamicTextCount == 0) return values;
 
         Array.Copy(
@@ -1409,6 +1512,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         foreach (SharedCellLayout sharedCell in _sharedCellLayouts.Values)
             sharedCell.Dispose();
         _sharedCellLayouts.Clear();
+        _syntheticStaticRows.Clear();
 
         _rowCount = 0;
         _visibleRowCount = 0;
@@ -2857,7 +2961,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         ProcessRowRenderCache cache,
         ProcessTableColumnLifetime lifetime)
     {
-        ProcessRowDrawing? rowDrawing;
+        RetainedRowDrawing? rowDrawing;
         int metricsGeneration;
         switch (lifetime)
         {
@@ -3310,9 +3414,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             || cache.StaticMetricsGeneration != _gridMetricsGeneration
             || cache.StaticTreeLayoutKey != treeLayoutKey)
         {
-            ProcessRowDrawing replacementDrawing = BuildRowDrawing(
-                rowIndex,
-                ProcessTableColumnLifetime.Static);
+            ProcessRowDrawing replacementDrawing = BuildStaticRowDrawing(rowIndex);
             ProcessRowDrawing? previousDrawing = cache.StaticDrawing;
             cache.StaticDrawing = replacementDrawing;
             cache.StaticMetricsGeneration = _gridMetricsGeneration;
@@ -3336,9 +3438,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         return rebuiltDrawing;
     }
 
-    private ProcessRowDrawing BuildRowDrawing(
-        int rowIndex,
-        ProcessTableColumnLifetime lifetime)
+    private ProcessRowDrawing BuildStaticRowDrawing(int rowIndex)
     {
         _sharedCellBuffer.Clear();
         _cellTextLayoutBuffer.Clear();
@@ -3349,7 +3449,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             {
                 ProcessTableColumn column = _columns[columnIndex];
                 ProcessTableColumnDefinition definition = ProcessTableColumnCatalog.Get(column.Kind);
-                if (definition.Lifetime != lifetime) continue;
+                if (definition.Lifetime != ProcessTableColumnLifetime.Static) continue;
 
                 string display = GetCellDisplayValue(rowIndex, column.Kind);
                 if (display.Length == 0) continue;
@@ -3528,16 +3628,158 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         return new CellTextLayout(text, textX, textTop, availableWidth);
     }
 
+    /// <summary>
+    /// Brings a row's live cells up to date. The row keeps its drawing while the grid metrics and columns stay the
+    /// same, and only a cell whose text changed is laid out again.
+    /// </summary>
     private void RebuildDynamicDrawing(ProcessRowRenderCache cache, int rowIndex)
     {
-        ProcessRowDrawing replacementDrawing = BuildRowDrawing(
-            rowIndex,
-            ProcessTableColumnLifetime.Dynamic);
-        ProcessRowDrawing? previousDrawing = cache.DynamicDrawing;
-        cache.DynamicDrawing = replacementDrawing;
+        ProcessDynamicRowDrawing? drawing = cache.DynamicDrawing;
+        if (drawing != null
+            && cache.DynamicMetricsGeneration == _gridMetricsGeneration
+            && ReferenceEquals(drawing.Columns, _columns))
+        {
+            UpdateDynamicCells(drawing, rowIndex);
+        }
+        else
+        {
+            ProcessDynamicRowDrawing replacementDrawing = new(_columns, _metrics.RowHeight);
+            try
+            {
+                UpdateDynamicCells(replacementDrawing, rowIndex);
+            }
+            catch
+            {
+                ReleaseDynamicRowDrawing(replacementDrawing);
+                throw;
+            }
+
+            cache.DynamicDrawing = replacementDrawing;
+            ReleaseDynamicRowDrawing(drawing);
+        }
+
         cache.DynamicMetricsGeneration = _gridMetricsGeneration;
         cache.DynamicFingerprint = cache.PendingDynamicFingerprint;
-        ReleaseRowDrawing(previousDrawing);
+    }
+
+    private void UpdateDynamicCells(ProcessDynamicRowDrawing drawing, int rowIndex)
+    {
+        // A section row shows only its name, which is static
+        bool isSemanticSectionRow = IsSemanticSectionRow(rowIndex);
+        int treeLayoutKey = GetTreeLayoutKey(rowIndex);
+        for (int columnIndex = 0; columnIndex < _columns.Length; columnIndex++)
+        {
+            ProcessTableColumn column = _columns[columnIndex];
+            if (ProcessTableColumnCatalog.Get(column.Kind).Lifetime != ProcessTableColumnLifetime.Dynamic) continue;
+
+            string? text = string.Empty;
+            ReadOnlySpan<char> display = isSemanticSectionRow
+                ? ReadOnlySpan<char>.Empty
+                : FormatDynamicDisplayValue(rowIndex, column.Kind, out text);
+            DynamicCellDrawing cell = drawing.Cells[columnIndex] ??= new DynamicCellDrawing();
+            if (cell.Shows(display)) continue;
+
+            UpdateDynamicCell(cell, column, display, text, treeLayoutKey);
+        }
+    }
+
+    /// <summary>
+    /// Lays out one live cell's new text. A number is drawn from the per-font glyph cache; a fixed or sampled text,
+    /// or a number the cache refuses, is laid out as text the way static cells are.
+    /// </summary>
+    private void UpdateDynamicCell(
+        DynamicCellDrawing cell,
+        ProcessTableColumn column,
+        ReadOnlySpan<char> display,
+        string? text,
+        int treeLayoutKey)
+    {
+        if (display.IsEmpty)
+        {
+            ReleaseDynamicCellLayouts(cell);
+            cell.SetText(display);
+            return;
+        }
+
+        if (text == null)
+        {
+            ProcessTableGlyphText glyphText = GetGlyphText();
+            ProcessTableGlyphCell glyphs = cell.Glyphs ??= new ProcessTableGlyphCell();
+            double availableWidth = Math.Max(val1: 0, column.Width - _metrics.CellPadding * 2);
+            if (glyphText.TryLayout(display, availableWidth, glyphs, out double width))
+            {
+                double textLeft = column.Alignment == ProcessTableColumnAlignment.Right
+                    ? column.Right - _metrics.CellPadding - width
+                    : column.Left + _metrics.CellPadding;
+                double textTop = Math.Max(val1: 0, (_metrics.RowHeight - _metrics.RowTextHeight) / 2);
+                glyphs.Show(
+                    glyphText.GlyphTypeface,
+                    glyphText.FontSize,
+                    new Point(textLeft, textTop + glyphText.Baseline));
+                ReleaseDynamicCellLayouts(cell);
+                cell.GlyphBrush = _foregroundBrush;
+                cell.SetText(display);
+                return;
+            }
+        }
+
+        string value = text ?? display.ToString();
+        SharedCellLayout? sharedLayout = null;
+        CellTextLayout? layout = null;
+        if (ShouldShareCell(column.Kind, value))
+        {
+            sharedLayout = AcquireSharedCellLayout(
+                column,
+                new ProcessSharedCellKey(_gridMetricsGeneration, column.Kind, value, TreeLayoutKey: 0));
+        }
+        else
+        {
+            layout = CreateCellLayout(column, value, treeLayoutKey);
+        }
+
+        ReleaseDynamicCellLayouts(cell);
+        cell.SharedLayout = sharedLayout;
+        cell.Layout = layout;
+        cell.SetText(display);
+    }
+
+    private void ReleaseDynamicCellLayouts(DynamicCellDrawing cell)
+    {
+        cell.GlyphBrush = null;
+        if (cell.SharedLayout is { } sharedLayout)
+        {
+            cell.SharedLayout = null;
+            ReleaseSharedCellLayout(sharedLayout);
+        }
+
+        if (cell.Layout is { } layout)
+        {
+            cell.Layout = null;
+            layout.Dispose();
+        }
+    }
+
+    private void ReleaseDynamicRowDrawing(ProcessDynamicRowDrawing? drawing)
+    {
+        if (drawing == null) return;
+
+        for (int cellIndex = 0; cellIndex < drawing.Cells.Length; cellIndex++)
+        {
+            if (drawing.Cells[cellIndex] is not { } cell) continue;
+
+            ReleaseDynamicCellLayouts(cell);
+            cell.Glyphs?.Dispose();
+        }
+    }
+
+    private ProcessTableGlyphText GetGlyphText()
+    {
+        if (_glyphText is { } glyphText
+            && glyphText.Typeface.Equals(_tableTypeface)
+            && glyphText.FontSize.Equals(_metrics.FontSize))
+            return glyphText;
+
+        return _glyphText = new ProcessTableGlyphText(_tableTypeface, _metrics.FontSize);
     }
 
     private int CalculateDynamicFingerprint(int rowIndex)
@@ -3784,68 +4026,143 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
 
     private string GetDynamicDisplayValue(int rowIndex, ProcessTableColumnKind kind)
     {
-        if (ProcessDataSchema.StoresText(kind))
-            return LocalizeUnavailableText(_snapshot.GetDynamicText(rowIndex, kind));
+        ReadOnlySpan<char> display = FormatDynamicDisplayValue(rowIndex, kind, out string? text);
+        return text ?? display.ToString();
+    }
 
-        long value = _snapshot.GetDynamicNumeric(rowIndex, kind);
-        ProcessColumnSetting setting = _settingsByColumn[(int)kind];
-        return kind switch
+    /// <summary>
+    /// Returns a live cell's display text without allocating. A number is formatted into a reused buffer that the
+    /// next call overwrites; a fixed or sampled text comes back as <paramref name="text"/>, and the returned
+    /// characters are that string's.
+    /// </summary>
+    private ReadOnlySpan<char> FormatDynamicDisplayValue(
+        int rowIndex,
+        ProcessTableColumnKind kind,
+        out string? text)
+    {
+        if (ProcessDataSchema.StoresText(kind))
         {
-            ProcessTableColumnKind.Status => ProcessStatusFunctions.GetText(
-                ProcessStatusFunctions.FromStoredValue(value)),
-            ProcessTableColumnKind.JobObjectID => FormatJobObjectID(value),
-            ProcessTableColumnKind.CPU => FormatPercent(BitConverter.Int64BitsToDouble(value), setting),
-            ProcessTableColumnKind.CPUSingle => FormatPercent(BitConverter.Int64BitsToDouble(value), setting),
-            ProcessTableColumnKind.CPUTime => FormatCPUTime(value),
-            ProcessTableColumnKind.Lifetime => value < 0
-                ? UnavailableText
-                : ProcessLifetime.Format(value),
-            ProcessTableColumnKind.Cycle => FormatUnsigned(value),
-            ProcessTableColumnKind.WorkingSet => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.PeakWorkingSet => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.WorkingSetDelta => FormatMemory(value, setting, isDelta: true),
-            ProcessTableColumnKind.ActivePrivateWorkingSet => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.PrivateMemory => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.SharedWorkingSet => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.Disk
-                or ProcessTableColumnKind.DiskRead
-                or ProcessTableColumnKind.DiskWrite => FormatTransferRate(
+            text = LocalizeUnavailableText(_snapshot.GetDynamicText(rowIndex, kind));
+            return text;
+        }
+
+        return FormatNumericDisplayValue(kind, _snapshot.GetDynamicNumeric(rowIndex, kind), out text);
+    }
+
+    private ReadOnlySpan<char> FormatNumericDisplayValue(
+        ProcessTableColumnKind kind,
+        long value,
+        out string? text)
+    {
+        ProcessColumnSetting setting = _settingsByColumn[(int)kind];
+        int charsWritten;
+        while (!TryFormatNumericDisplayValue(kind, value, setting, _cellTextBuffer, out charsWritten, out text))
+            _cellTextBuffer = new char[_cellTextBuffer.Length * 2];
+
+        return text != null ? text.AsSpan() : _cellTextBuffer.AsSpan(start: 0, charsWritten);
+    }
+
+    /// <summary>
+    /// Formats a live numeric value the way its cell shows it. A value shown as fixed text sets
+    /// <paramref name="text"/> and writes nothing; false means only that <paramref name="destination"/> is too short.
+    /// </summary>
+    private bool TryFormatNumericDisplayValue(
+        ProcessTableColumnKind kind,
+        long value,
+        ProcessColumnSetting setting,
+        Span<char> destination,
+        out int charsWritten,
+        out string? text)
+    {
+        text = null;
+        charsWritten = 0;
+        switch (kind)
+        {
+            case ProcessTableColumnKind.Status:
+                text = ProcessStatusFunctions.GetText(ProcessStatusFunctions.FromStoredValue(value));
+                return true;
+            case ProcessTableColumnKind.JobObjectID when value <= 0:
+                text = value < 0 ? UnavailableText : string.Empty;
+                return true;
+            case ProcessTableColumnKind.JobObjectID:
+            case ProcessTableColumnKind.BasePriority:
+                return value.TryFormat(destination, out charsWritten, format: default, TableCulture);
+            case ProcessTableColumnKind.CPU:
+            case ProcessTableColumnKind.CPUSingle:
+            case ProcessTableColumnKind.GPU:
+            case ProcessTableColumnKind.NPU:
+            case ProcessTableColumnKind.CPUUtility:
+                return TryFormatPercent(
+                    destination,
+                    BitConverter.Int64BitsToDouble(value),
+                    setting,
+                    out charsWritten,
+                    out text);
+            case ProcessTableColumnKind.CPUTime:
+                return TryFormatCPUTime(destination, value, out charsWritten);
+            case ProcessTableColumnKind.Lifetime when value < 0:
+                text = UnavailableText;
+                return true;
+            case ProcessTableColumnKind.Lifetime:
+                return ProcessLifetime.TryFormat(value, destination, out charsWritten);
+            case ProcessTableColumnKind.Cycle:
+            case ProcessTableColumnKind.IOReads:
+            case ProcessTableColumnKind.IOWrites:
+            case ProcessTableColumnKind.IOOther:
+            case ProcessTableColumnKind.IOReadBytes:
+            case ProcessTableColumnKind.IOWriteBytes:
+            case ProcessTableColumnKind.IOOtherBytes:
+                return unchecked((ulong)value).TryFormat(destination, out charsWritten, format: "N0", TableCulture);
+            case ProcessTableColumnKind.WorkingSet:
+            case ProcessTableColumnKind.PeakWorkingSet:
+            case ProcessTableColumnKind.ActivePrivateWorkingSet:
+            case ProcessTableColumnKind.PrivateMemory:
+            case ProcessTableColumnKind.SharedWorkingSet:
+            case ProcessTableColumnKind.CommitSize:
+            case ProcessTableColumnKind.PagedPool:
+            case ProcessTableColumnKind.NonPagedPool:
+            case ProcessTableColumnKind.DedicatedGPUMemory:
+            case ProcessTableColumnKind.SharedGPUMemory:
+            case ProcessTableColumnKind.DedicatedNPUMemory:
+            case ProcessTableColumnKind.SharedNPUMemory:
+                return TryFormatMemory(destination, value, setting, isDelta: false, out charsWritten, out text);
+            case ProcessTableColumnKind.WorkingSetDelta:
+                return TryFormatMemory(destination, value, setting, isDelta: true, out charsWritten, out text);
+            case ProcessTableColumnKind.Disk:
+            case ProcessTableColumnKind.DiskRead:
+            case ProcessTableColumnKind.DiskWrite:
+                return TryFormatTransferRate(
+                    destination,
                     BitConverter.Int64BitsToDouble(value),
                     BytesPerMebibyte,
-                    suffix: "MB/s"),
-            ProcessTableColumnKind.Network => FormatTransferRate(
-                BitConverter.Int64BitsToDouble(value),
-                BytesPerMegabit,
-                suffix: "Mbps"),
-            ProcessTableColumnKind.CommitSize => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.PagedPool => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.NonPagedPool => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.PageFaults => FormatSigned(value),
-            ProcessTableColumnKind.PageFaultDelta => FormatSigned(value),
-            ProcessTableColumnKind.BasePriority => value.ToString(TableCulture),
-            ProcessTableColumnKind.Handles => value.ToString(format: "N0", TableCulture),
-            ProcessTableColumnKind.Threads => value.ToString(format: "N0", TableCulture),
-            ProcessTableColumnKind.UserObjects => value.ToString(format: "N0", TableCulture),
-            ProcessTableColumnKind.GDIObjects => value.ToString(format: "N0", TableCulture),
-            ProcessTableColumnKind.IOReads => FormatUnsigned(value),
-            ProcessTableColumnKind.IOWrites => FormatUnsigned(value),
-            ProcessTableColumnKind.IOOther => FormatUnsigned(value),
-            ProcessTableColumnKind.IOReadBytes => FormatUnsigned(value),
-            ProcessTableColumnKind.IOWriteBytes => FormatUnsigned(value),
-            ProcessTableColumnKind.IOOtherBytes => FormatUnsigned(value),
-            ProcessTableColumnKind.UACVirtualization => FormatDisplayCode(value),
-            ProcessTableColumnKind.IOPriority => FormatDisplayCode(value),
-            ProcessTableColumnKind.PowerThrottling => FormatDisplayCode(value),
-            ProcessTableColumnKind.GPU => FormatPercent(BitConverter.Int64BitsToDouble(value), setting),
-            ProcessTableColumnKind.DedicatedGPUMemory => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.SharedGPUMemory => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.DPIAwareness => FormatDisplayCode(value),
-            ProcessTableColumnKind.NPU => FormatPercent(BitConverter.Int64BitsToDouble(value), setting),
-            ProcessTableColumnKind.DedicatedNPUMemory => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.SharedNPUMemory => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.CPUUtility => FormatPercent(BitConverter.Int64BitsToDouble(value), setting),
-            _ => string.Empty
-        };
+                    suffix: "MB/s",
+                    out charsWritten,
+                    out text);
+            case ProcessTableColumnKind.Network:
+                return TryFormatTransferRate(
+                    destination,
+                    BitConverter.Int64BitsToDouble(value),
+                    BytesPerMegabit,
+                    suffix: "Mbps",
+                    out charsWritten,
+                    out text);
+            case ProcessTableColumnKind.PageFaults:
+            case ProcessTableColumnKind.PageFaultDelta:
+            case ProcessTableColumnKind.Handles:
+            case ProcessTableColumnKind.Threads:
+            case ProcessTableColumnKind.UserObjects:
+            case ProcessTableColumnKind.GDIObjects:
+                return value.TryFormat(destination, out charsWritten, format: "N0", TableCulture);
+            case ProcessTableColumnKind.UACVirtualization:
+            case ProcessTableColumnKind.IOPriority:
+            case ProcessTableColumnKind.PowerThrottling:
+            case ProcessTableColumnKind.DPIAwareness:
+                text = FormatDisplayCode(value);
+                return true;
+            default:
+                text = string.Empty;
+                return true;
+        }
     }
 
     private void RefreshLiveTotalHeaders()
@@ -3874,7 +4191,8 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         {
             ProcessTableColumnKind column = (ProcessTableColumnKind)definitionIndex;
             ProcessColumnSetting setting = _settingsByColumn[definitionIndex];
-            string nextText = string.Empty;
+            ReadOnlySpan<char> nextText = ReadOnlySpan<char>.Empty;
+            string? nextFixedText = string.Empty;
             if (_hasVisibleLiveTotals
                 && setting.Visible
                 && setting.ShowLiveTotal
@@ -3884,13 +4202,13 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
                     _sourceSnapshot,
                     _sourceSnapshot.Count,
                     column);
-                nextText = FormatLiveTotal(column, total, setting);
+                nextText = FormatLiveTotal(column, total, out nextFixedText);
             }
 
             string previousText = _liveTotalTextsByColumn[definitionIndex] ?? string.Empty;
-            if (string.Equals(previousText, nextText, StringComparison.Ordinal)) continue;
+            if (nextText.SequenceEqual(previousText)) continue;
 
-            _liveTotalTextsByColumn[definitionIndex] = nextText;
+            _liveTotalTextsByColumn[definitionIndex] = nextFixedText ?? nextText.ToString();
             changedColumns |= ProcessTableColumnCatalog.GetMask(column);
         }
 
@@ -3911,60 +4229,15 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             ReplaceHeaderTexts(_columns);
     }
 
-    private string FormatLiveTotal(
+    private ReadOnlySpan<char> FormatLiveTotal(
         ProcessTableColumnKind column,
         ProcessLiveTotalValue total,
-        ProcessColumnSetting setting)
+        out string? text)
     {
-        if (!total.HasValue) return UnavailableText;
+        if (total.HasValue) return FormatNumericDisplayValue(column, total.EncodedValue, out text);
 
-        long value = total.EncodedValue;
-        return column switch
-        {
-            ProcessTableColumnKind.CPU => FormatPercent(BitConverter.Int64BitsToDouble(value), setting),
-            ProcessTableColumnKind.CPUSingle => FormatPercent(BitConverter.Int64BitsToDouble(value), setting),
-            ProcessTableColumnKind.CPUTime => FormatCPUTime(value),
-            ProcessTableColumnKind.Cycle => FormatUnsigned(value),
-            ProcessTableColumnKind.WorkingSet => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.PeakWorkingSet => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.WorkingSetDelta => FormatMemory(value, setting, isDelta: true),
-            ProcessTableColumnKind.ActivePrivateWorkingSet => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.PrivateMemory => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.SharedWorkingSet => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.Disk
-                or ProcessTableColumnKind.DiskRead
-                or ProcessTableColumnKind.DiskWrite => FormatTransferRate(
-                    BitConverter.Int64BitsToDouble(value),
-                    BytesPerMebibyte,
-                    suffix: "MB/s"),
-            ProcessTableColumnKind.Network => FormatTransferRate(
-                BitConverter.Int64BitsToDouble(value),
-                BytesPerMegabit,
-                suffix: "Mbps"),
-            ProcessTableColumnKind.CommitSize => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.PagedPool => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.NonPagedPool => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.PageFaults => FormatSigned(value),
-            ProcessTableColumnKind.PageFaultDelta => FormatSigned(value),
-            ProcessTableColumnKind.Handles => value.ToString(format: "N0", TableCulture),
-            ProcessTableColumnKind.Threads => value.ToString(format: "N0", TableCulture),
-            ProcessTableColumnKind.UserObjects => value.ToString(format: "N0", TableCulture),
-            ProcessTableColumnKind.GDIObjects => value.ToString(format: "N0", TableCulture),
-            ProcessTableColumnKind.IOReads => FormatUnsigned(value),
-            ProcessTableColumnKind.IOWrites => FormatUnsigned(value),
-            ProcessTableColumnKind.IOOther => FormatUnsigned(value),
-            ProcessTableColumnKind.IOReadBytes => FormatUnsigned(value),
-            ProcessTableColumnKind.IOWriteBytes => FormatUnsigned(value),
-            ProcessTableColumnKind.IOOtherBytes => FormatUnsigned(value),
-            ProcessTableColumnKind.GPU => FormatPercent(BitConverter.Int64BitsToDouble(value), setting),
-            ProcessTableColumnKind.DedicatedGPUMemory => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.SharedGPUMemory => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.NPU => FormatPercent(BitConverter.Int64BitsToDouble(value), setting),
-            ProcessTableColumnKind.DedicatedNPUMemory => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.SharedNPUMemory => FormatMemory(value, setting, isDelta: false),
-            ProcessTableColumnKind.CPUUtility => FormatPercent(BitConverter.Int64BitsToDouble(value), setting),
-            _ => string.Empty
-        };
+        text = UnavailableText;
+        return text;
     }
 
     private static string FormatDisplayCode(long value)
@@ -3975,71 +4248,103 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             : ProcessDisplayCodeText.Get(code);
     }
 
-    private static string FormatJobObjectID(long value) => value switch
+    private static bool TryFormatPercent(
+        Span<char> destination,
+        double value,
+        ProcessColumnSetting setting,
+        out int charsWritten,
+        out string? text)
     {
-        < 0 => UnavailableText,
-        0 => string.Empty,
-        _ => value.ToString(TableCulture)
-    };
-
-    private static string FormatPercent(double value, ProcessColumnSetting setting)
-    {
+        text = null;
+        charsWritten = 0;
         long quantized = QuantizePercent(value, setting.ShowDecimalUsage);
-        if (quantized < 0) return UnavailableText;
+        if (quantized < 0)
+        {
+            text = UnavailableText;
+            return true;
+        }
 
-        string display = setting.ShowDecimalUsage
-            ? (quantized / 10.0).ToString(format: "0.0", TableCulture)
-            : quantized.ToString(format: "0", TableCulture);
-        return setting.ShowPercentSuffix ? string.Concat(display, str1: "%") : display;
+        if (setting.ShowDecimalUsage)
+        {
+            return setting.ShowPercentSuffix
+                ? destination.TryWrite(TableCulture, $"{quantized / 10.0:0.0}%", out charsWritten)
+                : destination.TryWrite(TableCulture, $"{quantized / 10.0:0.0}", out charsWritten);
+        }
+
+        return setting.ShowPercentSuffix
+            ? destination.TryWrite(TableCulture, $"{quantized:0}%", out charsWritten)
+            : quantized.TryFormat(destination, out charsWritten, format: "0", TableCulture);
     }
 
-    private static string FormatCPUTime(long ticks)
+    private static bool TryFormatCPUTime(Span<char> destination, long ticks, out int charsWritten)
     {
         long totalSeconds = Math.Max(val1: 0, ticks / TimeSpan.TicksPerSecond);
-        if (totalSeconds == 0) return ZeroCPUTimeText;
-
         long hours = totalSeconds / 3_600;
         long minutes = totalSeconds / 60 % 60;
         long seconds = totalSeconds % 60;
-        return string.Create(TableCulture, $"{hours}:{minutes:00}:{seconds:00}");
+        return destination.TryWrite(TableCulture, $"{hours}:{minutes:00}:{seconds:00}", out charsWritten);
     }
 
-    private string FormatMemory(long bytes, ProcessColumnSetting setting, bool isDelta)
+    private bool TryFormatMemory(
+        Span<char> destination,
+        long bytes,
+        ProcessColumnSetting setting,
+        bool isDelta,
+        out int charsWritten,
+        out string? text)
     {
-        if (!isDelta && bytes < 0) return UnavailableText;
+        text = null;
+        charsWritten = 0;
+        if (!isDelta && bytes < 0)
+        {
+            text = UnavailableText;
+            return true;
+        }
 
         long quantized = QuantizeMemory(bytes, setting.MemoryUnit, isDelta);
         if (quantized == -1 && setting.MemoryUnit == ProcessMemoryUnit.PercentageOfSystem
                             && _totalPhysicalMemoryBytes <= 0)
-            return UnavailableText;
+        {
+            text = UnavailableText;
+            return true;
+        }
 
-        string display = setting.MemoryUnit == ProcessMemoryUnit.Kilobytes
-            ? quantized.ToString(format: "N0", TableCulture)
-            : (quantized / 10.0).ToString(format: "N1", TableCulture);
         string suffix = setting.MemorySuffix;
-        if (suffix.Length == 0) return display;
+        if (setting.MemoryUnit == ProcessMemoryUnit.Kilobytes)
+        {
+            return suffix.Length == 0
+                ? quantized.TryFormat(destination, out charsWritten, format: "N0", TableCulture)
+                : destination.TryWrite(TableCulture, $"{quantized:N0} {suffix}", out charsWritten);
+        }
+
+        double display = quantized / 10.0;
+        if (suffix.Length == 0) return display.TryFormat(destination, out charsWritten, format: "N1", TableCulture);
+
         return setting.MemoryUnit == ProcessMemoryUnit.PercentageOfSystem
-            ? string.Concat(display, suffix)
-            : string.Concat(display, str1: " ", suffix);
+            ? destination.TryWrite(TableCulture, $"{display:N1}{suffix}", out charsWritten)
+            : destination.TryWrite(TableCulture, $"{display:N1} {suffix}", out charsWritten);
     }
 
-    private static string FormatSigned(long value) => value == 0
-        ? ZeroText
-        : value.ToString(format: "N0", TableCulture);
-
-    private static string FormatUnsigned(long value) => value == 0
-        ? ZeroText
-        : unchecked((ulong)value).ToString(format: "N0", TableCulture);
-
-    private static string FormatTransferRate(
+    private static bool TryFormatTransferRate(
+        Span<char> destination,
         double bytesPerSecond,
         double bytesPerDisplayUnit,
-        string suffix)
+        string suffix,
+        out int charsWritten,
+        out string? text)
     {
+        text = null;
+        charsWritten = 0;
         long quantized = QuantizeTransferRate(bytesPerSecond, bytesPerDisplayUnit);
-        if (quantized < 0) return UnavailableText;
-        if (quantized == 0) return string.Concat(ZeroText, str1: " ", suffix);
-        return string.Concat((quantized / 10.0).ToString(format: "N1", TableCulture), str1: " ", suffix);
+        if (quantized < 0)
+        {
+            text = UnavailableText;
+            return true;
+        }
+
+        return quantized == 0
+            ? destination.TryWrite(TableCulture, $"{ZeroText} {suffix}", out charsWritten)
+            : destination.TryWrite(TableCulture, $"{quantized / 10.0:N1} {suffix}", out charsWritten);
     }
 
     private static long QuantizePercent(double value, bool showDecimalUsage)
@@ -5042,13 +5347,13 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     private void ReleaseRenderCache(ProcessRowRenderCache cache)
     {
         ProcessRowDrawing? staticDrawing = cache.StaticDrawing;
-        ProcessRowDrawing? dynamicDrawing = cache.DynamicDrawing;
+        ProcessDynamicRowDrawing? dynamicDrawing = cache.DynamicDrawing;
         cache.StaticDrawing = null;
         cache.DynamicDrawing = null;
         cache.StaticMetricsGeneration = 0;
         cache.DynamicMetricsGeneration = 0;
         ReleaseRowDrawing(staticDrawing);
-        ReleaseRowDrawing(dynamicDrawing);
+        ReleaseDynamicRowDrawing(dynamicDrawing);
     }
 
     private void EnsureSelectedProcessesStillExist()
@@ -5718,6 +6023,8 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         foreach (SharedCellLayout sharedCell in _sharedCellLayouts.Values)
             sharedCell.Dispose();
         _sharedCellLayouts.Clear();
+        _syntheticStaticRows.Clear();
+        _glyphText = null;
         _sharedCellBuffer.Clear();
         _cellTextLayoutBuffer.Clear();
         _staleProcessKeys.Clear();
@@ -5987,19 +6294,25 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         public int StaticTreeLayoutKey;
         public bool IsDrawingRetained;
         public ProcessRowDrawing? StaticDrawing;
-        public ProcessRowDrawing? DynamicDrawing;
+        public ProcessDynamicRowDrawing? DynamicDrawing;
+    }
+
+    private abstract class RetainedRowDrawing(double rowHeight)
+    {
+        public double RowHeight { get; } = rowHeight;
+
+        public abstract void Draw(DrawingContext context);
     }
 
     private sealed class ProcessRowDrawing(
         SharedCellLayout[] sharedCells,
         CellTextLayout[] cellTextLayouts,
-        double rowHeight)
+        double rowHeight) : RetainedRowDrawing(rowHeight)
     {
         public SharedCellLayout[] SharedCells { get; } = sharedCells;
         public CellTextLayout[] CellTextLayouts { get; } = cellTextLayouts;
-        public double RowHeight { get; } = rowHeight;
 
-        public void Draw(DrawingContext context)
+        public override void Draw(DrawingContext context)
         {
             // Draw into Avalonia's render context so it owns immutable glyph references
             // Intermediate DrawingGroups retain GlyphRun objects across TextLayout disposal
@@ -6008,6 +6321,72 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             for (int sharedCellIndex = 0; sharedCellIndex < SharedCells.Length; sharedCellIndex++)
                 SharedCells[sharedCellIndex].Draw(context);
         }
+    }
+
+    /// <summary>A row's live cells, indexed like the columns it was built for and updated in place.</summary>
+    private sealed class ProcessDynamicRowDrawing(ProcessTableColumn[] columns, double rowHeight)
+        : RetainedRowDrawing(rowHeight)
+    {
+        public ProcessTableColumn[] Columns { get; } = columns;
+        public DynamicCellDrawing?[] Cells { get; } = new DynamicCellDrawing?[columns.Length];
+
+        public override void Draw(DrawingContext context)
+        {
+            for (int cellIndex = 0; cellIndex < Cells.Length; cellIndex++)
+                Cells[cellIndex]?.Draw(context);
+        }
+    }
+
+    /// <summary>One live cell: the characters it shows and the glyphs or text layout that draw them.</summary>
+    private sealed class DynamicCellDrawing
+    {
+        private const int MinimumTextCapacity = 16;
+
+        private char[] _text = [];
+        private int _textLength = -1;
+
+        public ProcessTableGlyphCell? Glyphs;
+
+        // Set while the glyphs show the text
+        public IBrush? GlyphBrush;
+        public SharedCellLayout? SharedLayout;
+        public CellTextLayout? Layout;
+
+        public bool Shows(ReadOnlySpan<char> text) =>
+            _textLength == text.Length && text.SequenceEqual(_text.AsSpan(start: 0, _textLength));
+
+        public void SetText(ReadOnlySpan<char> text)
+        {
+            if (_text.Length < text.Length) _text = new char[Math.Max(text.Length, MinimumTextCapacity)];
+            text.CopyTo(_text);
+            _textLength = text.Length;
+        }
+
+        public void Draw(DrawingContext context)
+        {
+            if (GlyphBrush != null)
+            {
+                Glyphs?.Draw(context, GlyphBrush);
+                return;
+            }
+
+            Layout?.Draw(context);
+            SharedLayout?.Draw(context);
+        }
+    }
+
+    /// <summary>A synthetic row's static data and the source, count and schema it was built from.</summary>
+    private sealed class SyntheticStaticRow(
+        ProcessStaticData staticData,
+        object? source,
+        int count,
+        ProcessDataSchema schema)
+    {
+        public ProcessStaticData StaticData { get; } = staticData;
+        public object? Source { get; } = source;
+        public int Count { get; } = count;
+        public ProcessDataSchema Schema { get; } = schema;
+        public int LastSeenGeneration { get; set; }
     }
 
     private sealed class SharedCellLayout(

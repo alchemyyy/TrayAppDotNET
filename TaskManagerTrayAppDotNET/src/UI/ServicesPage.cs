@@ -5,8 +5,9 @@ using TrayAppDotNETCommon.UI.ControlMapping;
 namespace TaskManagerTrayAppDotNET.UI;
 
 /// <summary>Enumerates and controls local Windows services without blocking the UI thread.</summary>
-internal sealed class ServicesPage : TaskManagerTablePage
+internal sealed class ServicesPage : TaskManagerTablePage, IThreadPoolWorkItem
 {
+    private const int PIDColumnIndex = 1;
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(3);
 
     private readonly WindowsServiceManager _serviceManager;
@@ -20,6 +21,17 @@ internal sealed class ServicesPage : TaskManagerTablePage
     private readonly SettingsButton _disableButton;
     private readonly SettingsButton _openServicesButton;
     private readonly SettingsButton _moreButton;
+    private readonly SendOrPostCallback _completeQuery;
+    private readonly List<TaskManagerTableRow> _rows = [];
+    // The previous refresh's rows by service name, so unchanged rows are reused
+    private Dictionary<string, TaskManagerTableRow> _rowsByName = new(StringComparer.Ordinal);
+    private Dictionary<string, TaskManagerTableRow> _nextRowsByName = new(StringComparer.Ordinal);
+    // The query runs on the thread pool; one query runs at a time
+    private SynchronizationContext? _queryContext;
+    private WindowsServiceQueryResult? _queryResult;
+    private Exception? _queryException;
+    private bool _queryReportFailure;
+    private bool _queryRefreshConfiguration;
     private bool _queryPending;
     private bool _operationPending;
     private bool _isPageActive;
@@ -55,6 +67,7 @@ internal sealed class ServicesPage : TaskManagerTablePage
         _startProcess = startProcess;
         _confirmDisable = confirmDisable;
         _reportMessage = reportMessage;
+        _completeQuery = CompleteQuery;
         _startButton = AddHeaderAction(label: LocalizationManager.Instance[nameof(AppStrings.Services_Start)], OnStartClick, isEnabled: false)
             .MapTo(ControlMap.Main.ServicesPage.Start);
         _stopButton = AddHeaderAction(label: LocalizationManager.Instance[nameof(AppStrings.Services_Stop)], OnStopClick, isEnabled: false)
@@ -110,7 +123,7 @@ internal sealed class ServicesPage : TaskManagerTablePage
     }
 
     private void OnRefreshTimerTick(object? sender, EventArgs eventArgs) =>
-        _ = RefreshAsync(reportFailure: false, refreshConfiguration: false);
+        RequestRefresh(reportFailure: false, refreshConfiguration: false);
 
     internal override void SetPageActive(bool isActive)
     {
@@ -120,23 +133,72 @@ internal sealed class ServicesPage : TaskManagerTablePage
         if (isActive)
         {
             _refreshTimer.Start();
-            _ = RefreshAsync(reportFailure: true, refreshConfiguration: false);
+            RequestRefresh(reportFailure: true, refreshConfiguration: false);
             return;
         }
 
         _refreshTimer.Stop();
     }
 
-    private async Task RefreshAsync(bool reportFailure, bool refreshConfiguration)
+    /// <summary>Queries services on the thread pool unless a query is already running.</summary>
+    private void RequestRefresh(bool reportFailure, bool refreshConfiguration)
     {
         if (_disposed || !_isPageActive || _queryPending) return;
 
         _queryPending = true;
+        _queryReportFailure = reportFailure;
+        _queryRefreshConfiguration = refreshConfiguration;
+        // Completion posts to the requesting context, which keeps its dispatcher priority
+        _queryContext = SynchronizationContext.Current;
+        ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+    }
+
+    void IThreadPoolWorkItem.Execute()
+    {
         try
         {
-            WindowsServiceQueryResult
-                result = await Task.Run(() => _serviceManager.QueryServices(refreshConfiguration));
-            if (_disposed || !_isPageActive) return;
+            _queryResult = _serviceManager.QueryServices(_queryRefreshConfiguration);
+        }
+        catch (Exception exception)
+        {
+            _queryException = exception;
+        }
+
+        SynchronizationContext? context = _queryContext;
+        if (context != null)
+        {
+            context.Post(_completeQuery, state: null);
+            return;
+        }
+
+        // Without a context the completion runs here, as an await's would; reporting from this thread can throw, and an
+        // exception leaving a thread-pool work item would end the process
+        try
+        {
+            CompleteQuery(state: null);
+        }
+        catch (Exception exception)
+        {
+            TADNLog.Log($"Service refresh failed: {exception}");
+        }
+    }
+
+    private void CompleteQuery(object? state)
+    {
+        bool reportFailure = _queryReportFailure;
+        WindowsServiceQueryResult? result = _queryResult;
+        Exception? queryException = _queryException;
+        _queryResult = null;
+        _queryException = null;
+        try
+        {
+            if (queryException != null)
+            {
+                ReportRefreshException(queryException, reportFailure);
+                return;
+            }
+
+            if (_disposed || !_isPageActive || result == null) return;
             if (!result.Succeeded)
             {
                 if (reportFailure)
@@ -151,21 +213,28 @@ internal sealed class ServicesPage : TaskManagerTablePage
                 return;
             }
 
-            List<TaskManagerTableRow> rows = new(result.Services.Count);
+            _rows.Clear();
+            _rows.EnsureCapacity(result.Services.Count);
             for (int serviceIndex = 0; serviceIndex < result.Services.Count; serviceIndex++)
             {
                 WindowsServiceSnapshot service = result.Services[serviceIndex];
-                rows.Add(CreateRow(service));
+                _rowsByName.TryGetValue(service.ServiceName, out TaskManagerTableRow? previous);
+                TaskManagerTableRow row = previous is { Tag: WindowsServiceSnapshot previousService }
+                                          && previousService.Equals(service)
+                    ? previous
+                    : CreateRow(service, previous);
+                _nextRowsByName[service.ServiceName] = row;
+                _rows.Add(row);
             }
 
-            SetRows(rows);
+            (_rowsByName, _nextRowsByName) = (_nextRowsByName, _rowsByName);
+            _nextRowsByName.Clear();
+            SetRows(_rows);
             UpdateActionButtons(SelectedRow?.Tag as WindowsServiceSnapshot);
         }
         catch (Exception exception)
         {
-            TADNLog.Log($"Service refresh failed: {exception}");
-            if (reportFailure && !_disposed)
-                _reportMessage(arg1: LocalizationManager.Instance[nameof(AppStrings.Services_Unavailable_Title)], exception.Message);
+            ReportRefreshException(exception, reportFailure);
         }
         finally
         {
@@ -173,9 +242,22 @@ internal sealed class ServicesPage : TaskManagerTablePage
         }
     }
 
-    private static TaskManagerTableRow CreateRow(WindowsServiceSnapshot service)
+    private void ReportRefreshException(Exception exception, bool reportFailure)
     {
-        string pidText = service.PID == 0 ? string.Empty : service.PID.ToString();
+        TADNLog.Log($"Service refresh failed: {exception}");
+        if (reportFailure && !_disposed)
+            _reportMessage(arg1: LocalizationManager.Instance[nameof(AppStrings.Services_Unavailable_Title)], exception.Message);
+    }
+
+    private static TaskManagerTableRow CreateRow(WindowsServiceSnapshot service, TaskManagerTableRow? previous)
+    {
+        TaskManagerTableCell previousPID = previous?.Cells[PIDColumnIndex] ?? TaskManagerTableCell.Empty;
+        string pidText = previousPID.SortValue.Kind == TaskManagerTableSortValueKind.Unsigned
+                         && previousPID.SortValue.Unsigned == service.PID
+            ? previousPID.Text
+            : service.PID == 0
+                ? string.Empty
+                : service.PID.ToString();
         return new TaskManagerTableRow
         {
             Key = service.ServiceName,
@@ -295,7 +377,7 @@ internal sealed class ServicesPage : TaskManagerTablePage
             if (!_disposed)
             {
                 UpdateActionButtons(SelectedRow?.Tag as WindowsServiceSnapshot);
-                await RefreshAsync(
+                RequestRefresh(
                     reportFailure: false,
                     action == WindowsServiceAction.Disable);
             }
@@ -371,7 +453,7 @@ internal sealed class ServicesPage : TaskManagerTablePage
 
         entries.Add(new ContextMenuEntry(
             Text: LocalizationManager.Instance[nameof(AppStrings.Common_Refresh)],
-            () => _ = RefreshAsync(reportFailure: true, refreshConfiguration: true))
+            () => RequestRefresh(reportFailure: true, refreshConfiguration: true))
         {
             Node = ControlMap.ServicesMoreMenu.Refresh
         });

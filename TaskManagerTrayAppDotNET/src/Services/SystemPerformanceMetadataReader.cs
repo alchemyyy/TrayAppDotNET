@@ -206,7 +206,7 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
     /// (WdcCpuMonitor::UpdateProcessorFrequency). It is the nominal clock times the current throttle, so it only
     /// stands in until the first Actual Frequency window qualifies.
     /// </remarks>
-    private static bool TryReadProcessorFrequency(
+    private static unsafe bool TryReadProcessorFrequency(
         out ulong currentSpeedHertz,
         out ulong baseSpeedHertz)
     {
@@ -218,7 +218,7 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
             return false;
         }
 
-        int entrySize = Marshal.SizeOf<PROCESSOR_POWER_INFORMATION>();
+        int entrySize = sizeof(PROCESSOR_POWER_INFORMATION);
         IntPtr buffer = Marshal.AllocHGlobal(checked(processorCount * entrySize));
         try
         {
@@ -240,8 +240,7 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
             for (int processorIndex = 0; processorIndex < processorCount; processorIndex++)
             {
                 PROCESSOR_POWER_INFORMATION processorInformation =
-                    Marshal.PtrToStructure<PROCESSOR_POWER_INFORMATION>(
-                        IntPtr.Add(buffer, processorIndex * entrySize));
+                    *(PROCESSOR_POWER_INFORMATION*)IntPtr.Add(buffer, processorIndex * entrySize);
                 currentMegahertzTotal = SaturatingAdd(
                     currentMegahertzTotal,
                     processorInformation.CurrentMegahertz);

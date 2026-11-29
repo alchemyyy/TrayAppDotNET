@@ -70,7 +70,7 @@ internal sealed class MemoryCompositionLabels : Control
     /// <summary>Sets the segment names in bar order: in use, modified, standby, free.</summary>
     public void SetLabels(string inUse, string modified, string standby, string free)
     {
-        string[] labels = [inUse, modified, standby, free];
+        ReadOnlySpan<string> labels = [inUse, modified, standby, free];
         bool changed = false;
         for (int segmentIndex = 0; segmentIndex < SegmentCount; segmentIndex++)
         {

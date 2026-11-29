@@ -7,11 +7,20 @@ namespace TrayAppDotNETCommon.UI.Tray;
 public static class TrayIconRasterizer
 {
     /// <summary>Draws a transparent square icon of <paramref name="size"/> pixels and returns it as an owned icon.</summary>
-    public static NativeIcon Render<TState>(int size, TState state, Action<SKCanvas, int, TState> draw) =>
-        NativeIcon.FromIconImage(RenderPng(size, state, draw), size);
+    public static NativeIcon Render<TState>(int size, TState state, Action<SKCanvas, int, TState> draw)
+    {
+        using SKData data = EncodePng(size, state, draw);
+        return NativeIcon.FromIconImage(data.Data, (int)data.Size, size);
+    }
 
     /// <summary>Draws a transparent square icon of <paramref name="size"/> pixels and returns its PNG bytes.</summary>
     public static byte[] RenderPng<TState>(int size, TState state, Action<SKCanvas, int, TState> draw)
+    {
+        using SKData data = EncodePng(size, state, draw);
+        return data.ToArray();
+    }
+
+    private static SKData EncodePng<TState>(int size, TState state, Action<SKCanvas, int, TState> draw)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(size, 1);
         ArgumentNullException.ThrowIfNull(draw);
@@ -25,8 +34,7 @@ public static class TrayIconRasterizer
         }
 
         using SKImage image = SKImage.FromBitmap(bitmap);
-        using SKData data = image.Encode(SKEncodedImageFormat.Png, quality: 100);
-        return data.ToArray();
+        return image.Encode(SKEncodedImageFormat.Png, quality: 100);
     }
 
     public static SKColor ToSKColor(Color color) => new(color.R, color.G, color.B, color.A);

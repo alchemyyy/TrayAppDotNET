@@ -1,18 +1,32 @@
 using Avalonia.Threading;
-using TrayAppDotNETCommon.Services;
 
 namespace TrayAppDotNETCommon.UI.Tray;
 
 /// <summary>
-/// Runs tray icon rendering off the UI thread with latest-request-wins semantics.
+/// Runs tray icon rendering off the UI thread with latest-request-wins semantics. One render, or the UI-thread apply of
+/// its icon, runs at a time; requests made meanwhile collapse into the newest, which starts once the apply finishes.
 /// </summary>
-public sealed class TrayIconRenderQueue(Action<string>? log = null) : IDisposable
+public sealed class TrayIconRenderQueue : IThreadPoolWorkItem, IDisposable
 {
-    private const string RenderKey = "tray-icon";
-
-    private readonly AsyncThrottler<string> _throttler = new(0);
+    private readonly Action<string>? _log;
+    private readonly Action _applyRenderedIcon;
+    private readonly Lock _gate = new();
+    private Func<NativeIcon?>? _pendingRender;
+    private Action<NativeIcon>? _pendingApply;
     private int _requestVersion;
+    private bool _isRunning;
+
+    // Written on the render thread before the icon is posted to the UI thread, which reads them
+    private NativeIcon? _renderedIcon;
+    private Action<NativeIcon>? _renderedApply;
+    private int _renderedVersion;
     private volatile bool _disposed;
+
+    public TrayIconRenderQueue(Action<string>? log = null)
+    {
+        _log = log;
+        _applyRenderedIcon = ApplyRenderedIcon;
+    }
 
     /// <summary>
     /// Queues a render operation and applies the completed icon on the UI thread.
@@ -23,17 +37,37 @@ public sealed class TrayIconRenderQueue(Action<string>? log = null) : IDisposabl
         ArgumentNullException.ThrowIfNull(apply);
         if (_disposed) return;
 
-        int requestVersion = Interlocked.Increment(ref _requestVersion);
-        _ = _throttler.RunAsync(RenderKey, context => RunRenderAsync(requestVersion, render, apply, context));
+        lock (_gate)
+        {
+            _requestVersion++;
+            _pendingRender = render;
+            _pendingApply = apply;
+            if (_isRunning) return;
+
+            _isRunning = true;
+        }
+
+        ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
     }
 
-    private async Task RunRenderAsync(
-        int requestVersion,
-        Func<NativeIcon?> render,
-        Action<NativeIcon> apply,
-        ThrottlerContext context)
+    void IThreadPoolWorkItem.Execute()
     {
-        if (ShouldDrop(requestVersion, context)) return;
+        Func<NativeIcon?>? render;
+        Action<NativeIcon>? apply;
+        int requestVersion;
+        lock (_gate)
+        {
+            render = _pendingRender;
+            apply = _pendingApply;
+            requestVersion = _requestVersion;
+            _pendingRender = null;
+            _pendingApply = null;
+            if (render == null || apply == null || _disposed)
+            {
+                _isRunning = false;
+                return;
+            }
+        }
 
         NativeIcon? icon = null;
         try
@@ -42,56 +76,91 @@ public sealed class TrayIconRenderQueue(Action<string>? log = null) : IDisposabl
         }
         catch (Exception ex)
         {
-            log?.Invoke($"TrayIconRenderQueue.Render: {ex.Message}");
+            _log?.Invoke($"TrayIconRenderQueue.Render: {ex.Message}");
         }
 
-        if (icon == null) return;
-
-        if (ShouldDrop(requestVersion, context))
+        if (icon != null && !IsCurrent(requestVersion))
         {
             icon.Dispose();
+            icon = null;
+        }
+
+        if (icon == null)
+        {
+            RunNextOrStop();
             return;
         }
 
-        TaskCompletionSource completionSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Dispatcher.UIThread.Post(() =>
+        _renderedIcon = icon;
+        _renderedApply = apply;
+        _renderedVersion = requestVersion;
+        try
         {
-            try
-            {
-                if (ShouldDrop(requestVersion, context))
-                {
-                    icon.Dispose();
-                    return;
-                }
-
-                apply(icon);
-            }
-            catch (Exception ex)
-            {
-                icon.Dispose();
-                log?.Invoke($"TrayIconRenderQueue.Apply: {ex.Message}");
-            }
-            finally
-            {
-                completionSource.TrySetResult();
-            }
-        }, DispatcherPriority.Background);
-
-        await completionSource.Task.ConfigureAwait(false);
+            Dispatcher.UIThread.Post(_applyRenderedIcon, DispatcherPriority.Background);
+        }
+        catch (Exception ex)
+        {
+            _renderedIcon = null;
+            _renderedApply = null;
+            icon.Dispose();
+            _log?.Invoke($"TrayIconRenderQueue.Apply: {ex.Message}");
+            lock (_gate) _isRunning = false;
+        }
     }
 
-    private bool ShouldDrop(int requestVersion, ThrottlerContext context) =>
-        _disposed
-        || context.CancellationToken.IsCancellationRequested
-        || context.HasReplacement
-        || Volatile.Read(ref _requestVersion) != requestVersion;
+    private void ApplyRenderedIcon()
+    {
+        NativeIcon icon = _renderedIcon!;
+        Action<NativeIcon> apply = _renderedApply!;
+        _renderedIcon = null;
+        _renderedApply = null;
+        try
+        {
+            if (IsCurrent(_renderedVersion))
+                apply(icon);
+            else
+                icon.Dispose();
+        }
+        catch (Exception ex)
+        {
+            icon.Dispose();
+            _log?.Invoke($"TrayIconRenderQueue.Apply: {ex.Message}");
+        }
+
+        RunNextOrStop();
+    }
+
+    // Starts the newest request made during the finished render, or goes idle
+    private void RunNextOrStop()
+    {
+        lock (_gate)
+        {
+            if (_pendingRender == null || _disposed)
+            {
+                _isRunning = false;
+                return;
+            }
+        }
+
+        ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+    }
+
+    private bool IsCurrent(int requestVersion)
+    {
+        if (_disposed) return false;
+
+        lock (_gate) return _requestVersion == requestVersion;
+    }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        Interlocked.Increment(ref _requestVersion);
-        _throttler.Drop(RenderKey);
-        _throttler.Dispose();
+        lock (_gate)
+        {
+            _requestVersion++;
+            _pendingRender = null;
+            _pendingApply = null;
+        }
     }
 }
