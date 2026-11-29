@@ -384,12 +384,13 @@ public static class SolidPayloadArchive
     /// is ever buffered beyond the decoder's own dictionary, and hashes everything so a decoder fault cannot
     /// pass unnoticed.
     /// </summary>
-    private sealed class SolidExtractionStream : Stream
+    private sealed class SolidExtractionStream(
+        SolidPayloadHeader header,
+        string? destinationRoot,
+        Action<int, SolidPayloadEntry>? onEntry,
+        CancellationToken cancellationToken)
+        : Stream
     {
-        private readonly SolidPayloadHeader _header;
-        private readonly string? _destinationRoot;
-        private readonly Action<int, SolidPayloadEntry>? _onEntry;
-        private readonly CancellationToken _cancellationToken;
         private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
         private int _entryIndex = -1;
@@ -400,25 +401,13 @@ public static class SolidPayloadArchive
 
         public int FilesWritten { get; private set; }
 
-        public SolidExtractionStream(
-            SolidPayloadHeader header,
-            string? destinationRoot,
-            Action<int, SolidPayloadEntry>? onEntry,
-            CancellationToken cancellationToken)
-        {
-            _header = header;
-            _destinationRoot = destinationRoot;
-            _onEntry = onEntry;
-            _cancellationToken = cancellationToken;
-        }
-
         public override bool CanRead => false;
 
         public override bool CanSeek => false;
 
         public override bool CanWrite => true;
 
-        public override long Length => _header.RawLength;
+        public override long Length => header.RawLength;
 
         public override long Position
         {
@@ -439,7 +428,7 @@ public static class SolidPayloadArchive
             int end = offset + count;
             while (cursor < end)
             {
-                _cancellationToken.ThrowIfCancellationRequested();
+                cancellationToken.ThrowIfCancellationRequested();
                 if (_entryRemaining == 0 && !TryOpenNextEntry())
                     throw new InvalidDataException("The solid payload decoded more bytes than its entries account for.");
 
@@ -461,20 +450,20 @@ public static class SolidPayloadArchive
             if (TryOpenNextEntry())
             {
                 throw new InvalidDataException(
-                    $"The solid payload ended before {_header.Entries[_entryIndex].Name} received its {_entryRemaining} bytes.");
+                    $"The solid payload ended before {header.Entries[_entryIndex].Name} received its {_entryRemaining} bytes.");
             }
 
-            if (_written != _header.RawLength)
+            if (_written != header.RawLength)
             {
                 throw new InvalidDataException(
-                    $"The solid payload decoded to {_written} bytes but its header declares {_header.RawLength}.");
+                    $"The solid payload decoded to {_written} bytes but its header declares {header.RawLength}.");
             }
 
             string actualHash = FrameworkCompatibility.ToHexStringLower(_hash.GetHashAndReset());
-            if (string.Equals(actualHash, _header.RawSHA256, StringComparison.OrdinalIgnoreCase)) return;
+            if (string.Equals(actualHash, header.RawSHA256, StringComparison.OrdinalIgnoreCase)) return;
 
             throw new InvalidDataException(
-                $"The solid payload decoded to SHA-256 {actualHash} but its header records {_header.RawSHA256}.");
+                $"The solid payload decoded to SHA-256 {actualHash} but its header records {header.RawSHA256}.");
         }
 
         public override void Flush() => _entryStream?.Flush();
@@ -504,22 +493,22 @@ public static class SolidPayloadArchive
         /// <summary>Advances to the next entry that carries data, creating its file when extracting.</summary>
         private bool TryOpenNextEntry()
         {
-            while (_entryIndex + 1 < _header.Entries.Count)
+            while (_entryIndex + 1 < header.Entries.Count)
             {
                 _entryIndex++;
-                SolidPayloadEntry entry = _header.Entries[_entryIndex];
+                SolidPayloadEntry entry = header.Entries[_entryIndex];
                 if (entry.IsDirectory || entry.Length == 0)
                 {
-                    _onEntry?.Invoke(_entryIndex, entry);
+                    onEntry?.Invoke(_entryIndex, entry);
                     if (!entry.IsDirectory) CreateEmptyFile(entry);
                     continue;
                 }
 
-                _onEntry?.Invoke(_entryIndex, entry);
+                onEntry?.Invoke(_entryIndex, entry);
                 _entryRemaining = entry.Length;
-                if (_destinationRoot == null) return true;
+                if (destinationRoot == null) return true;
 
-                string path = ResolveEntryPath(_destinationRoot, entry.Name);
+                string path = ResolveEntryPath(destinationRoot, entry.Name);
                 string? parent = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
 
@@ -532,9 +521,9 @@ public static class SolidPayloadArchive
 
         private void CreateEmptyFile(SolidPayloadEntry entry)
         {
-            if (_destinationRoot == null) return;
+            if (destinationRoot == null) return;
 
-            string path = ResolveEntryPath(_destinationRoot, entry.Name);
+            string path = ResolveEntryPath(destinationRoot, entry.Name);
             string? parent = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
 

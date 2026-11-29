@@ -42,14 +42,11 @@ public static class InstallDefaults
         FrameworkCompatibility.ThrowIfNullOrWhiteSpace(targetDirectory, nameof(targetDirectory));
         FrameworkCompatibility.ThrowIfNullOrWhiteSpace(applicationName, nameof(applicationName));
 
-        switch (mode)
+        return mode switch
         {
-            case InstallMode.Local:
-            case InstallMode.System:
-            case InstallMode.Portable:
-                return Path.Combine(targetDirectory, applicationName + ExecutableExtension);
-            default:
-                throw new ArgumentOutOfRangeException(nameof(mode), mode, message: "Unsupported install mode.");
-        }
+            InstallMode.Local or InstallMode.System or InstallMode.Portable => Path.Combine(targetDirectory,
+                applicationName + ExecutableExtension),
+            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, message: "Unsupported install mode.")
+        };
     }
 }

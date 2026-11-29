@@ -16,7 +16,8 @@ public enum TrayClickAction
 /// Root application settings class.
 /// </summary>
 [XmlRoot("AppSettings")]
-public class AppSettings : AppSettingsCommon<NetworkHotkeyBinding, NetworkHotkeyAction>
+public class AppSettings()
+    : AppSettingsCommon<NetworkHotkeyBinding, NetworkHotkeyAction>(TrayAppDotNETRenderingBackend.Software)
 {
     // Theme
     public TrayAppDotNETTrayIconStyle TrayIconStyle
@@ -51,11 +52,6 @@ public class AppSettings : AppSettingsCommon<NetworkHotkeyBinding, NetworkHotkey
     // One-time migration marker: true once the retired Ctrl+Alt+Win+S Open settings default has been
     // removed (or on fresh installs, which never had it). Keeps a binding the user re-adds later.
     public bool LegacyOpenSettingsHotkeyRetired { get; set; }
-
-    public AppSettings()
-        : base(TrayAppDotNETRenderingBackend.Software)
-    {
-    }
 
     protected override IEnumerable<NullableThemeColor> EnumerateColorOverrides()
     {

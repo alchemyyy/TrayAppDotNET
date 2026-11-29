@@ -26,21 +26,17 @@ internal static class GPUVendorFormatting
         string windowsDriverVersion,
         string amdSoftwareVersion)
     {
-        switch (vendorID)
+        return vendorID switch
         {
-            case NVIDIAVendorID:
-                return TryFormatNVIDIADriverVersion(windowsDriverVersion, out string nvidiaVersion)
-                    ? nvidiaVersion
-                    : string.Empty;
-            case AMDVendorID:
-                return amdSoftwareVersion.Trim();
-            case IntelVendorID:
-                return TryFormatIntelDriverVersion(windowsDriverVersion, out string intelVersion)
-                    ? intelVersion
-                    : string.Empty;
-            default:
-                return string.Empty;
-        }
+            NVIDIAVendorID => TryFormatNVIDIADriverVersion(windowsDriverVersion, out string nvidiaVersion)
+                ? nvidiaVersion
+                : string.Empty,
+            AMDVendorID => amdSoftwareVersion.Trim(),
+            IntelVendorID => TryFormatIntelDriverVersion(windowsDriverVersion, out string intelVersion)
+                ? intelVersion
+                : string.Empty,
+            _ => string.Empty
+        };
     }
 
     /// <summary>Shows the vendor's version first and keeps the Windows version beside it when they differ.</summary>

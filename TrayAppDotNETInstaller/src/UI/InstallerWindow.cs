@@ -250,21 +250,14 @@ public sealed class InstallerWindow : Window
 
     private StackPanel CreateHeader(EmbeddedPayloadCatalog catalog)
     {
-        string subtitle;
-        switch (catalog.Payloads.Count)
+        string subtitle = catalog.Payloads.Count switch
         {
-            case 0:
-                subtitle = catalog.DamageReason == null
-                    ? L(nameof(AppStrings.Installer_Subtitle_NoApps))
-                    : Format(nameof(AppStrings.Installer_Subtitle_Damaged_Format), catalog.DamageReason);
-                break;
-            case 1:
-                subtitle = Format(nameof(AppStrings.Installer_Subtitle_Version_Format), catalog.Payloads[0].Version);
-                break;
-            default:
-                subtitle = Format(nameof(AppStrings.Installer_Subtitle_Apps_Format), catalog.Payloads.Count);
-                break;
-        }
+            0 => catalog.DamageReason == null
+                ? L(nameof(AppStrings.Installer_Subtitle_NoApps))
+                : Format(nameof(AppStrings.Installer_Subtitle_Damaged_Format), catalog.DamageReason),
+            1 => Format(nameof(AppStrings.Installer_Subtitle_Version_Format), catalog.Payloads[0].Version),
+            _ => Format(nameof(AppStrings.Installer_Subtitle_Apps_Format), catalog.Payloads.Count)
+        };
 
         StackPanel header = new();
         header.Children.Add(new TextBlock

@@ -240,21 +240,17 @@ public static class InstallEngine
 
             run.ApplicationProgress.Report(new InstallApplicationStatus(payload.ApplicationName, InstallApplicationState.Installing));
             IProgress<TrayAppDotNETInstallProgress> progress = run.Aggregator.ForApplication(index);
-            AppInstallResult result;
-            switch (run.Plan.Mode)
+            AppInstallResult result = run.Plan.Mode switch
             {
-                case InstallMode.Portable:
-                    result = await InstallPortableAsync(run, payload, progress).ConfigureAwait(false);
-                    break;
-                case InstallMode.Local:
-                case InstallMode.System:
-                    result = await InstallThroughAppAsync(
-                            run.Plan, payload, run.OpenPayload, run.TemporaryRoot, ProgressSlice.Full, progress, run.CancellationToken)
-                        .ConfigureAwait(false);
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(run), run.Plan.Mode, message: "Unsupported install mode.");
-            }
+                InstallMode.Portable =>
+                    await InstallPortableAsync(run, payload, progress).ConfigureAwait(false),
+                InstallMode.Local or InstallMode.System =>
+                    await InstallThroughAppAsync(run.Plan, payload,
+                        run.OpenPayload, run.TemporaryRoot, ProgressSlice.Full, progress, run.CancellationToken)
+                    .ConfigureAwait(false),
+                _ => throw new ArgumentOutOfRangeException(nameof(run), run.Plan.Mode,
+                    message: "Unsupported install mode.")
+            };
 
             if (result.ChildKilled) run.MarkChildKilled();
             if (result.Error != null) return FailApplication(run, payload, result.Error);
