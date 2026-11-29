@@ -37,6 +37,14 @@ public sealed partial class TaskManagerSettingsWindow
             suffix: L(nameof(CommonStrings.Common_MillisecondsSuffix)),
             [L(nameof(AppStrings.Settings_Performance_SamplingInterval_SearchKeywords))],
             node: ControlMap.Settings.PerformancePage.SamplingInterval));
+        stack.Children.Add(BoolCard(
+            L(nameof(AppStrings.Settings_Performance_KeepHistoryAcrossRestarts_Title)),
+            L(nameof(AppStrings.Settings_Performance_KeepHistoryAcrossRestarts_Description)),
+            _settings.KeepPerformanceHistoryAcrossRestarts,
+            value => _settings.KeepPerformanceHistoryAcrossRestarts = value,
+            palette,
+            searchKeywords: [L(nameof(AppStrings.Settings_Performance_KeepHistoryAcrossRestarts_SearchKeywords))],
+            node: ControlMap.Settings.PerformancePage.KeepHistoryAcrossRestarts));
         stack.Children.Add(TrayAppDotNETSettingsUI.SubsectionHeader(
             L(nameof(AppStrings.Settings_Performance_Graphs_Header)),
             palette));

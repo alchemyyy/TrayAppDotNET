@@ -351,26 +351,15 @@ internal sealed class PerformanceMetricHistoryGraph : Control
         double windowStartTimestamp,
         long durationTicks)
     {
-        if (history.Count < 2 || durationTicks <= 0) return;
+        if (durationTicks <= 0) return;
 
-        Point previousPoint = PerformanceGraphRendering.ClipToLeftEdge(
-            PointForSample(history, sampleIndex: 0, width, height, windowStartTimestamp, durationTicks),
-            PointForSample(history, sampleIndex: 1, width, height, windowStartTimestamp, durationTicks));
-        for (int sampleIndex = 1; sampleIndex < history.Count; sampleIndex++)
-        {
-            Point currentPoint = PointForSample(
-                history,
-                sampleIndex,
-                width,
-                height,
-                windowStartTimestamp,
-                durationTicks);
-            context.DrawLine(pen, previousPoint, currentPoint);
-            previousPoint = currentPoint;
-        }
+        PerformanceGraphRendering.DrawTrace(
+            context,
+            pen,
+            new MetricSamples(this, history, width, height, windowStartTimestamp, durationTicks));
     }
 
-    /// <summary>Fills the polygon bounded by one metric trace and the graph baseline.</summary>
+    /// <summary>Fills the polygons bounded by one metric trace and the graph baseline.</summary>
     private void DrawHistoryUnderfill(
         DrawingContext context,
         PerformanceMetricHistory history,
@@ -379,35 +368,13 @@ internal sealed class PerformanceMetricHistoryGraph : Control
         double windowStartTimestamp,
         long durationTicks)
     {
-        int sampleCount = history.Count;
-        if (sampleCount < 2 || durationTicks <= 0) return;
+        if (durationTicks <= 0) return;
 
-        Point firstPoint = PerformanceGraphRendering.ClipToLeftEdge(
-            PointForSample(history, sampleIndex: 0, width, height, windowStartTimestamp, durationTicks),
-            PointForSample(history, sampleIndex: 1, width, height, windowStartTimestamp, durationTicks));
-        Point lastPoint = firstPoint;
-        StreamGeometry geometry = new();
-        using (StreamGeometryContext geometryContext = geometry.Open())
-        {
-            geometryContext.BeginFigure(new Point(firstPoint.X, height), isFilled: true);
-            geometryContext.LineTo(firstPoint);
-            for (int sampleIndex = 1; sampleIndex < sampleCount; sampleIndex++)
-            {
-                lastPoint = PointForSample(
-                    history,
-                    sampleIndex,
-                    width,
-                    height,
-                    windowStartTimestamp,
-                    durationTicks);
-                geometryContext.LineTo(lastPoint);
-            }
-
-            geometryContext.LineTo(new Point(lastPoint.X, height));
-            geometryContext.EndFigure(true);
-        }
-
-        context.DrawGeometry(_underfillBrush, pen: null, geometry);
+        PerformanceGraphRendering.FillUnderfill(
+            context,
+            _underfillBrush,
+            height,
+            new MetricSamples(this, history, width, height, windowStartTimestamp, durationTicks));
     }
 
     private Point PointForSample(
@@ -445,5 +412,21 @@ internal sealed class PerformanceMetricHistoryGraph : Control
             _secondaryLabel,
             ": ",
             _metricFormatter(secondaryValue));
+    }
+
+    private readonly struct MetricSamples(
+        PerformanceMetricHistoryGraph graph,
+        PerformanceMetricHistory history,
+        double width,
+        double height,
+        double windowStartTimestamp,
+        long durationTicks) : IGraphSamples
+    {
+        public int Count => history.Count;
+        public long GapThresholdTicks => history.GapThresholdTicks;
+        public long GetTimestamp(int sampleIndex) => history.GetTimestampChronological(sampleIndex);
+
+        public Point GetPoint(int sampleIndex) =>
+            graph.PointForSample(history, sampleIndex, width, height, windowStartTimestamp, durationTicks);
     }
 }

@@ -63,6 +63,10 @@ Every graph shows the last **History length** of data, 1 minute by default. The 
 
 History is recorded from the moment the app starts, in the background, even while the window is hidden or another page is open. Opening the Performance page shows the full history right away instead of starting empty.
 
+With **Keep graph history across restarts** on (the default), the graphs' samples from the last **History length**, and the tray icon's graph, are saved when the app exits and restored when it starts again, so a restart doesn't clear the graphs. Only samples still inside their graph's window at launch come back. Running values such as the CPU's highest recorded speed are not saved.
+
+Samples are joined by a line unless more than 5 seconds passed between them (or two sampling intervals, when that is longer), so a quick restart is bridged while a longer stop, or a stretch with no readings, shows as a gap.
+
 ### Small Windows
 
 In a narrow window, the large statistics under the graph wrap beside the list on the right and then use the full width below it; when not even one fits beside the list, the list moves below them. When the window gets so short that the graphs would be squeezed, the title and the statistics switch to smaller text to give the graphs their height back, and return to full size once there is room again. In a window too small even for that, the graphs shrink rather than overlap the text.
@@ -224,6 +228,7 @@ All in **Settings** > **Performance**.
 | --- | --- | --- | --- |
 | **History and sampling** | **History length** | 1 min | How many minutes every graph keeps, 1 to 60. |
 | **History and sampling** | **Sampling interval** | 1000 ms | Time between samples, 1 to 60,000 ms. |
+| **History and sampling** | **Keep graph history across restarts** | On | Save the graphs' recent samples at exit and restore the ones still inside the history length at the next launch. |
 | **Graphs** | **Fill graph areas** | On | Shaded area under the graph lines. |
 | **Graphs** | **Move graph hover line freely** | On | The hover line follows the cursor instead of locking to the nearest sample. See [Live Cursor](#live-cursor). |
 | **CPU** | **Show highest core trace** | Off | See [CPU Graph Views](#cpu-graph-views). |

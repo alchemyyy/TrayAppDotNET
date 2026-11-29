@@ -9,6 +9,7 @@ internal sealed class PerformanceMetricHistory
 
     private readonly PerformanceMetricHistorySample[] _samples;
     private readonly long _windowDurationTicks;
+    private readonly long _gapThresholdTicks;
     private int _oldestIndex;
     private long _currentTimestamp;
     private bool _hasCurrentTimestamp;
@@ -23,11 +24,16 @@ internal sealed class PerformanceMetricHistory
             historyLengthMinutes);
         _windowDurationTicks = checked(
             Stopwatch.Frequency * normalizedHistoryLength * SecondsPerMinute);
+        _gapThresholdTicks = PerformanceSamplingSettings.CalculateGraphGapThresholdTicks(
+            sampleIntervalMilliseconds);
     }
 
     public int Count { get; private set; }
     public long CurrentTimestamp => _currentTimestamp;
     public long WindowDurationTicks => _windowDurationTicks;
+
+    /// <summary>Gets the largest spacing between two samples that the graph still joins with a line.</summary>
+    public long GapThresholdTicks => _gapThresholdTicks;
 
     /// <summary>Adds one finite raw value without normalizing it to a percentage.</summary>
     public void Add(long timestamp, double value)

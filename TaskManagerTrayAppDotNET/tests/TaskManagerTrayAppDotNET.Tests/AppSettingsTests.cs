@@ -611,6 +611,30 @@ public sealed class AppSettingsTests
     }
 
     [Fact]
+    public void PerformanceHistoryKeptAcrossRestartsByDefaultAndRoundTripsThroughSettingsXml()
+    {
+        AppSettings settings = new() { Autosave = false };
+        Assert.True(settings.KeepPerformanceHistoryAcrossRestarts);
+
+        string path = Path.Combine(
+            Path.GetTempPath(),
+            $"TaskManagerTrayAppDotNET-{Guid.NewGuid():N}.xml");
+        try
+        {
+            settings.KeepPerformanceHistoryAcrossRestarts = false;
+            TrayXmlSerializer.WriteFile(path, settings);
+
+            AppSettings loaded = AppSettings.LoadOrDefault(path);
+
+            Assert.False(loaded.KeepPerformanceHistoryAcrossRestarts);
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void PerformanceGraphUnderfillDefaultsEnabledAndRoundTripsThroughSettingsXml()
     {
         AppSettings settings = new() { Autosave = false };

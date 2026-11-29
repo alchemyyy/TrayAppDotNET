@@ -10,6 +10,12 @@ internal sealed record PerformanceSnapshot(
     ReadOnlyMemory<NetworkPerformanceSnapshot> Networks,
     ReadOnlyMemory<DiskPerformanceSnapshot> Disks)
 {
+    /// <summary>
+    /// Gets whether this snapshot was restored from the previous session's saved history. It holds only graph
+    /// samples, so it never stands in for a live snapshot's names and statistics.
+    /// </summary>
+    public bool IsRestored { get; init; }
+
     public static PerformanceSnapshot Empty { get; } = new(
         DateTimeOffset.MinValue,
         CapturedTimestamp: 0,

@@ -444,6 +444,15 @@
   <data name="Settings_Performance_SamplingInterval_SearchKeywords" xml:space="preserve">
     <value>performance refresh update rate frequency milliseconds</value>
   </data>
+  <data name="Settings_Performance_KeepHistoryAcrossRestarts_Title" xml:space="preserve">
+    <value>Keep graph history across restarts</value>
+  </data>
+  <data name="Settings_Performance_KeepHistoryAcrossRestarts_Description" xml:space="preserve">
+    <value>Save the Performance and tray icon graphs' recent samples when Task Manager exits, and restore those still inside each graph's window when it starts again.</value>
+  </data>
+  <data name="Settings_Performance_KeepHistoryAcrossRestarts_SearchKeywords" xml:space="preserve">
+    <value>performance graph history restart relaunch exit save restore persist keep</value>
+  </data>
   <data name="Settings_Performance_Graphs_Header" xml:space="preserve">
     <value>Graphs</value>
   </data>

@@ -644,7 +644,9 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
     {
         IReadOnlyList<PerformanceSnapshot> archivedSnapshots = _snapshotService.GetSnapshotHistory();
         PerformanceSnapshot latestSnapshot = _snapshotService.GetLatestSnapshot();
+        // Restored snapshots hold graph samples only, so the page waits for a live one to present devices
         if (archivedSnapshots.Count > 0
+            && !archivedSnapshots[^1].IsRestored
             && archivedSnapshots[^1].CapturedTimestamp > latestSnapshot.CapturedTimestamp)
             latestSnapshot = archivedSnapshots[^1];
 

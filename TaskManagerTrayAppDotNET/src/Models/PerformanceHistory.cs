@@ -9,6 +9,7 @@ internal sealed class PerformanceHistory
 
     private readonly PerformanceHistorySample[] _samples;
     private readonly long _windowDurationTicks;
+    private readonly long _gapThresholdTicks;
     private int _oldestIndex;
     private long _currentTimestamp;
     private bool _hasCurrentTimestamp;
@@ -24,7 +25,9 @@ internal sealed class PerformanceHistory
         : this(
             capacity,
             CalculateWindowDurationTicks(
-                PerformanceSamplingSettings.DefaultHistoryLengthMinutes))
+                PerformanceSamplingSettings.DefaultHistoryLengthMinutes),
+            PerformanceSamplingSettings.CalculateGraphGapThresholdTicks(
+                PerformanceSamplingSettings.DefaultSampleIntervalMilliseconds))
     {
     }
 
@@ -34,22 +37,27 @@ internal sealed class PerformanceHistory
                 historyLengthMinutes,
                 sampleIntervalMilliseconds),
             CalculateWindowDurationTicks(
-                PerformanceSamplingSettings.NormalizeHistoryLengthMinutes(historyLengthMinutes)))
+                PerformanceSamplingSettings.NormalizeHistoryLengthMinutes(historyLengthMinutes)),
+            PerformanceSamplingSettings.CalculateGraphGapThresholdTicks(sampleIntervalMilliseconds))
     {
     }
 
-    private PerformanceHistory(int capacity, long windowDurationTicks)
+    private PerformanceHistory(int capacity, long windowDurationTicks, long gapThresholdTicks)
     {
         if (capacity <= 0) throw new ArgumentOutOfRangeException(nameof(capacity));
 
         _samples = new PerformanceHistorySample[capacity];
         _windowDurationTicks = windowDurationTicks;
+        _gapThresholdTicks = gapThresholdTicks;
     }
 
     public int Capacity => _samples.Length;
     public int Count { get; private set; }
     public long CurrentTimestamp => _currentTimestamp;
     public long WindowDurationTicks => _windowDurationTicks;
+
+    /// <summary>Gets the largest spacing between two samples that the graph still joins with a line.</summary>
+    public long GapThresholdTicks => _gapThresholdTicks;
 
     /// <summary>Adds one finite percentage, clamped to the graph's normalized range.</summary>
     public void Add(long timestamp, double value)

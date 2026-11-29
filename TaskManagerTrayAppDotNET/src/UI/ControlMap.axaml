@@ -618,6 +618,8 @@
                   Source="TaskManagerSettingsWindow.BuildPerformancePage" />
             <Leaf ID="SamplingInterval" Kind="Number" Event="Callback"
                   Source="TaskManagerSettingsWindow.BuildPerformancePage" />
+            <Leaf ID="KeepHistoryAcrossRestarts" Kind="Toggle" Event="Callback"
+                  Source="TaskManagerSettingsWindow.BuildPerformancePage" />
             <Leaf ID="FillGraphAreas" Kind="Toggle" Event="Callback"
                   Source="TaskManagerSettingsWindow.BuildPerformancePage" />
             <Leaf ID="MoveGraphHoverFreely" Kind="Toggle" Event="Callback"

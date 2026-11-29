@@ -186,6 +186,26 @@ internal sealed class PerformanceSnapshotService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Seeds the empty archive with snapshots restored from the previous session, keeping the newest that fit. They
+    /// are history only: <see cref="GetLatestSnapshot"/> stays unchanged until the first live capture.
+    /// </summary>
+    public void RestoreSnapshots(IReadOnlyList<PerformanceSnapshot> snapshots)
+    {
+        lock (_historyGate)
+        {
+            if (_historyCount != 0) return;
+
+            int skippedCount = Math.Max(val1: 0, snapshots.Count - _snapshotHistory.Length);
+            for (int snapshotIndex = skippedCount; snapshotIndex < snapshots.Count; snapshotIndex++)
+            {
+                int destinationIndex = (_historyStartIndex + _historyCount) % _snapshotHistory.Length;
+                _snapshotHistory[destinationIndex] = snapshots[snapshotIndex];
+                _historyCount++;
+            }
+        }
+    }
+
     /// <summary>Applies live sampling and retention settings without discarding retained data.</summary>
     public void UpdateConfiguration(int sampleIntervalMilliseconds, int maximumHistoryCount) =>
         UpdateConfiguration(

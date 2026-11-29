@@ -110,6 +110,7 @@ internal sealed class ProcessSnapshotService : IDisposable, IRecentProcessTotals
     private ProcessSnapshotBuffer _publishedBuffer = new();
     private ProcessSnapshotBuffer _stagingBuffer = new();
     private SystemPerformanceSample _latestSystemPerformanceSample = SystemPerformanceSample.Empty;
+    private long _latestSystemPerformanceTimestamp;
     private ProcessDataSchema _activeSchema = ProcessDataSchema.Create([]);
     private int[] _warmProcessIDs = [];
     private int[] _sampleWarmProcessIDs = [];
@@ -291,6 +292,13 @@ internal sealed class ProcessSnapshotService : IDisposable, IRecentProcessTotals
     {
         lock (_publishGate)
             return _latestSystemPerformanceSample;
+    }
+
+    /// <summary>Returns the latest system-performance sample with the monotonic time it was published.</summary>
+    public TimedSystemPerformanceSample GetLatestTimedSystemPerformanceSample()
+    {
+        lock (_publishGate)
+            return new TimedSystemPerformanceSample(_latestSystemPerformanceTimestamp, _latestSystemPerformanceSample);
     }
 
     private void SamplingLoop()
@@ -1877,6 +1885,7 @@ internal sealed class ProcessSnapshotService : IDisposable, IRecentProcessTotals
         {
             (_publishedBuffer, _stagingBuffer) = (_stagingBuffer, _publishedBuffer);
             _latestSystemPerformanceSample = systemPerformanceSample;
+            _latestSystemPerformanceTimestamp = Stopwatch.GetTimestamp();
             _publishedVersion++;
         }
 

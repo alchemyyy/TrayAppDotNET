@@ -354,68 +354,17 @@ internal sealed class PerformanceHistoryGraph : Control
         PerformanceHistory history,
         Pen pen,
         double width,
-        double height)
-    {
-        int sampleCount = history.Count;
-        if (sampleCount < 2) return;
+        double height) =>
+        PerformanceGraphRendering.DrawTrace(context, pen, new HistorySamples(history, width, height));
 
-        double windowStartTimestamp = history.CurrentTimestamp
-                                      - (double)history.WindowDurationTicks;
-        Point previousPoint = PerformanceGraphRendering.ClipToLeftEdge(
-            PointForSample(history, sampleIndex: 0, width, height, windowStartTimestamp),
-            PointForSample(history, sampleIndex: 1, width, height, windowStartTimestamp));
-        for (int sampleIndex = 1; sampleIndex < sampleCount; sampleIndex++)
-        {
-            Point currentPoint = PointForSample(
-                history,
-                sampleIndex,
-                width,
-                height,
-                windowStartTimestamp);
-            context.DrawLine(pen, previousPoint, currentPoint);
-            previousPoint = currentPoint;
-        }
-    }
-
-    /// <summary>Fills the polygon bounded by a history trace and the graph baseline.</summary>
+    /// <summary>Fills the polygons bounded by a history trace and the graph baseline.</summary>
     private static void DrawHistoryUnderfill(
         DrawingContext context,
         PerformanceHistory history,
         IBrush brush,
         double width,
-        double height)
-    {
-        int sampleCount = history.Count;
-        if (sampleCount < 2) return;
-
-        double windowStartTimestamp = history.CurrentTimestamp
-                                      - (double)history.WindowDurationTicks;
-        Point firstPoint = PerformanceGraphRendering.ClipToLeftEdge(
-            PointForSample(history, sampleIndex: 0, width, height, windowStartTimestamp),
-            PointForSample(history, sampleIndex: 1, width, height, windowStartTimestamp));
-        Point lastPoint = firstPoint;
-        StreamGeometry geometry = new();
-        using (StreamGeometryContext geometryContext = geometry.Open())
-        {
-            geometryContext.BeginFigure(new Point(firstPoint.X, height), isFilled: true);
-            geometryContext.LineTo(firstPoint);
-            for (int sampleIndex = 1; sampleIndex < sampleCount; sampleIndex++)
-            {
-                lastPoint = PointForSample(
-                    history,
-                    sampleIndex,
-                    width,
-                    height,
-                    windowStartTimestamp);
-                geometryContext.LineTo(lastPoint);
-            }
-
-            geometryContext.LineTo(new Point(lastPoint.X, height));
-            geometryContext.EndFigure(true);
-        }
-
-        context.DrawGeometry(brush, pen: null, geometry);
-    }
+        double height) =>
+        PerformanceGraphRendering.FillUnderfill(context, brush, height, new HistorySamples(history, width, height));
 
     /// <summary>
     /// Maps one history sample onto the graph's fixed-duration timeline; the sample the history keeps from before the
@@ -435,6 +384,19 @@ internal sealed class PerformanceHistoryGraph : Control
         double positionX = Math.Min(elapsedWindowFraction, val2: 1) * width;
         double positionY = height - value / 100.0 * height;
         return new Point(positionX, positionY);
+    }
+
+    private readonly struct HistorySamples(PerformanceHistory history, double width, double height) : IGraphSamples
+    {
+        private readonly double _windowStartTimestamp =
+            history.CurrentTimestamp - (double)history.WindowDurationTicks;
+
+        public int Count => history.Count;
+        public long GapThresholdTicks => history.GapThresholdTicks;
+        public long GetTimestamp(int sampleIndex) => history.GetTimestampChronological(sampleIndex);
+
+        public Point GetPoint(int sampleIndex) =>
+            PointForSample(history, sampleIndex, width, height, _windowStartTimestamp);
     }
 
     private Pen CreateSecondaryLinePen(Color accent)

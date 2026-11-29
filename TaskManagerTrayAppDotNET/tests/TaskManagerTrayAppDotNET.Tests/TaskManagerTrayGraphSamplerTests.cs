@@ -8,7 +8,11 @@ public sealed class TaskManagerTrayGraphSamplerTests
     [Fact]
     public void DefaultPolynomialPlacementWidthsGrowTowardNewestSample()
     {
-        double[] samplePositions = TaskManagerTrayGraphSampler.CreateSamplePositions(16);
+        double[] timeFractions = new double[16];
+        for (int sampleIndex = 0; sampleIndex < timeFractions.Length; sampleIndex++)
+            timeFractions[sampleIndex] = sampleIndex / 15.0;
+
+        double[] samplePositions = TaskManagerTrayGraphSampler.CreateSamplePositions(timeFractions);
 
         Assert.Equal(expected: 0, samplePositions[0]);
         Assert.Equal(expected: 1, samplePositions[^1]);
@@ -24,24 +28,23 @@ public sealed class TaskManagerTrayGraphSamplerTests
     }
 
     [Fact]
-    public void SpecifiedPlacementFunctionReceivesSampleIndexAndDisplayCount()
+    public void SpecifiedPlacementFunctionReceivesEachTimeFraction()
     {
-        List<(int CurrentSampleIndex, int NumSamplesToDisplay)> arguments = [];
+        List<double> arguments = [];
         MarqueeSamplePlacementFunction placementFunction = Placement;
 
-        double[] samplePositions =
-            TaskManagerTrayGraphSampler.CreateSamplePositions(numSamplesToDisplay: 4, placementFunction);
+        double[] samplePositions = TaskManagerTrayGraphSampler.CreateSamplePositions(
+            [0, 0.5, 0.75, 1],
+            placementFunction);
 
-        Assert.Equal([0, 1.0 / 3.0, 2.0 / 3.0, 1], samplePositions);
-        Assert.Equal(
-            [(0, 4), (1, 4), (2, 4), (3, 4)],
-            arguments);
+        Assert.Equal([0, 0.5, 0.75, 1], samplePositions);
+        Assert.Equal([0, 0.5, 0.75, 1], arguments);
         return;
 
-        double Placement(int currentSampleIndex, int numSamplesToDisplay)
+        double Placement(double timeFraction)
         {
-            arguments.Add((currentSampleIndex, numSamplesToDisplay));
-            return currentSampleIndex / (double)(numSamplesToDisplay - 1);
+            arguments.Add(timeFraction);
+            return timeFraction;
         }
     }
 }

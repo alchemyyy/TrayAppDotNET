@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using TaskManagerTrayAppDotNET.Models;
 using Xunit;
 
@@ -59,6 +60,21 @@ public sealed class PerformanceSamplingSettingsTests
             PerformanceSamplingSettings.CalculateMaximumHistoryCount(
                 historyLengthMinutes,
                 sampleIntervalMilliseconds));
+    }
+
+    [Theory]
+    [InlineData(250, 5_000)]
+    [InlineData(1_000, 5_000)]
+    [InlineData(2_500, 5_000)]
+    [InlineData(10_000, 20_000)]
+    [InlineData(60_000, 120_000)]
+    public void GraphGapThresholdIsFiveSecondsOrTwoIntervalsWhenLonger(
+        int sampleIntervalMilliseconds,
+        int expectedMilliseconds)
+    {
+        Assert.Equal(
+            Stopwatch.Frequency * expectedMilliseconds / 1_000,
+            PerformanceSamplingSettings.CalculateGraphGapThresholdTicks(sampleIntervalMilliseconds));
     }
 
     [Fact]

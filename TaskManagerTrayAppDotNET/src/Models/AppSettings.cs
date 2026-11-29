@@ -332,6 +332,16 @@ public sealed class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>
             PerformanceSamplingSettings.NormalizeSampleIntervalMilliseconds(value));
     } = PerformanceSamplingSettings.DefaultSampleIntervalMilliseconds;
 
+    /// <summary>
+    /// Gets whether the Performance graphs' recent samples are saved at exit and restored at the next launch while
+    /// they are still inside <see cref="PerformanceHistoryLengthMinutes"/>.
+    /// </summary>
+    public bool KeepPerformanceHistoryAcrossRestarts
+    {
+        get;
+        set => SetField(ref field, value);
+    } = true;
+
     public bool ShowPerformanceGraphUnderfill
     {
         get;

@@ -1,73 +1,44 @@
 namespace TaskManagerTrayAppDotNET.UI.Tray;
 
-internal delegate double MarqueeSamplePlacementFunction(
-    int currentSampleIndex,
-    int numSamplesToDisplay);
+/// <summary>Maps a sample's time fraction across the tray graph window, 0 oldest and 1 newest, to its horizontal position.</summary>
+internal delegate double MarqueeSamplePlacementFunction(double timeFraction);
 
 /// <summary>Builds recency-weighted horizontal sample positions for the tray graph.</summary>
 internal static class TaskManagerTrayGraphSampler
 {
-    private const double EndpointTolerance = 0.000000001;
-
-    /// <summary>Places samples with the default normalized quadratic polynomial.</summary>
-    internal static double DefaultSamplePlacement(
-        int currentSampleIndex,
-        int numSamplesToDisplay)
+    /// <summary>Places samples with the default quadratic, which gives the newest samples the most width.</summary>
+    internal static double DefaultSamplePlacement(double timeFraction)
     {
-        if (numSamplesToDisplay <= 0)
-            throw new ArgumentOutOfRangeException(nameof(numSamplesToDisplay));
-        if ((uint)currentSampleIndex >= (uint)numSamplesToDisplay)
-            throw new ArgumentOutOfRangeException(nameof(currentSampleIndex));
-        if (numSamplesToDisplay == 1) return 1.0;
-
-        double normalizedIndex = currentSampleIndex / (double)(numSamplesToDisplay - 1);
-        return normalizedIndex * normalizedIndex;
+        double clampedFraction = Math.Clamp(timeFraction, min: 0, max: 1);
+        return clampedFraction * clampedFraction;
     }
 
-    /// <summary>Evaluates a caller-specified placement function for every displayed sample.</summary>
+    /// <summary>Evaluates a caller-specified placement function for every displayed sample's time fraction.</summary>
     internal static double[] CreateSamplePositions(
-        int numSamplesToDisplay,
+        ReadOnlySpan<double> timeFractions,
         MarqueeSamplePlacementFunction? placementFunction = null)
     {
-        if (numSamplesToDisplay <= 0)
-            throw new ArgumentOutOfRangeException(nameof(numSamplesToDisplay));
-
         MarqueeSamplePlacementFunction effectivePlacementFunction =
             placementFunction ?? DefaultSamplePlacement;
-        double[] samplePositions = new double[numSamplesToDisplay];
-        for (int currentSampleIndex = 0;
-             currentSampleIndex < numSamplesToDisplay;
-             currentSampleIndex++)
+        double[] samplePositions = new double[timeFractions.Length];
+        for (int sampleIndex = 0; sampleIndex < timeFractions.Length; sampleIndex++)
         {
-            double samplePosition = effectivePlacementFunction(
-                currentSampleIndex,
-                numSamplesToDisplay);
+            double samplePosition = effectivePlacementFunction(timeFractions[sampleIndex]);
             if (!double.IsFinite(samplePosition) || samplePosition is < 0 or > 1)
             {
                 throw new InvalidOperationException(
                     "The marquee sample placement function must return a normalized value from 0 to 1.");
             }
 
-            if (currentSampleIndex > 0
-                && samplePosition <= samplePositions[currentSampleIndex - 1])
+            if (sampleIndex > 0 && samplePosition < samplePositions[sampleIndex - 1])
             {
                 throw new InvalidOperationException(
-                    "The marquee sample placement function must return strictly increasing positions.");
+                    "The marquee sample placement function must not move a newer sample left of an older one.");
             }
 
-            samplePositions[currentSampleIndex] = samplePosition;
+            samplePositions[sampleIndex] = samplePosition;
         }
 
-        if (numSamplesToDisplay == 1) return samplePositions;
-        if (Math.Abs(samplePositions[0]) > EndpointTolerance
-            || Math.Abs(samplePositions[^1] - 1.0) > EndpointTolerance)
-        {
-            throw new InvalidOperationException(
-                "The marquee sample placement function must place the oldest sample at 0 and newest sample at 1.");
-        }
-
-        samplePositions[0] = 0;
-        samplePositions[^1] = 1;
         return samplePositions;
     }
 }

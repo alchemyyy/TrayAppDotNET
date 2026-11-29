@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -27,6 +28,8 @@ internal static class TaskManagerAvaloniaRunner
 
 internal sealed class TaskManagerAvaloniaApp : Application
 {
+    private static readonly TimeSpan PerformanceHistorySaveTimeout = TimeSpan.FromSeconds(2);
+
     private TrayAppDotNETAppHost<AppSettings, AppTheme>? _host;
     private AppSettings? _settings;
     private AppTheme? _theme;
@@ -75,6 +78,7 @@ internal sealed class TaskManagerAvaloniaApp : Application
             settings.ShowMemoryModuleSerialNumbers,
             _snapshotService);
         _trayIconRenderer = new TaskManagerTrayIcon();
+        RestorePerformanceHistory(settings, _performanceSnapshotService, _trayIconRenderer);
         CreateTaskManagerWindow();
         _windowsTaskManagerHotkeyOverride = new WindowsTaskManagerHotkeyOverride(
             () => Dispatcher.UIThread.Post(ShowTaskManagerFromShortcut),
@@ -231,8 +235,8 @@ internal sealed class TaskManagerAvaloniaApp : Application
     {
         if (_snapshotService == null || _trayIconRenderer == null) return;
 
-        SystemPerformanceSample sample = _snapshotService.GetLatestSystemPerformanceSample();
-        _trayIconRenderer.AddSample(sample);
+        TimedSystemPerformanceSample timedSample = _snapshotService.GetLatestTimedSystemPerformanceSample();
+        _trayIconRenderer.AddSample(timedSample.Timestamp, timedSample.Sample);
         RefreshTrayIcon();
     }
 
@@ -354,6 +358,8 @@ internal sealed class TaskManagerAvaloniaApp : Application
 
         try
         {
+            // The file write overlaps the rest of shutdown and is awaited, bounded, before the log flush
+            Task performanceHistorySave = SavePerformanceHistory();
             Safe.Dispose(_windowsTaskManagerHotkeyOverride);
             _windowsTaskManagerHotkeyOverride = null;
             Safe.Dispose(_taskManagerActivationServer);
@@ -419,12 +425,56 @@ internal sealed class TaskManagerAvaloniaApp : Application
                 AppServices.Theme = null;
             }
 
+            if (!performanceHistorySave.Wait(PerformanceHistorySaveTimeout))
+                TADNLog.Log("Performance history was not saved within the shutdown timeout.");
             TADNLog.Flush();
         }
         catch (Exception exception)
         {
             TADNLog.Log($"TaskManagerAvaloniaApp.ShutdownServices: {exception}");
         }
+    }
+
+    /// <summary>Seeds the performance archive and tray graph with the previous session's still-relevant samples.</summary>
+    private static void RestorePerformanceHistory(
+        AppSettings settings,
+        PerformanceSnapshotService service,
+        TaskManagerTrayIcon trayIcon)
+    {
+        string path = PerformanceHistoryFile.GetDefaultPath();
+        if (!settings.KeepPerformanceHistoryAcrossRestarts)
+        {
+            PerformanceHistoryFile.Delete(path);
+            return;
+        }
+
+        PerformanceHistoryFileContents contents = PerformanceHistoryFile.LoadAndDelete(
+            path,
+            PerformanceHistoryClock.Capture(),
+            TimeSpan.FromMinutes(settings.PerformanceHistoryLengthMinutes),
+            TimeSpan.FromSeconds(TaskManagerTrayIcon.HistorySeconds));
+        service.RestoreSnapshots(contents.Snapshots);
+        for (int sampleIndex = 0; sampleIndex < contents.TraySamples.Count; sampleIndex++)
+        {
+            TimedSystemPerformanceSample traySample = contents.TraySamples[sampleIndex];
+            trayIcon.AddSample(traySample.Timestamp, traySample.Sample);
+        }
+    }
+
+    /// <summary>Starts writing the last history window of Performance and tray graph samples on a worker thread.</summary>
+    private Task SavePerformanceHistory()
+    {
+        if (_settings is not { KeepPerformanceHistoryAcrossRestarts: true } settings
+            || _performanceSnapshotService == null)
+            return Task.CompletedTask;
+
+        return PerformanceHistoryFile.SaveAsync(
+            PerformanceHistoryFile.GetDefaultPath(),
+            new PerformanceHistoryFileContents(
+                _performanceSnapshotService.GetSnapshotHistory(),
+                _trayIconRenderer?.GetSamples() ?? []),
+            PerformanceHistoryClock.Capture(),
+            TimeSpan.FromMinutes(settings.PerformanceHistoryLengthMinutes));
     }
 
     private void ExitApplication() => _host?.Exit();

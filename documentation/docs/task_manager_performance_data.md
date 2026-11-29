@@ -26,6 +26,19 @@ pipeline](https://github.com/alchemyyy/TrayAppDotNET/blob/main/TaskManagerTrayAp
   60 minutes and defaults to 1 minute. The maximum retained sample count is
   `history length / sample interval`; time still advances through unavailable
   samples so gaps do not stretch old data across the graph.
+- At exit, the graph values of the snapshots inside the history length and the
+  tray graph's samples are written to `performance-history.bin` in the app
+  data folder on a worker thread that shutdown waits on for at most two
+  seconds. At launch, samples whose wall-clock capture time is still inside
+  their graph's window (the history length, or the tray graph's 15 seconds)
+  are re-anchored to the monotonic clock by age and seeded back, and the file
+  is deleted. Only expiring graph values are stored; running maxima and device
+  metadata come from the first live sample. Turning off **Keep graph history
+  across restarts** stops the save, and a launch with it off deletes any saved
+  file.
+- Graphs join neighboring samples only while they are at most
+  `max(5 s, 2 × sample interval)` apart; a longer stretch without samples is
+  drawn as a gap.
 
 [Sampling implementation](https://github.com/alchemyyy/TrayAppDotNET/blob/main/TaskManagerTrayAppDotNET/src/Services/PerformanceSnapshotService.cs)
 [Snapshot contract](https://github.com/alchemyyy/TrayAppDotNET/blob/main/TaskManagerTrayAppDotNET/src/Models/PerformanceSnapshot.cs)

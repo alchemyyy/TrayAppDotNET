@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace TaskManagerTrayAppDotNET.Models;
 
 /// <summary>Defines normalized Performance sampling and history-retention bounds.</summary>
@@ -18,6 +20,9 @@ internal static class PerformanceSamplingSettings
     /// <summary>The most samples one history may hold, whatever the length and interval.</summary>
     public const int MaximumHistorySampleCount = 36_000;
 
+    /// <summary>The shortest stretch without samples that a graph draws as a gap instead of a joining line.</summary>
+    public const int MinimumGraphGapMilliseconds = 5_000;
+
     private const int MillisecondsPerMinute = 60_000;
 
     /// <summary>Clamps a requested history length to the supported minute range.</summary>
@@ -27,6 +32,19 @@ internal static class PerformanceSamplingSettings
     /// <summary>Clamps a requested sampling interval to the supported millisecond range.</summary>
     public static int NormalizeSampleIntervalMilliseconds(int value) =>
         Math.Clamp(value, MinimumSampleIntervalMilliseconds, MaximumSampleIntervalMilliseconds);
+
+    /// <summary>
+    /// Calculates how far apart two samples may be and still be joined by a line; farther apart, the graph shows a gap.
+    /// It is <see cref="MinimumGraphGapMilliseconds"/>, or two sample intervals when that is longer, so slow sampling
+    /// still draws a continuous trace.
+    /// </summary>
+    public static long CalculateGraphGapThresholdTicks(int sampleIntervalMilliseconds)
+    {
+        long thresholdMilliseconds = Math.Max(
+            MinimumGraphGapMilliseconds,
+            2L * NormalizeSampleIntervalMilliseconds(sampleIntervalMilliseconds));
+        return Stopwatch.Frequency * thresholdMilliseconds / 1_000;
+    }
 
     /// <summary>
     /// Calculates the bounded number of samples retained by one history: one per interval across the window, one from

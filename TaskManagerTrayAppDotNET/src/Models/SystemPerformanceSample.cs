@@ -19,3 +19,6 @@ internal readonly record struct SystemPerformanceSample(
             _ => CPUAveragePercent
         };
 }
+
+/// <summary>One tray-graph sample and the monotonic <see cref="System.Diagnostics.Stopwatch"/> time it was taken.</summary>
+internal readonly record struct TimedSystemPerformanceSample(long Timestamp, SystemPerformanceSample Sample);

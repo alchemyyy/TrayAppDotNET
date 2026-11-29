@@ -1,16 +1,34 @@
+using System.Diagnostics;
 using SkiaSharp;
+using TaskManagerTrayAppDotNET.Services;
 
 namespace TaskManagerTrayAppDotNET.UI.Tray;
 
+/// <param name="TimeFractions">
+/// Each value's place in the graph window, 0 at its start and 1 at the newest sample; the sample kept from before the
+/// window is negative.
+/// </param>
+/// <param name="GapFraction">The largest time-fraction step still joined by a line; a longer one shows a gap.</param>
 internal sealed record TaskManagerTrayIconRenderInput(
     TrayGraphStyle Style,
     TrayGraphDataSource DataSource,
     double[] Values,
+    double[] TimeFractions,
+    double GapFraction,
     double[]? CPUHighestCoreValues = null);
 
 internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIconRenderInput>
 {
-    public const int HistoryCapacity = 16;
+    /// <summary>The span the tray graph shows; samples older than this expire.</summary>
+    public const int HistorySeconds = 15;
+
+    /// <summary>Room for one sample a second across the window, the edge sample, and early refreshes.</summary>
+    public const int HistoryCapacity = 32;
+
+    public static readonly long HistoryWindowTicks = Stopwatch.Frequency * HistorySeconds;
+
+    private static readonly long GapThresholdTicks = PerformanceSamplingSettings.CalculateGraphGapThresholdTicks(
+        ProcessSnapshotService.RefreshIntervalMilliseconds);
 
     // AXAML hot-reload exception: Tray icon rendering runs on the background render queue and
     // cannot safely read mutable Avalonia resource dictionaries. Keep these values aligned with
@@ -43,7 +61,7 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
     private static readonly SKColor TopAndLeftBorderColor = new(red: 100, green: 100, blue: 100);
     private static readonly SKColor RightAndBottomBorderColor = new(red: 185, green: 185, blue: 185);
 
-    private readonly SystemPerformanceSample[] _history = new SystemPerformanceSample[HistoryCapacity];
+    private readonly TimedSystemPerformanceSample[] _history = new TimedSystemPerformanceSample[HistoryCapacity];
     private int _historyStart;
     private int _historyCount;
 
@@ -51,19 +69,40 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
     public TrayGraphDataSource DataSource { get; set; }
     public bool ShowCPUHighestCoreTrace { get; set; }
 
-    /// <summary>Adds one sample to the fixed-size chronological history.</summary>
-    public void AddSample(SystemPerformanceSample sample)
+    /// <summary>
+    /// Adds one sample and expires those older than <see cref="HistorySeconds"/>, keeping the newest one from before
+    /// the window so the trace reaches the graph's left edge. A sample no newer than the latest is ignored.
+    /// </summary>
+    public void AddSample(long timestamp, SystemPerformanceSample sample)
     {
-        if (_historyCount < _history.Length)
+        if (_historyCount > 0 && timestamp <= _history[PhysicalIndex(_historyCount - 1)].Timestamp) return;
+
+        if (_historyCount == _history.Length)
         {
-            int insertIndex = (_historyStart + _historyCount) % _history.Length;
-            _history[insertIndex] = sample;
-            _historyCount++;
-            return;
+            _historyStart = (_historyStart + 1) % _history.Length;
+            _historyCount--;
         }
 
-        _history[_historyStart] = sample;
-        _historyStart = (_historyStart + 1) % _history.Length;
+        _history[PhysicalIndex(_historyCount)] = new TimedSystemPerformanceSample(timestamp, sample);
+        _historyCount++;
+
+        long cutoffTimestamp = timestamp - HistoryWindowTicks;
+        while (_historyCount > 1
+               && _history[_historyStart].Timestamp < cutoffTimestamp
+               && _history[PhysicalIndex(1)].Timestamp <= cutoffTimestamp)
+        {
+            _historyStart = (_historyStart + 1) % _history.Length;
+            _historyCount--;
+        }
+    }
+
+    /// <summary>Returns the retained samples, oldest first.</summary>
+    public TimedSystemPerformanceSample[] GetSamples()
+    {
+        TimedSystemPerformanceSample[] samples = new TimedSystemPerformanceSample[_historyCount];
+        for (int sampleIndex = 0; sampleIndex < _historyCount; sampleIndex++)
+            samples[sampleIndex] = _history[PhysicalIndex(sampleIndex)];
+        return samples;
     }
 
     /// <summary>Creates the render input of the current settings and history; every sample changes it.</summary>
@@ -78,27 +117,37 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
     {
         int valueCount = Math.Max(val1: 1, _historyCount);
         double[] values = new double[valueCount];
+        double[] timeFractions = new double[valueCount];
+        timeFractions[^1] = 1;
         bool includeCPUHighestCoreValues = showCPUHighestCoreTrace
                                            && style == TrayGraphStyle.Marquee
                                            && dataSource == TrayGraphDataSource.CPUAverage;
         double[]? cpuHighestCoreValues = includeCPUHighestCoreValues
             ? new double[valueCount]
             : null;
+        long windowStartTimestamp = _historyCount > 0
+            ? _history[PhysicalIndex(_historyCount - 1)].Timestamp - HistoryWindowTicks
+            : 0;
         for (int valueIndex = 0; valueIndex < _historyCount; valueIndex++)
         {
-            int historyIndex = (_historyStart + valueIndex) % _history.Length;
-            SystemPerformanceSample sample = _history[historyIndex];
-            values[valueIndex] = sample.Select(dataSource);
+            TimedSystemPerformanceSample timedSample = _history[PhysicalIndex(valueIndex)];
+            values[valueIndex] = timedSample.Sample.Select(dataSource);
+            timeFractions[valueIndex] =
+                (timedSample.Timestamp - windowStartTimestamp) / (double)HistoryWindowTicks;
             if (cpuHighestCoreValues != null)
-                cpuHighestCoreValues[valueIndex] = sample.CPUHighestCorePercent;
+                cpuHighestCoreValues[valueIndex] = timedSample.Sample.CPUHighestCorePercent;
         }
 
         return new TaskManagerTrayIconRenderInput(
             style,
             dataSource,
             values,
+            timeFractions,
+            GapThresholdTicks / (double)HistoryWindowTicks,
             cpuHighestCoreValues);
     }
+
+    private int PhysicalIndex(int chronologicalIndex) => (_historyStart + chronologicalIndex) % _history.Length;
 
     /// <summary>Renders a caller-owned native icon on the presenter's render thread.</summary>
     public NativeIcon RenderIcon(TaskManagerTrayIconRenderInput input, int iconSize)
@@ -182,6 +231,7 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
                 BuildMarqueeGraphPaths(
                     graphBounds,
                     input.Values,
+                    input,
                     underfillPath,
                     linePath);
                 break;
@@ -219,6 +269,7 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
         BuildMarqueeGraphPaths(
             graphBounds,
             cpuHighestCoreValues,
+            input,
             unusedUnderfillPath,
             linePath);
         using SKPaint linePaint = CreateGraphLinePaint(CPUHighestCoreGraphLineColor);
@@ -242,9 +293,14 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
         linePath.LineTo(graphBounds.Right, graphTop);
     }
 
+    /// <summary>
+    /// Builds the marquee trace on the time-based window, joining neighbors at most the gap fraction apart and leaving
+    /// a gap otherwise. A sample from before the window is cut to the window start along the line to the next one.
+    /// </summary>
     private static void BuildMarqueeGraphPaths(
         SKRect graphBounds,
         double[] values,
+        TaskManagerTrayIconRenderInput input,
         SKPath underfillPath,
         SKPath linePath)
     {
@@ -255,27 +311,54 @@ internal sealed class TaskManagerTrayIcon : ITrayIconRenderer<TaskManagerTrayIco
             return;
         }
 
-        double[] samplePositions = TaskManagerTrayGraphSampler.CreateSamplePositions(values.Length);
-        underfillPath.MoveTo(graphBounds.Left, graphBounds.Bottom);
-        for (int sampleIndex = 0; sampleIndex < values.Length; sampleIndex++)
+        double[] timeFractions = input.TimeFractions;
+        double[] placedFractions = (double[])timeFractions.Clone();
+        double firstValue = values[0];
+        if (placedFractions[0] < 0)
         {
-            float graphX = graphBounds.Left
-                           + (float)samplePositions[sampleIndex] * graphBounds.Width;
-            float graphY = PercentToY(graphBounds, values[sampleIndex]);
-            if (sampleIndex == 0)
-            {
-                underfillPath.LineTo(graphX, graphY);
-                linePath.MoveTo(graphX, graphY);
-                continue;
-            }
-
-            underfillPath.LineTo(graphX, graphY);
-            linePath.LineTo(graphX, graphY);
+            double nextFraction = timeFractions[1];
+            double clipFraction = nextFraction > 0 ? -timeFractions[0] / (nextFraction - timeFractions[0]) : 1;
+            firstValue = values[0] + (values[1] - values[0]) * clipFraction;
+            placedFractions[0] = 0;
         }
 
-        underfillPath.LineTo(graphBounds.Right, graphBounds.Bottom);
+        double[] samplePositions = TaskManagerTrayGraphSampler.CreateSamplePositions(placedFractions);
+        bool isFigureOpen = false;
+        SKPoint previousPoint = MarqueePoint(graphBounds, samplePositions[0], firstValue);
+        for (int sampleIndex = 1; sampleIndex < values.Length; sampleIndex++)
+        {
+            SKPoint currentPoint = MarqueePoint(graphBounds, samplePositions[sampleIndex], values[sampleIndex]);
+            if (timeFractions[sampleIndex] - timeFractions[sampleIndex - 1] <= input.GapFraction)
+            {
+                if (!isFigureOpen)
+                {
+                    underfillPath.MoveTo(previousPoint.X, graphBounds.Bottom);
+                    underfillPath.LineTo(previousPoint);
+                    linePath.MoveTo(previousPoint);
+                    isFigureOpen = true;
+                }
+
+                underfillPath.LineTo(currentPoint);
+                linePath.LineTo(currentPoint);
+            }
+            else if (isFigureOpen)
+            {
+                underfillPath.LineTo(previousPoint.X, graphBounds.Bottom);
+                underfillPath.Close();
+                isFigureOpen = false;
+            }
+
+            previousPoint = currentPoint;
+        }
+
+        if (!isFigureOpen) return;
+
+        underfillPath.LineTo(previousPoint.X, graphBounds.Bottom);
         underfillPath.Close();
     }
+
+    private static SKPoint MarqueePoint(SKRect graphBounds, double samplePosition, double value) =>
+        new(graphBounds.Left + (float)samplePosition * graphBounds.Width, PercentToY(graphBounds, value));
 
     private static void DrawGrid(SKCanvas canvas, SKRect graphBounds)
     {

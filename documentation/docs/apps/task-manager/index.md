@@ -24,7 +24,7 @@ A few things about the window itself:
 
 ## Tray Icon
 
-The tray icon is a small live graph, drawn in the style of the official Task Manager's icon. It updates once a second, whatever the Performance sampling interval is set to.
+The tray icon is a small live graph, drawn in the style of the official Task Manager's icon. It updates once a second, whatever the Performance sampling interval is set to, and shows the last 15 seconds, with the newest seconds drawn widest. Like the Performance graphs, it is kept across restarts while **Keep graph history across restarts** is on, and a pause longer than 5 seconds shows as a gap.
 
 Hovering it shows a four-line tooltip:
 
