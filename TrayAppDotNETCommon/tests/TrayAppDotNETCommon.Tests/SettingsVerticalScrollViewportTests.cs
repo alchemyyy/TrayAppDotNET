@@ -41,7 +41,7 @@ public sealed class SettingsVerticalScrollViewportTests
         Border contentHost = Assert.IsType<Border>(scrollViewer.Content);
         Assert.Same(content, contentHost.Child);
         Assert.Equal(new Thickness(3), contentHost.Padding);
-        SolidColorBrush backgroundBrush = Assert.IsType<SolidColorBrush>(contentHost.Background);
+        ISolidColorBrush backgroundBrush = Assert.IsAssignableFrom<ISolidColorBrush>(contentHost.Background);
         Assert.Equal(background, backgroundBrush.Color);
 
         SettingsScrollBar scrollBar = Assert.Single(viewport.Children.OfType<SettingsScrollBar>());

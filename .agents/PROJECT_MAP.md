@@ -194,13 +194,15 @@
   - `TrayAppDotNETCommon/src/UI/SettingsWindowCommon.cs` (shell, search, confirm overlay, palette from
     `CommonSettings`/`SettingsTheme`) and `SettingsWindowCommon.Sections.cs` (About with its installation section,
     General, Rendering, Appearance, context menu appearance and Hotkeys pages every app shares)
-  - `TrayAppDotNETCommon/src/UI/TrayAppDotNETMemoryRelease.cs`: `ReleaseIdleMemory`, after a settings window closes
-    or the app enters the background mode, compacts the GC heap (`src/Utils/ManagedHeap.cs`, shared with the
-    watcher) and trims the ANGLE Direct3D device's driver caches (`IDXGIDevice3::Trim`), which an idle app otherwise
-    keeps
+  - `TrayAppDotNETCommon/src/UI/TrayAppDotNETMemoryRelease.cs`: `ReleaseIdleMemory`, after a settings window closes,
+    compacts the GC heap (`src/Utils/ManagedHeap.cs`, shared with the watcher) and trims the ANGLE Direct3D device's
+    driver caches (`IDXGIDevice3::Trim`), which an idle app otherwise keeps; `ReleaseBackgroundMemory` trims the same
+    way but compacts only when a collection ran since the last compaction
   - `TrayAppDotNETCommon/src/UI/TrayAppDotNETBackgroundMode.cs`: installed for every app by
     `TrayAppDotNETAppHost.StartCommonServices`: while no app window is on screen, low memory priority, EcoQoS and a
-    delayed `ReleaseIdleMemory`; a window coming on screen restores the defaults
+    delayed `ReleaseBackgroundMemory`; a window coming on screen restores the defaults
+  - `TrayAppDotNETCommon/src/UI/TrayAppDotNETBrushes.cs`: one shared immutable brush per color, behind the flyout,
+    settings and app `Brush` helpers
   - `TrayAppDotNETCommon/src/Utils/MemoryTrace.cs`: with `TRAYAPPDOTNET_MEMORY_TRACE_SECONDS=<n>` set, every app logs
     its private working set, commit, GC heap and allocation every n seconds (the watcher passes the variable on)
   - `TrayAppDotNETCommon/src/UI/CommonBindings.cs`
@@ -398,12 +400,15 @@
     `TrayAppDotNETIsCommonProject`; vendored projects get none), shared package versions, app and test project
     defaults, the app's obj\ redirect
   - `TrayAppDotNET.Parent.targets`: app references (Common, generators, Avalonia, HotAvalonia), the app `Strings.resx`
-    API, test packages and the app reference of app-folder tests, `EmbedBuildInfo`, the GC heap limit (an app sets
-    `TrayAppDotNETGCHeapHardLimitBytes` to raise it), legal files, `PublishAfterBuild` with its prune lists (read by
-    `publish.py`), installer stamping, the generated app catalog, and the build-output unlock
-    (`tools/unlock_trayappdotnet_build_outputs.ps1`; a warning names a missing script)
+    API, test packages and the app reference of app-folder tests, `EmbedBuildInfo`, the GC heap limit and the 2 MiB
+    generation 0 budget (an app sets `TrayAppDotNETGCHeapHardLimitBytes` or `TrayAppDotNETGCGen0MaxBudgetBytes` to
+    raise them), legal files, `PublishAfterBuild` with its prune lists (read by `publish.py`), installer stamping, the
+    generated app catalog, and the build-output unlock (`tools/unlock_trayappdotnet_build_outputs.ps1`; a warning
+    names a missing script)
   - App csproj files keep only what is particular to the app (usings, extra packages and resources, Fan's vendored
     references, Task Manager's native kill helper)
+  - `<App>/src/app.manifest`, the same in every app but the assembly name: asInvoker, Windows 10/11, Common
+    Controls 6, long paths and the segment heap (`heapType`) as the process heap
 - SDK pin: `global.json` (.NET 11 SDK, `rollForward: latestFeature`); workflows install it with `actions/setup-dotnet`
 - App catalog, the one list of apps: `TrayAppDotNET.Apps.props` (MSBuild items). Building Common rewrites the
   generated `apps.json` at the repo root, which `publish.py`, the workflows, the version endpoint updater and
@@ -434,7 +439,10 @@
 ## Launch Model
 
 - Running an app with no arguments starts normal mode.
-- Normal mode uses the crash watcher process, then the watcher starts the monitored app process.
+- Normal mode uses the crash watcher process, then the watcher starts the monitored app process. The watcher runs
+  with its own GC settings (`CrashHandler.WatcherGcEnvironment`), gives the monitored app the original ones back and
+  limits its shared array pools to two partitions (`DOTNET_SYSTEM_BUFFERS_SHAREDARRAYPOOL_MAXPARTITIONCOUNT`, unless
+  the environment sets it); an app started without the watcher keeps one partition per processor.
 - The Run on startup shortcut passes `--autostart`; the watcher forwards it to the monitored process, where
   `TrayAppDotNETProgram.IsStartupLaunch` exposes it. Task Manager's Start minimized option only applies then.
 - The installer passes `--hidden` to the apps it launches; `TrayAppDotNETProgram.IsHiddenLaunch` exposes it and

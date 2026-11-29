@@ -90,7 +90,7 @@ public sealed class SettingsNavigationTests
             AssertNavigationGlyph(navigationItems[7], expectedGlyph: "\uE946");
 
             Border selectedIndicator = FindIndicator(navigationItems[0]);
-            SolidColorBrush indicatorBrush = Assert.IsType<SolidColorBrush>(selectedIndicator.Background);
+            ISolidColorBrush indicatorBrush = Assert.IsAssignableFrom<ISolidColorBrush>(selectedIndicator.Background);
             Assert.Equal(Color.Parse("#A6A5A1"), indicatorBrush.Color);
 
             window.SelectPage(BrightnessSettingsPage.Theme);

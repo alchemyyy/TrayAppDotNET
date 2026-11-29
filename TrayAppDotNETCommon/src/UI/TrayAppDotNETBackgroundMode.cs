@@ -12,8 +12,8 @@ namespace TrayAppDotNETCommon.UI;
 /// <item>its memory priority is low, so Windows trims its pages first when memory runs short;</item>
 /// <item>EcoQoS throttles its execution speed, so the samplers that keep running use the most efficient cores and
 /// clocks;</item>
-/// <item>a moment after it got there, <see cref="TrayAppDotNETMemoryRelease.ReleaseIdleMemory"/> compacts the GC heap
-/// and trims the render device's caches.</item>
+/// <item>a moment after it got there, <see cref="TrayAppDotNETMemoryRelease.ReleaseBackgroundMemory"/> trims the
+/// render device's caches and compacts the GC heap when it was collected since its last compaction.</item>
 /// </list>
 /// A window coming on screen restores the defaults at once. The working set is not forced out (EmptyWorkingSet):
 /// that only pages it out, and the next window would page it back in.
@@ -94,7 +94,7 @@ public static class TrayAppDotNETBackgroundMode
     private static void OnReleaseTimerTick(object? sender, EventArgs e)
     {
         _releaseTimer?.Stop();
-        if (IsInBackground) TrayAppDotNETMemoryRelease.ReleaseIdleMemory();
+        if (IsInBackground) TrayAppDotNETMemoryRelease.ReleaseBackgroundMemory();
     }
 
     private static void ApplyProcessHints(bool background)

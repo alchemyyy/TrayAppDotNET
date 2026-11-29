@@ -187,16 +187,21 @@
     <Using Include="TrayAppDotNETCommon.TestSupport" />
   </ItemGroup>
 
-  <!-- Every app runs with a hard GC heap limit. An app that needs more sets TrayAppDotNETGCHeapHardLimitBytes. -->
+  <!-- Every app runs with a hard GC heap limit and a 2 MiB generation 0 budget. The default budget follows the CPU
+       cache size (10 MiB on a desktop CPU), and an idle tray app keeps that much garbage committed until it allocates
+       enough to collect it; the smaller budget costs only more frequent, sub-millisecond gen0 collections. An app that
+       needs more sets TrayAppDotNETGCHeapHardLimitBytes or TrayAppDotNETGCGen0MaxBudgetBytes. -->
   <PropertyGroup Condition="'$(TrayAppDotNETIsAppProject)' == 'true'">
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <TrayAppDotNETGCHeapHardLimitBytes Condition="'$(TrayAppDotNETGCHeapHardLimitBytes)' == ''">104857600</TrayAppDotNETGCHeapHardLimitBytes>
+    <TrayAppDotNETGCGen0MaxBudgetBytes Condition="'$(TrayAppDotNETGCGen0MaxBudgetBytes)' == ''">2097152</TrayAppDotNETGCGen0MaxBudgetBytes>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(TrayAppDotNETIsAppProject)' == 'true'">
     <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="$(TrayAppDotNETGCHeapHardLimitBytes)" />
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="$(TrayAppDotNETGCGen0MaxBudgetBytes)" />
   </ItemGroup>
 
   <!-- App control maps instantiate templates from the common control map. The control map generator reads the

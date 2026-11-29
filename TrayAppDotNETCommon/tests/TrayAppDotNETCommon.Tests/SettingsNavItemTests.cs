@@ -55,7 +55,7 @@ public sealed class SettingsNavItemTests
         TextBlock label = Assert.Single(
             content.Children.OfType<TextBlock>(),
             static textBlock => textBlock.Text == "General");
-        SolidColorBrush indicatorBrush = Assert.IsType<SolidColorBrush>(indicator.Background);
+        ISolidColorBrush indicatorBrush = Assert.IsAssignableFrom<ISolidColorBrush>(indicator.Background);
 
         Assert.Equal(SettingsUILayout.Windows11NavItemPadding, surface.Padding);
         Assert.Equal(new Thickness(0), indicator.Margin);

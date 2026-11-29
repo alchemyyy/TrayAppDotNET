@@ -1005,7 +1005,7 @@ public sealed class BatteryFlyoutWindow : FlyoutWindowCommon
             Foreground = Brush(p.Foreground)
         };
 
-    private static SolidColorBrush Brush(Color color) => new(color);
+    private static IBrush Brush(Color color) => TrayAppDotNETBrushes.Solid(color);
 
     private static void SetForeground(TextBlock text, Color color)
     {

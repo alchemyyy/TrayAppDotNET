@@ -22,6 +22,11 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
         TrayAppDotNETWarmWindowDefaults.OffscreenPosition,
         TrayAppDotNETWarmWindowDefaults.OffscreenPosition);
 
+    // Avalonia's focus scopes remember their last focused element so activation can restore it, and forget it only
+    // when the element is removed while it holds focus. One remembered while focus was in another window kept its
+    // retired content generation reachable for as long as the flyout lived.
+    private static AvaloniaProperty? s_rememberedFocusProperty;
+
     private readonly UIResourceScope _windowResources;
     private readonly HashSet<FlyoutCompanionWindow> _companionWindows = [];
     private readonly HashSet<Window> _ownedDialogs = [];
@@ -486,6 +491,28 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
         }
 
         previous?.Dispose();
+        ForgetRetiredFocus();
+    }
+
+    /// <summary>Forgets the focus this window remembers once that element is out of every visual tree.</summary>
+    private void ForgetRetiredFocus()
+    {
+        AvaloniaProperty? property = s_rememberedFocusProperty ??= FindRememberedFocusProperty();
+        if (property != null && GetValue(property) is Visual remembered && TopLevel.GetTopLevel(remembered) == null)
+            ClearValue(property);
+    }
+
+    // FocusManager registers the attached property privately, so it is found through the public registry
+    private static AvaloniaProperty? FindRememberedFocusProperty()
+    {
+        foreach (AvaloniaProperty property in AvaloniaPropertyRegistry.Instance.GetRegisteredAttached(
+                     typeof(StyledElement)))
+        {
+            if (property.OwnerType == typeof(Avalonia.Input.FocusManager) && property.Name == "FocusedElement")
+                return property;
+        }
+
+        return null;
     }
 
     /// <summary>Detaches and retires the active content generation.</summary>
@@ -503,6 +530,8 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
         {
             generation.Dispose();
         }
+
+        ForgetRetiredFocus();
     }
 
     /// <summary>

@@ -371,6 +371,12 @@ pointer moves over another tooltip host, and UI Automation clients pin
 `AutomationNode` wrappers through refcounted handles. Exclude UIA-driven test
 runs when you attribute retention.
 
+Avalonia 12.2's focus scopes remember their last focused element (the window's
+private `FocusManager.FocusedElement` attached property) and forget it only when
+that element is removed while it holds focus. A flyout whose content was rebuilt
+after focus moved to another window kept the retired generation alive that way;
+`FlyoutWindowCommon` now forgets a remembered element that left the visual tree.
+
 ## Conclusion
 
 The lockup was not caused by CoreAudio blocking the UI thread. The dump proved

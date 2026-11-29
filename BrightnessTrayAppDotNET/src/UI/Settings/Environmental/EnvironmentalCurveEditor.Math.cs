@@ -4,6 +4,7 @@ using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using TrayAppDotNETCommon.Localization;
+using TrayAppDotNETCommon.UI;
 using TrayAppDotNETCommon.Visuals;
 
 namespace BrightnessTrayAppDotNET.UI.Settings.Environmental;
@@ -73,8 +74,7 @@ public sealed partial class EnvironmentalCurveEditor
         if (!_previewSweepRunning) InvalidateVisual();
     }
 
-    private static IBrush Brush(Color color) =>
-        color == Colors.Transparent ? Brushes.Transparent : new SolidColorBrush(color);
+    private static IBrush Brush(Color color) => TrayAppDotNETBrushes.Solid(color);
 
     private static Color WithOpacity(Color color, double opacity)
     {

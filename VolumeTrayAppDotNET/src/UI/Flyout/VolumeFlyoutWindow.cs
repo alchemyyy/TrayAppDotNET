@@ -56,6 +56,7 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
     private readonly string? _ownAppID;
     private readonly bool _hasRuntimeServices;
     private readonly HashSet<AudioDevice> _visibilityTrackedDevices = [];
+    private readonly HashSet<AudioAppGroup> _appStateChanges = [];
     private bool _isBluetoothRadioToggleInFlight;
     private FlyoutAxamlProperties? _layout;
     private VolumeFlyoutContentGeneration? _activeContent;
@@ -311,14 +312,10 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
                 _settings,
                 isLight);
 
-            bool isBluetoothRadioEnabled =
-                _bluetoothRadioController?.State == BluetoothRadioPowerState.On;
-            List<AudioDevice> devices = FlyoutDeviceOrdering.Build(
-                _audioManager.Devices,
-                _settings,
-                isBluetoothRadioEnabled);
+            List<AudioDevice> devices = ResolveFlyoutDevices();
             Dictionary<AudioDevice, List<AudioAppGroup>> visibleGroupsByDevice =
                 ResolveVisibleGroupsByDevice(devices);
+            candidate.AppDrawerLayout = ResolveAppDrawerLayout(devices, visibleGroupsByDevice);
             StackPanel cellStack = ControlNames.Assign(new StackPanel { Spacing = 0 }, parentName: "DeviceCards");
             for (int index = 0; index < devices.Count; index++)
             {
@@ -693,6 +690,7 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
                 new ColumnDefinition(GridLength.Auto)
             }
         }.MapTo(ControlMap.Flyout.Devices.Device.AppDrawer.App.ID);
+        AddAppStateRefresh(group, () => grid.Opacity = ResolveAppOpacity(device, group));
 
         Control icon = BuildAppIcon(device, group, p, Layout.AppIconImageSize, Layout.AppIconGlyphSize,
             clickable: true);
@@ -714,10 +712,10 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
         Grid.SetColumn(slider, value: 1);
         grid.Children.Add(slider);
 
-        (Grid percentHost, TextBlock percent, TextBox percentEdit) = BuildPercentEditor(PercentText(sliderPercent), p);
+        (Grid percentHost, TextBlock percent) = BuildPercentLabel(PercentText(sliderPercent), p);
         percent.MapTo(ControlMap.Flyout.Devices.Device.AppDrawer.App.EditPercent);
-        percentEdit.MapTo(ControlMap.Flyout.Devices.Device.AppDrawer.App.PercentEditor);
-        WirePercentEditor(percent, percentEdit, slider, v =>
+        ControlMapNodeID editorNode = ControlMap.Flyout.Devices.Device.AppDrawer.App.PercentEditor;
+        WirePercentEditor(percentHost, percent, slider, p, editorNode, v =>
         {
             group.Volume = AppVolumeScale.LevelFromSliderPercent(v, isLogarithmic);
             _feedback?.PlayForApp(group, immediate: true);
@@ -758,10 +756,6 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
                 case nameof(AudioAppGroup.PeakValues):
                     slider.PeakValues = AppSliderPeaks(group.PeakValues, group.Volume, isLogarithmic);
                     break;
-                case nameof(AudioAppGroup.IsMuted) or nameof(AudioAppGroup.State)
-                    or nameof(AudioAppGroup.Icon):
-                    QueueRebuild();
-                    break;
             }
         }
 
@@ -791,6 +785,7 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
             Opacity = ResolveAppOpacity(device, group)
         };
         TrayAppDotNETToolTip.SetTip(cell, group.TooltipText);
+        AddAppStateRefresh(group, () => cell.Opacity = ResolveAppOpacity(device, group));
 
         Border hover = new()
         {
@@ -831,21 +826,11 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
                     if (e.InitialPressMouseButton != MouseButton.Left) return;
                     group.IsMuted = !group.IsMuted;
                     e.Handled = true;
-                    RebuildNow();
                 };
                 break;
         }
 
-        group.PropertyChanged += OnGroupChanged;
-        AddCleanup(() => group.PropertyChanged -= OnGroupChanged);
         return cell;
-
-        void OnGroupChanged(object? sender, PropertyChangedEventArgs e)
-        {
-            if (e.PropertyName is nameof(AudioAppGroup.IsMuted) or nameof(AudioAppGroup.Icon)
-                or nameof(AudioAppGroup.State))
-                QueueRebuild();
-        }
     }
 
     private Grid BuildAppIcon(
@@ -897,6 +882,7 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
         muteOverlay.IsVisible = group.IsMuted;
         muteOverlay.IsHitTestVisible = false;
         root.Children.Add(muteOverlay);
+        AddAppStateRefresh(group, () => muteOverlay.IsVisible = group.IsMuted);
 
         root.PointerEntered += (_, _) =>
         {
@@ -920,11 +906,7 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
 
         return root;
 
-        void ToggleGroupMute()
-        {
-            group.IsMuted = !group.IsMuted;
-            RebuildNow();
-        }
+        void ToggleGroupMute() => group.IsMuted = !group.IsMuted;
     }
 
     private Grid BuildDeviceRow(AudioDevice device, IReadOnlyList<AudioAppGroup> groups, FlyoutPalette p)
@@ -1090,10 +1072,9 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
         Grid.SetColumn(slider, value: 1);
         row.Children.Add(slider);
 
-        (Grid percentHost, TextBlock percent, TextBox percentEdit) = BuildPercentEditor(ScalarText(device.Volume), p);
+        (Grid percentHost, TextBlock percent) = BuildPercentLabel(ScalarText(device.Volume), p);
         percent.MapTo(ControlMap.Flyout.Devices.Device.EditPercent);
-        percentEdit.MapTo(ControlMap.Flyout.Devices.Device.PercentEditor);
-        WirePercentEditor(percent, percentEdit, slider, v =>
+        WirePercentEditor(percentHost, percent, slider, p, ControlMap.Flyout.Devices.Device.PercentEditor, v =>
         {
             device.Volume = (float)(v / 100.0);
             _feedback?.PlayForDevice(device, immediate: true);
@@ -1227,7 +1208,7 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
         _settings.SliderThumbOptions.FirstOrDefault(o => o.Name == _settings.SliderThumbGlyph)
         ?? SliderThumbGlyphOption.CreateDefaults()[0];
 
-    private (Grid Host, TextBlock Label, TextBox Editor) BuildPercentEditor(string text, FlyoutPalette p)
+    private (Grid Host, TextBlock Label) BuildPercentLabel(string text, FlyoutPalette p)
     {
         Grid host = new()
         {
@@ -1241,10 +1222,13 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
         label.TextAlignment = TextAlignment.Right;
         label.VerticalAlignment = VerticalAlignment.Center;
         label.Cursor = TrayAppDotNETCursors.IBeam;
+        host.Children.Add(label);
+        return (host, label);
+    }
 
-        TextBox editor = new()
+    private TextBox BuildPercentEditor(FlyoutPalette p) =>
+        new()
         {
-            IsVisible = false,
             MinWidth = Layout.SliderValueEditorMinWidth,
             FontSize = Layout.SliderValueFontSize,
             Background = Brush(p.Background),
@@ -1257,29 +1241,31 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
             TextAlignment = TextAlignment.Right
         };
 
-        host.Children.Add(label);
-        host.Children.Add(editor);
-        return (host, label, editor);
-    }
-
-    private void WirePercentEditor(TextBlock label, TextBox editor, FlyoutSlider slider,
-        Action<double> setPercent)
+    /// <summary>
+    /// Opens an editor over the percent label on a double-click or keyboard activation. The editor is built when it
+    /// first opens: every device and app has a percent label, and few of them are ever edited.
+    /// </summary>
+    private void WirePercentEditor(Grid host, TextBlock label, FlyoutSlider slider, FlyoutPalette p,
+        ControlMapNodeID editorNode, Action<double> setPercent)
     {
         VolumeFlyoutContentGeneration content = BuildingContent;
+        TextBox? editor = null;
         bool isOpen = false;
         label.PointerPressed += OnLabelPointerPressed;
-        editor.KeyDown += OnEditorKeyDown;
-        editor.LostFocus += OnEditorLostFocus;
 
         // Keyboard activation of the percent label opens the editor like a double-click
         label.MapActivation(_ => OpenEditor());
         content.Resources.Add(() =>
         {
             label.PointerPressed -= OnLabelPointerPressed;
-            editor.KeyDown -= OnEditorKeyDown;
-            editor.LostFocus -= OnEditorLostFocus;
-            editor.IsVisible = false;
-            editor.Text = null;
+            if (editor != null)
+            {
+                editor.KeyDown -= OnEditorKeyDown;
+                editor.LostFocus -= OnEditorLostFocus;
+                editor.IsVisible = false;
+                editor.Text = null;
+            }
+
             if (isOpen) content.ActivePercentEditors--;
             isOpen = false;
         });
@@ -1295,6 +1281,8 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
         {
             if (!slider.IsEnabled || !slider.IsVisible) return false;
 
+            editor ??= CreateEditor();
+
             // An open editor holds background rebuilds until it commits or cancels
             if (!isOpen) content.ActivePercentEditors++;
             isOpen = true;
@@ -1306,9 +1294,19 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
             return true;
         }
 
+        TextBox CreateEditor()
+        {
+            TextBox created = BuildPercentEditor(p).MapTo(editorNode);
+            ControlNames.Assign(created, host);
+            created.KeyDown += OnEditorKeyDown;
+            created.LostFocus += OnEditorLostFocus;
+            host.Children.Add(created);
+            return created;
+        }
+
         void CloseEditor()
         {
-            editor.IsVisible = false;
+            editor?.IsVisible = false;
             label.IsVisible = true;
             if (!isOpen) return;
 
@@ -1333,13 +1331,13 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
 
         void OnEditorLostFocus(object? sender, RoutedEventArgs e)
         {
-            if (!editor.IsVisible) return;
+            if (editor?.IsVisible != true) return;
             Commit();
         }
 
         void Commit()
         {
-            string text = editor.Text ?? string.Empty;
+            string text = editor?.Text ?? string.Empty;
             CloseEditor();
             ApplyPercentText(text, slider, setPercent);
         }
@@ -2477,6 +2475,12 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
         }
     }
 
+    private List<AudioDevice> ResolveFlyoutDevices() =>
+        FlyoutDeviceOrdering.Build(
+            _audioManager.Devices,
+            _settings,
+            _bluetoothRadioController?.State == BluetoothRadioPowerState.On);
+
     private Dictionary<AudioDevice, List<AudioAppGroup>> ResolveVisibleGroupsByDevice(
         IReadOnlyList<AudioDevice> devices)
     {
@@ -2563,10 +2567,90 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
 
         void OnGroupChanged(object? sender, PropertyChangedEventArgs e)
         {
-            string propertyName = e.PropertyName ?? string.Empty;
-            if (propertyName is nameof(AudioAppGroup.State) or nameof(AudioAppGroup.Icon)
-                or nameof(AudioAppGroup.DisplayName) or nameof(AudioAppGroup.IsMuted))
+            switch (e.PropertyName)
+            {
+                case nameof(AudioAppGroup.State) or nameof(AudioAppGroup.IsMuted):
+                    QueueAppStateRefresh(group);
+                    break;
+                case nameof(AudioAppGroup.Icon) or nameof(AudioAppGroup.DisplayName):
+                    QueueRebuild();
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Lists what a generation builds from the activity of the apps: the devices in order, the apps each drawer
+    /// shows and the capture app cells that carry the activity badge. While it stays the same, a mute or activity
+    /// change of an app only updates that app's controls.
+    /// </summary>
+    private List<AppDrawerSlot> ResolveAppDrawerLayout(
+        List<AudioDevice> devices,
+        Dictionary<AudioDevice, List<AudioAppGroup>> visibleGroupsByDevice)
+    {
+        List<AppDrawerSlot> layout = [];
+        foreach (AudioDevice device in devices)
+        {
+            layout.Add(new AppDrawerSlot(device, Group: null, HasActivityBadge: false));
+            bool showsActivityBadges = UsesGridDrawer(device)
+                                       && _settings.CaptureActivityIndicator == CaptureActivityIndicator.ActiveGlyph;
+            foreach (AudioAppGroup group in visibleGroupsByDevice[device])
+            {
+                layout.Add(new AppDrawerSlot(
+                    device,
+                    group,
+                    showsActivityBadges && group.State == AudioSessionState.Active));
+            }
+        }
+
+        return layout;
+    }
+
+    /// <summary>Registers how the generation being built shows the current mute and activity state of an app.</summary>
+    private void AddAppStateRefresh(AudioAppGroup group, Action refresh)
+    {
+        Dictionary<AudioAppGroup, Action> refreshers = BuildingContent.AppStateRefreshers;
+        refreshers[group] = refreshers.TryGetValue(group, out Action? registered) ? registered + refresh : refresh;
+    }
+
+    /// <summary>
+    /// Follows a mute or activity change of an app: while the layout the active generation was built from still holds
+    /// (<see cref="ResolveAppDrawerLayout"/>), the app's controls update in place, and otherwise the flyout rebuilds.
+    /// Session changes arrive in bursts, so one refresh follows all changes queued before it runs.
+    /// </summary>
+    private void QueueAppStateRefresh(AudioAppGroup group)
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => QueueAppStateRefresh(group));
+            return;
+        }
+
+        if (!_appStateChanges.Add(group) || _appStateChanges.Count > 1) return;
+        Dispatcher.UIThread.Post(() => RunUIAction(RefreshAppStates));
+    }
+
+    private void RefreshAppStates()
+    {
+        try
+        {
+            if (IsWindowClosed || _activeContent is not { AppDrawerLayout: { } builtLayout } content) return;
+
+            List<AudioDevice> devices = ResolveFlyoutDevices();
+            if (!builtLayout.SequenceEqual(ResolveAppDrawerLayout(devices, ResolveVisibleGroupsByDevice(devices))))
+            {
                 QueueRebuild();
+                return;
+            }
+
+            foreach (AudioAppGroup group in _appStateChanges)
+            {
+                if (content.AppStateRefreshers.TryGetValue(group, out Action? refresh)) refresh();
+            }
+        }
+        finally
+        {
+            _appStateChanges.Clear();
         }
     }
 
@@ -2832,10 +2916,10 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
         glyph.LineHeight = Math.Ceiling(glyph.FontSize + lineHeightPadding);
     }
 
-    private static SolidColorBrush Brush(Color color, double opacity = 1.0)
+    private static IBrush Brush(Color color, double opacity = 1.0)
     {
         byte alpha = (byte)Math.Clamp((int)Math.Round(color.A * opacity), min: 0, max: 255);
-        return new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B));
+        return TrayAppDotNETBrushes.Solid(Color.FromArgb(alpha, color.R, color.G, color.B));
     }
 
     private static string L(string key) => LocalizationManager.Instance[key];
@@ -2849,6 +2933,7 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
         _buildingContent = null;
         buildingContent?.Resources.Dispose();
         _activeContent = null;
+        _appStateChanges.Clear();
     }
 
     /// <summary>
@@ -2863,6 +2948,8 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
         public readonly ActiveInteractionSlot<UIResourceScope> DeviceNameEditInteraction = new();
         public int ActivePercentEditors;
         public bool DeviceOrderingRebuildPending;
+        public List<AppDrawerSlot>? AppDrawerLayout;
+        public readonly Dictionary<AudioAppGroup, Action> AppStateRefreshers = [];
         public int HoveredDeviceStateButtonCount;
         public int ActiveVolumeSliderDragCount;
         private bool _disposed;
@@ -2879,6 +2966,8 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
             UndockButtonController = null;
             DeviceOrderingRebuildPending = false;
             HoveredDeviceStateButtonCount = 0;
+            AppDrawerLayout = null;
+            AppStateRefreshers.Clear();
         }
     }
 
@@ -2926,6 +3015,9 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
             Clear();
         }
     }
+
+    /// <summary>A device, or one app its drawer shows, in the order a generation built them.</summary>
+    private readonly record struct AppDrawerSlot(AudioDevice Device, AudioAppGroup? Group, bool HasActivityBadge);
 
     private readonly record struct FlyoutPalette(
         Color Background,

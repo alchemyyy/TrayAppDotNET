@@ -105,7 +105,7 @@ public sealed class DisplayIdentifierOverlayWindow : Window
         base.OnClosed(e);
     }
 
-    private static SolidColorBrush Brush(Color color) => new(color);
+    private static IBrush Brush(Color color) => TrayAppDotNETBrushes.Solid(color);
 
     private static Color WithOpacity(Color color, double opacity)
     {

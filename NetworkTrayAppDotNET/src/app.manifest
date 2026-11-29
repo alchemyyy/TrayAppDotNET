@@ -27,6 +27,9 @@
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
       <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+      <!-- Windows 10 2004 and later keep the process heap (native allocations of Skia, ANGLE, HarfBuzz and the
+           drivers) in the segment heap, which needs less memory for them than the NT heap -->
+      <heapType xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">SegmentHeap</heapType>
     </windowsSettings>
   </application>
 </assembly>

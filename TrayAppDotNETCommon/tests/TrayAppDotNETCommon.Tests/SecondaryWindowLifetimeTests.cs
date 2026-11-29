@@ -199,7 +199,7 @@ public sealed class SecondaryWindowLifetimeTests
         owner.UpdateLayout();
 
         Assert.Same(originalContent, overlayHost.Children[0]);
-        SolidColorBrush brush = Assert.IsType<SolidColorBrush>(backdrop.Background);
+        ISolidColorBrush brush = Assert.IsAssignableFrom<ISolidColorBrush>(backdrop.Background);
         Assert.Equal(backdropColor, brush.Color);
         Assert.Equal(originalContent.Bounds.Size, backdrop.Bounds.Size);
         Assert.Equal(ownerCornerRadius, backdrop.CornerRadius);
@@ -666,6 +666,29 @@ public sealed class SecondaryWindowLifetimeTests
         }
     });
 
+    [Fact]
+    public void ReplacedFlyoutContentIsNotKeptByFocusTheFlyoutRemembers() => AvaloniaTestHost.Run(() =>
+    {
+        ContentSwappingFlyout flyout = new();
+        Window other = new() { Content = new Button { Content = "Other" } };
+        try
+        {
+            flyout.Show();
+            other.Show();
+            WeakReference retiredButtonReference = ReplaceContentFocusedBeforeFocusLeft(flyout, other);
+
+            // Jobs the content changes queued still reference the retired content until they run
+            Dispatcher.UIThread.RunJobs();
+            Collect();
+            Assert.False(retiredButtonReference.IsAlive);
+        }
+        finally
+        {
+            other.Close();
+            flyout.Close();
+        }
+    });
+
     [Theory]
     [InlineData(true, false, false, true, true)]
     [InlineData(true, true, false, true, false)]
@@ -756,6 +779,20 @@ public sealed class SecondaryWindowLifetimeTests
         return (window, slotReference);
     }
 
+    // Focus leaves for another window, as when the user switches apps, so the flyout only remembers its button; the
+    // next rebuild then replaces the content that holds it
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ReplaceContentFocusedBeforeFocusLeft(ContentSwappingFlyout flyout, Window other)
+    {
+        Button button = new() { Content = "Retired" };
+        flyout.Publish(button);
+        Assert.True(button.Focus());
+        Assert.True(Assert.IsType<Button>(other.Content).Focus());
+
+        flyout.Publish(new Border());
+        return new WeakReference(button);
+    }
+
     private static void Collect()
     {
         for (int pass = 0; pass < 3; pass++)
@@ -807,6 +844,20 @@ public sealed class SecondaryWindowLifetimeTests
         public int HideCount { get; private set; }
 
         protected override void OnHiding() => HideCount++;
+
+        protected override void RebuildContent()
+        {
+        }
+    }
+
+    private sealed class ContentSwappingFlyout : FlyoutWindowCommon
+    {
+        public ContentSwappingFlyout()
+            : base(FlyoutCloseID) =>
+            this.MapTo(FlyoutSurfaceID);
+
+        public void Publish(Control root) =>
+            CommitContentGeneration(new UIContentGeneration(nameof(ContentSwappingFlyout), root));
 
         protected override void RebuildContent()
         {

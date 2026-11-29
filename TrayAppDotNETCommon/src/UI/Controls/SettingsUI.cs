@@ -3538,8 +3538,7 @@ public static class TrayAppDotNETSettingsUI
 
     public static double CloseGlyphFontSize => SettingsUILayout.CloseGlyphFontSize;
 
-    public static IBrush Brush(Color color) =>
-        color == Colors.Transparent ? Brushes.Transparent : new SolidColorBrush(color);
+    public static IBrush Brush(Color color) => TrayAppDotNETBrushes.Solid(color);
 
     public static IBrush Brush(SettingsPaletteColor color) => color.Brush;
 

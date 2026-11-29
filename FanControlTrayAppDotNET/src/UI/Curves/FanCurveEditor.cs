@@ -798,8 +798,7 @@ public sealed class FanCurveEditor : Control, IDisposable
         text.Draw(context, new Point(rect.X + 6.0, rect.Y + 2.0));
     }
 
-    private static IBrush Brush(Color color) =>
-        color == Colors.Transparent ? Brushes.Transparent : new SolidColorBrush(color);
+    private static IBrush Brush(Color color) => TrayAppDotNETBrushes.Solid(color);
 
     private static Color WithOpacity(Color color, double opacity)
     {

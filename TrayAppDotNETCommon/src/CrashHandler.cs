@@ -66,6 +66,14 @@ public static class CrashHandler
         new(key: "DOTNET_GCRetainVM", value: "0")
     ];
 
+    // The shared array pools keep up to 32 arrays of each size in one partition per logical processor, and a UI
+    // thread migrating between processors returns the text buffers of a retired flyout or page to all of them. Two
+    // partitions bound that for the few threads of an app; a value already in the environment wins.
+    private static readonly KeyValuePair<string, string>[] MonitoredRuntimeEnvironment =
+    [
+        new(key: "DOTNET_SYSTEM_BUFFERS_SHAREDARRAYPOOL_MAXPARTITIONCOUNT", value: "2")
+    ];
+
     private static CrashHandlerOptions? _options;
 
     public static void Configure(CrashHandlerOptions options) =>
@@ -329,6 +337,9 @@ public static class CrashHandler
         ];
         foreach (string helperKey in helperKeys)
             environment.Remove(helperKey);
+
+        foreach ((string key, string value) in MonitoredRuntimeEnvironment)
+            environment.TryAdd(key, value);
 
         StringBuilder block = new();
         foreach ((string key, string value) in environment)

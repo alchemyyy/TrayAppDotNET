@@ -42,11 +42,10 @@ public readonly record struct FlyoutControlPalette(
 
 public static class TrayAppDotNETFlyoutUI
 {
-    public static IBrush Brush(Color color) =>
-        color == Colors.Transparent ? Brushes.Transparent : new SolidColorBrush(color);
+    public static IBrush Brush(Color color) => TrayAppDotNETBrushes.Solid(color);
 
     public static IBrush Brush(Color color, double opacity) =>
-        new SolidColorBrush(Color.FromArgb(
+        TrayAppDotNETBrushes.Solid(Color.FromArgb(
             (byte)Math.Round(color.A * Math.Clamp(opacity, min: 0, max: 1)),
             color.R,
             color.G,
