@@ -21,7 +21,4 @@ public abstract class TimeConstants : CommonTimeConstants
 
     // Network polling
     public const int NetworkPollIntervalMs = 3_000;
-
-    // Without a change, the forced collection that releases C#/WinRT connection-profile wrappers runs at most this often
-    public const int NetworkProjectionReleaseIntervalMs = 5 * 60 * 1_000;
 }

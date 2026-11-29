@@ -1,4 +1,5 @@
 using Windows.Networking.Connectivity;
+using NetworkTrayAppDotNET.Interop;
 using NetworkTrayAppDotNET.Models;
 
 namespace NetworkTrayAppDotNET.Services;
@@ -19,7 +20,6 @@ public sealed class NetworkMonitor : IDisposable
     private int _refreshPending;
     private int _disposed;
     private int _initialized;
-    private long _lastProjectionReleaseTick;
 
     public event Action<NetworkIconState>? NetworkStateChanged;
 
@@ -86,58 +86,58 @@ public sealed class NetworkMonitor : IDisposable
         if (Volatile.Read(ref _disposed) != 0) return;
 
         NetworkIconState previousState = CurrentState;
-        bool changed;
-
         try
         {
             NetworkSnapshot snapshot = BuildSnapshot(_wifiAdapters);
-            changed = UpdateState(snapshot.State, snapshot.Connections, previousState);
+            UpdateState(snapshot.State, snapshot.Connections, previousState);
         }
         catch (Exception ex)
         {
             TADNLog.Log($"NetworkMonitor.RefreshState: {ex.Message}");
-            changed = UpdateState(NetworkIconState.NoNetwork, [], previousState);
-        }
-
-        // Profiles churn when something changed; otherwise the wrappers only need releasing now and then
-        long now = Environment.TickCount64;
-        if (changed || now - _lastProjectionReleaseTick >= TimeConstants.NetworkProjectionReleaseIntervalMs)
-        {
-            _lastProjectionReleaseTick = now;
-            ReleaseWinRTProjectionReferencesAfterRefresh();
+            UpdateState(NetworkIconState.NoNetwork, [], previousState);
         }
     }
 
     private static NetworkSnapshot BuildSnapshot(WifiAdapterMonitor wifiAdapters)
     {
         List<(string Name, bool IsWifi, bool HasInternet)> connections = [];
-        ConnectionProfile? profile = NetworkInformation.GetInternetConnectionProfile();
-        if (profile == null)
+        NetworkConnectivityLevel connectivity;
+        byte? signalBars;
+        using (NetworkInformationABI.ConnectionProfileHandle profile =
+               NetworkInformationABI.GetInternetConnectionProfile())
         {
-            NetworkIconState adapterState = wifiAdapters.ReadActivity() switch
+            if (profile.IsNull)
             {
-                WifiAdapterActivity.Connecting => NetworkIconState.WifiConnecting,
-                WifiAdapterActivity.Disconnected => NetworkIconState.WifiDisconnected,
-                _ => NetworkIconState.NoNetwork
-            };
-            return new NetworkSnapshot(adapterState, connections);
+                NetworkIconState adapterState = wifiAdapters.ReadActivity() switch
+                {
+                    WifiAdapterActivity.Connecting => NetworkIconState.WifiConnecting,
+                    WifiAdapterActivity.Disconnected => NetworkIconState.WifiDisconnected,
+                    _ => NetworkIconState.NoNetwork
+                };
+                return new NetworkSnapshot(adapterState, connections);
+            }
+
+            connectivity = profile.GetNetworkConnectivityLevel();
+
+            // GetSignalBars returns 0-5 for Wi-Fi, null for non-Wi-Fi such as Ethernet
+            signalBars = profile.GetSignalBars();
         }
 
-        NetworkConnectivityLevel connectivity = profile.GetNetworkConnectivityLevel();
-
-        // GetSignalBars returns 0-5 for Wi-Fi, null for non-Wi-Fi such as Ethernet
-        byte? signalBars = profile.GetSignalBars();
-
         // Build per-connection list for tooltip display
-        foreach (ConnectionProfile? connectionProfile in NetworkInformation.GetConnectionProfiles())
+        using (NetworkInformationABI.ConnectionProfileListHandle profiles =
+               NetworkInformationABI.GetConnectionProfiles())
         {
-            NetworkConnectivityLevel level = connectionProfile.GetNetworkConnectivityLevel();
-            if (level == NetworkConnectivityLevel.None) continue;
+            for (uint i = 0, count = profiles.Count; i < count; i++)
+            {
+                using NetworkInformationABI.ConnectionProfileHandle connectionProfile = profiles.GetAt(i);
+                NetworkConnectivityLevel level = connectionProfile.GetNetworkConnectivityLevel();
+                if (level == NetworkConnectivityLevel.None) continue;
 
-            string name = connectionProfile.ProfileName?.Trim() ?? "Unknown";
-            bool isWifi = connectionProfile.GetSignalBars() != null;
-            bool hasInternet = level == NetworkConnectivityLevel.InternetAccess;
-            connections.Add((name, isWifi, hasInternet));
+                string name = connectionProfile.ProfileName.Trim();
+                bool isWifi = connectionProfile.GetSignalBars() != null;
+                bool hasInternet = level == NetworkConnectivityLevel.InternetAccess;
+                connections.Add((name, isWifi, hasInternet));
+            }
         }
 
         if (signalBars != null)
@@ -172,29 +172,13 @@ public sealed class NetworkMonitor : IDisposable
         return new NetworkSnapshot(ethernetState, connections);
     }
 
-    /// <summary>
-    /// Forces C#/WinRT projection wrappers to release native COM references. Runs on the refreshing pool thread, after
-    /// a change or at most every <see cref="TimeConstants.NetworkProjectionReleaseIntervalMs"/>.
-    /// </summary>
-    private static void ReleaseWinRTProjectionReferencesAfterRefresh()
-    {
-        // ConnectionProfile and the profile list returned by GetConnectionProfiles do not implement
-        // IDisposable. Long-run dumps showed ConnectionProfileServer and CAgileReferenceMarshaled buildup
-        // after repeated refreshes, which only a full collection releases.
-        // TODO network: replace this hot path with lower-level APIs that expose explicit native ownership.
-        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
-        GC.WaitForPendingFinalizers();
-        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
-    }
-
-    private bool UpdateState(NetworkIconState state, List<(string Name, bool IsWifi, bool HasInternet)> connections,
+    private void UpdateState(NetworkIconState state, List<(string Name, bool IsWifi, bool HasInternet)> connections,
         NetworkIconState previous)
     {
         bool changed = state != previous || !connections.SequenceEqual(AllConnections);
         CurrentState = state;
         AllConnections = connections;
         if (changed) NetworkStateChanged?.Invoke(state);
-        return changed;
     }
 
     // WLAN AutoConfig raises notifications on its own callback thread, which must not run a refresh
