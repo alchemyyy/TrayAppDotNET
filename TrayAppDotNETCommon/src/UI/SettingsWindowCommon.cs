@@ -2179,7 +2179,7 @@ public abstract partial class SettingsWindowCommon<TPageKey> : Window
         _confirmCancel = null;
         _confirmPreviousFocus = null;
         _windowResources.Dispose();
-        TrayAppDotNETMemoryRelease.ReleaseAfterWindowClose();
+        TrayAppDotNETMemoryRelease.ReleaseIdleMemory();
     }
 
     private void UpdateSidebarLayout() => UpdateSidebarLayout(ResolveWindowWidth());

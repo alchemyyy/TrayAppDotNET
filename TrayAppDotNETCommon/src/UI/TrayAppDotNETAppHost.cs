@@ -352,14 +352,17 @@ public sealed class TrayAppDotNETAppHost<TSettings, TTheme> : ITrayAppDotNETAppE
     }
 
     /// <summary>
-    /// Starts the shared services once the app's own are up: the crash-watcher monitor, the update check service
-    /// and its notifications, and the exit request listener.
+    /// Starts the shared services once the app's own are up: the background mode (<see
+    /// cref="TrayAppDotNETBackgroundMode"/>), the crash-watcher monitor, the update check service and its
+    /// notifications, and the exit request listener.
     /// </summary>
     public void StartCommonServices(TrayAppDotNETAppHostStartOptions startOptions)
     {
         ArgumentNullException.ThrowIfNull(startOptions);
         ArgumentNullException.ThrowIfNull(startOptions.ShutdownApp);
         _startOptions = startOptions;
+        MemoryTrace.StartIfRequested();
+        TrayAppDotNETBackgroundMode.Install();
 
         try
         {

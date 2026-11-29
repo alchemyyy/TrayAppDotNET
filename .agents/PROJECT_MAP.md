@@ -194,9 +194,15 @@
   - `TrayAppDotNETCommon/src/UI/SettingsWindowCommon.cs` (shell, search, confirm overlay, palette from
     `CommonSettings`/`SettingsTheme`) and `SettingsWindowCommon.Sections.cs` (About with its installation section,
     General, Rendering, Appearance, context menu appearance and Hotkeys pages every app shares)
-  - `TrayAppDotNETCommon/src/UI/TrayAppDotNETMemoryRelease.cs`: after a settings window closes, compacts the GC heap
-    (`src/Utils/ManagedHeap.cs`, shared with the watcher) and trims the ANGLE Direct3D device's driver caches
-    (`IDXGIDevice3::Trim`), which an idle app otherwise keeps
+  - `TrayAppDotNETCommon/src/UI/TrayAppDotNETMemoryRelease.cs`: `ReleaseIdleMemory`, after a settings window closes
+    or the app enters the background mode, compacts the GC heap (`src/Utils/ManagedHeap.cs`, shared with the
+    watcher) and trims the ANGLE Direct3D device's driver caches (`IDXGIDevice3::Trim`), which an idle app otherwise
+    keeps
+  - `TrayAppDotNETCommon/src/UI/TrayAppDotNETBackgroundMode.cs`: installed for every app by
+    `TrayAppDotNETAppHost.StartCommonServices`: while no app window is on screen, low memory priority, EcoQoS and a
+    delayed `ReleaseIdleMemory`; a window coming on screen restores the defaults
+  - `TrayAppDotNETCommon/src/Utils/MemoryTrace.cs`: with `TRAYAPPDOTNET_MEMORY_TRACE_SECONDS=<n>` set, every app logs
+    its private working set, commit, GC heap and allocation every n seconds (the watcher passes the variable on)
   - `TrayAppDotNETCommon/src/UI/CommonBindings.cs`
   - `TrayAppDotNETCommon/src/UI/Settings` (`TrayAppDotNETHotkeysSection.cs` is the hotkey editor,
     `TrayAppDotNETInstallationSection.cs` the About page's install cards)

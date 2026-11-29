@@ -9,10 +9,10 @@ using TrayAppDotNETCommon.Utils;
 namespace TrayAppDotNETCommon.UI;
 
 /// <summary>
-/// Gives back the memory a closed window leaves in an idle tray app. Its visual tree stays on the GC heap until the
-/// app allocates enough to trigger a full collection, and the graphics driver keeps caching the Direct3D allocations
-/// its frames rendered with until the device renders again. Brightness kept about 110 MB of the two after its
-/// settings window closed.
+/// Gives back the memory a closed or hidden window leaves in an idle tray app. Its visual tree stays on the GC heap
+/// until the app allocates enough to trigger a full collection, and the graphics driver keeps caching the Direct3D
+/// allocations its frames rendered with until the device renders again. Brightness kept about 110 MB of the two after
+/// its settings window closed.
 /// </summary>
 public static class TrayAppDotNETMemoryRelease
 {
@@ -38,10 +38,12 @@ public static class TrayAppDotNETMemoryRelease
     }
 
     /// <summary>
-    /// Compacts the GC heap and trims the render device once the render thread has disposed the closed window's render
-    /// target. Call on the UI thread after the window closed; closes that arrive while a release runs share it.
+    /// Compacts the GC heap and trims the render device once the render thread has processed the last composition
+    /// batch (a closed window's render target is disposed with it). Call on the UI thread after a window closed or the
+    /// app went to the background (<see cref="TrayAppDotNETBackgroundMode"/>); calls that arrive while a release runs
+    /// share it.
     /// </summary>
-    public static void ReleaseAfterWindowClose()
+    public static void ReleaseIdleMemory()
     {
         if (Interlocked.Exchange(ref _releaseScheduled, value: 1) != 0) return;
 
