@@ -39,9 +39,11 @@ public sealed class PerformanceMetricHistoryTests
     [Fact]
     public void ExactLookupSupportsWrappedStorage()
     {
-        PerformanceMetricHistory history = new(historyLengthMinutes: 1, sampleIntervalMilliseconds: 30_000);
+        // One minute at one-minute intervals holds three samples: the window's one and its two edge samples
+        PerformanceMetricHistory history = new(historyLengthMinutes: 1, sampleIntervalMilliseconds: 60_000);
         history.Add(timestamp: 100, value: 10);
         history.Add(timestamp: 200, value: 20);
+        history.Add(timestamp: 250, value: 25);
         history.Add(timestamp: 300, value: 30);
 
         Assert.False(history.TryGetExact(timestamp: 100, out double _));
@@ -52,15 +54,28 @@ public sealed class PerformanceMetricHistoryTests
     }
 
     [Fact]
-    public void AdvancingDropsSamplesOutsideConfiguredWindow()
+    public void AdvancingKeepsOnlyTheNewestSampleBeforeTheWindow()
     {
         PerformanceMetricHistory history = new(historyLengthMinutes: 1, sampleIntervalMilliseconds: 1_000);
         history.Add(timestamp: 1, value: 10);
+        history.Add(Stopwatch.Frequency * 2, value: 15);
         history.Add(Stopwatch.Frequency * 30, value: 20);
 
-        history.AdvanceTo(Stopwatch.Frequency * 61);
+        history.AdvanceTo(Stopwatch.Frequency * 62 + 1);
 
-        Assert.Equal(expected: 1, history.Count);
-        Assert.Equal(expected: 20, history.GetChronological(0));
+        Assert.Equal(expected: 2, history.Count);
+        Assert.Equal(expected: 15, history.GetChronological(0));
+        Assert.Equal(expected: 20, history.GetChronological(1));
+    }
+
+    [Fact]
+    public void AdvancingPastTheLastSampleDropsIt()
+    {
+        PerformanceMetricHistory history = new(historyLengthMinutes: 1, sampleIntervalMilliseconds: 1_000);
+        history.Add(Stopwatch.Frequency * 30, value: 20);
+
+        history.AdvanceTo(Stopwatch.Frequency * 91);
+
+        Assert.Equal(expected: 0, history.Count);
     }
 }

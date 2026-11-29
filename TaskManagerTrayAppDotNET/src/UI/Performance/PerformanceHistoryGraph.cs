@@ -361,12 +361,9 @@ internal sealed class PerformanceHistoryGraph : Control
 
         double windowStartTimestamp = history.CurrentTimestamp
                                       - (double)history.WindowDurationTicks;
-        Point previousPoint = PointForSample(
-            history,
-            sampleIndex: 0,
-            width,
-            height,
-            windowStartTimestamp);
+        Point previousPoint = PerformanceGraphRendering.ClipToLeftEdge(
+            PointForSample(history, sampleIndex: 0, width, height, windowStartTimestamp),
+            PointForSample(history, sampleIndex: 1, width, height, windowStartTimestamp));
         for (int sampleIndex = 1; sampleIndex < sampleCount; sampleIndex++)
         {
             Point currentPoint = PointForSample(
@@ -393,12 +390,9 @@ internal sealed class PerformanceHistoryGraph : Control
 
         double windowStartTimestamp = history.CurrentTimestamp
                                       - (double)history.WindowDurationTicks;
-        Point firstPoint = PointForSample(
-            history,
-            sampleIndex: 0,
-            width,
-            height,
-            windowStartTimestamp);
+        Point firstPoint = PerformanceGraphRendering.ClipToLeftEdge(
+            PointForSample(history, sampleIndex: 0, width, height, windowStartTimestamp),
+            PointForSample(history, sampleIndex: 1, width, height, windowStartTimestamp));
         Point lastPoint = firstPoint;
         StreamGeometry geometry = new();
         using (StreamGeometryContext geometryContext = geometry.Open())
@@ -423,7 +417,10 @@ internal sealed class PerformanceHistoryGraph : Control
         context.DrawGeometry(brush, pen: null, geometry);
     }
 
-    /// <summary>Maps one history sample onto the graph's fixed-duration timeline.</summary>
+    /// <summary>
+    /// Maps one history sample onto the graph's fixed-duration timeline; the sample the history keeps from before the
+    /// window maps left of the graph for <see cref="PerformanceGraphRendering.ClipToLeftEdge"/>.
+    /// </summary>
     private static Point PointForSample(
         PerformanceHistory history,
         int sampleIndex,
@@ -435,7 +432,7 @@ internal sealed class PerformanceHistoryGraph : Control
         long timestamp = history.GetTimestampChronological(sampleIndex);
         double elapsedWindowFraction = (timestamp - windowStartTimestamp)
                                        / history.WindowDurationTicks;
-        double positionX = Math.Clamp(elapsedWindowFraction, min: 0, max: 1) * width;
+        double positionX = Math.Min(elapsedWindowFraction, val2: 1) * width;
         double positionY = height - value / 100.0 * height;
         return new Point(positionX, positionY);
     }

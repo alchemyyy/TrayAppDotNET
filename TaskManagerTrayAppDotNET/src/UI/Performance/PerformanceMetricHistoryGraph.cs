@@ -353,13 +353,9 @@ internal sealed class PerformanceMetricHistoryGraph : Control
     {
         if (history.Count < 2 || durationTicks <= 0) return;
 
-        Point previousPoint = PointForSample(
-            history,
-            sampleIndex: 0,
-            width,
-            height,
-            windowStartTimestamp,
-            durationTicks);
+        Point previousPoint = PerformanceGraphRendering.ClipToLeftEdge(
+            PointForSample(history, sampleIndex: 0, width, height, windowStartTimestamp, durationTicks),
+            PointForSample(history, sampleIndex: 1, width, height, windowStartTimestamp, durationTicks));
         for (int sampleIndex = 1; sampleIndex < history.Count; sampleIndex++)
         {
             Point currentPoint = PointForSample(
@@ -386,13 +382,9 @@ internal sealed class PerformanceMetricHistoryGraph : Control
         int sampleCount = history.Count;
         if (sampleCount < 2 || durationTicks <= 0) return;
 
-        Point firstPoint = PointForSample(
-            history,
-            sampleIndex: 0,
-            width,
-            height,
-            windowStartTimestamp,
-            durationTicks);
+        Point firstPoint = PerformanceGraphRendering.ClipToLeftEdge(
+            PointForSample(history, sampleIndex: 0, width, height, windowStartTimestamp, durationTicks),
+            PointForSample(history, sampleIndex: 1, width, height, windowStartTimestamp, durationTicks));
         Point lastPoint = firstPoint;
         StreamGeometry geometry = new();
         using (StreamGeometryContext geometryContext = geometry.Open())
@@ -429,7 +421,7 @@ internal sealed class PerformanceMetricHistoryGraph : Control
         double value = history.GetChronological(sampleIndex);
         long timestamp = history.GetTimestampChronological(sampleIndex);
         double elapsedWindowFraction = (timestamp - windowStartTimestamp) / durationTicks;
-        double positionX = Math.Clamp(elapsedWindowFraction, min: 0, max: 1) * width;
+        double positionX = Math.Min(elapsedWindowFraction, val2: 1) * width;
         double positionY = height - Math.Clamp(value / _maximumValue, min: 0, max: 1) * height;
         return new Point(positionX, positionY);
     }

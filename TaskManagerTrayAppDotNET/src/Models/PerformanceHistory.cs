@@ -91,7 +91,11 @@ internal sealed class PerformanceHistory
         long cutoffTimestamp = timestamp >= _windowDurationTicks
             ? timestamp - _windowDurationTicks
             : long.MinValue;
-        while (Count > 0 && _samples[_oldestIndex].Timestamp < cutoffTimestamp)
+        // Keep the newest sample from before the window while a newer one follows it, so the graph can draw the trace
+        // from the window's start instead of from the first sample inside it
+        while (Count > 0
+               && _samples[_oldestIndex].Timestamp < cutoffTimestamp
+               && (Count == 1 || _samples[PhysicalIndex(1)].Timestamp <= cutoffTimestamp))
         {
             _oldestIndex = (_oldestIndex + 1) % _samples.Length;
             Count--;

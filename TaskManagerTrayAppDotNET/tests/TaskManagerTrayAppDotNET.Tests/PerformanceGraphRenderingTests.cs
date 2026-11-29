@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Media;
 using TaskManagerTrayAppDotNET.UI.Performance;
 using Xunit;
@@ -37,4 +38,16 @@ public sealed class PerformanceGraphRenderingTests
         Assert.Equal(lineColor.G, underfillColor.G);
         Assert.Equal(lineColor.B, underfillColor.B);
     }
+
+    [Fact]
+    public void TraceStartingBeforeTheGraphIsInterpolatedOntoItsLeftEdge() =>
+        Assert.Equal(
+            new Point(x: 0, y: 30),
+            PerformanceGraphRendering.ClipToLeftEdge(new Point(x: -10, y: 20), new Point(x: 30, y: 60)));
+
+    [Fact]
+    public void TraceStartingInsideTheGraphIsUnchanged() =>
+        Assert.Equal(
+            new Point(x: 5, y: 20),
+            PerformanceGraphRendering.ClipToLeftEdge(new Point(x: 5, y: 20), new Point(x: 30, y: 60)));
 }

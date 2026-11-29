@@ -101,7 +101,7 @@ public sealed class PerformanceHistoryTests
     }
 
     [Fact]
-    public void ConfiguredHistoryCapacityExactlyMatchesWindowDividedByInterval()
+    public void ConfiguredHistoryCapacityCoversTheWindowPlusItsEdgeSamples()
     {
         const int HistoryLengthMinutes = 5;
         const int SampleIntervalMilliseconds = 2_500;
@@ -110,7 +110,7 @@ public sealed class PerformanceHistoryTests
             SampleIntervalMilliseconds);
         PerformanceHistory history = new(HistoryLengthMinutes, SampleIntervalMilliseconds);
 
-        Assert.Equal(expected: 120, expectedCapacity);
+        Assert.Equal(expected: 122, expectedCapacity);
         Assert.Equal(expectedCapacity, history.Capacity);
         Assert.Equal(
             Stopwatch.Frequency * HistoryLengthMinutes * 60,
@@ -124,13 +124,29 @@ public sealed class PerformanceHistoryTests
         const int SampleIntervalMilliseconds = 15_000;
         PerformanceHistory history = new(HistoryLengthMinutes, SampleIntervalMilliseconds);
 
-        for (int sampleIndex = 0; sampleIndex < 5; sampleIndex++)
+        for (int sampleIndex = 0; sampleIndex < 7; sampleIndex++)
             history.Add(sampleIndex * Stopwatch.Frequency, sampleIndex);
 
-        Assert.Equal(expected: 4, history.Capacity);
-        Assert.Equal(expected: 4, history.Count);
+        Assert.Equal(expected: 6, history.Capacity);
+        Assert.Equal(expected: 6, history.Count);
         Assert.Equal(expected: 1, history.GetChronological(0));
-        Assert.Equal(expected: 4, history.GetChronological(3));
+        Assert.Equal(expected: 6, history.GetChronological(5));
+    }
+
+    [Fact]
+    public void HistoryKeepsTheNewestSampleBeforeTheWindowToAnchorTheTrace()
+    {
+        PerformanceHistory history = new();
+        long second = Stopwatch.Frequency;
+        history.Add(timestamp: 1 * second, value: 10);
+        history.Add(timestamp: 2 * second, value: 20);
+        history.Add(timestamp: 30 * second, value: 30);
+
+        history.AdvanceTo(62 * second + 1);
+
+        Assert.Equal(expected: 2, history.Count);
+        Assert.Equal(expected: 20, history.GetChronological(0));
+        Assert.Equal(expected: 30, history.GetChronological(1));
     }
 
     [Fact]

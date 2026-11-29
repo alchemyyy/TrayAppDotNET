@@ -3,7 +3,7 @@ namespace TaskManagerTrayAppDotNET.Models;
 /// <summary>Defines normalized Performance sampling and history-retention bounds.</summary>
 /// <remarks>
 /// Every history and the snapshot ring preallocate their full capacity, so the bounds keep the worst case small:
-/// the 250 ms floor at the 60 minute maximum is 14,400 samples, and <see cref="MaximumHistorySampleCount"/> caps any
+/// the 250 ms floor at the 60 minute maximum is 14,402 samples, and <see cref="MaximumHistorySampleCount"/> caps any
 /// combination. Stored settings below the floor load as the floor.
 /// </remarks>
 internal static class PerformanceSamplingSettings
@@ -28,7 +28,10 @@ internal static class PerformanceSamplingSettings
     public static int NormalizeSampleIntervalMilliseconds(int value) =>
         Math.Clamp(value, MinimumSampleIntervalMilliseconds, MaximumSampleIntervalMilliseconds);
 
-    /// <summary>Calculates the bounded number of samples retained by one history.</summary>
+    /// <summary>
+    /// Calculates the bounded number of samples retained by one history: one per interval across the window, one from
+    /// before the window so the trace reaches the graph's left edge, and one for samples arriving slightly early.
+    /// </summary>
     public static int CalculateMaximumHistoryCount(
         int historyLengthMinutes,
         int sampleIntervalMilliseconds)
@@ -38,7 +41,8 @@ internal static class PerformanceSamplingSettings
             sampleIntervalMilliseconds);
         int maximumHistoryCount = normalizedHistoryLength
                                   * MillisecondsPerMinute
-                                  / normalizedSampleInterval;
+                                  / normalizedSampleInterval
+                                  + 2;
         return Math.Clamp(maximumHistoryCount, min: 1, MaximumHistorySampleCount);
     }
 }

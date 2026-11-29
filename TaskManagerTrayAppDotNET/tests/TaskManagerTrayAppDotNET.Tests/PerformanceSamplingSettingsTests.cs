@@ -11,7 +11,7 @@ public sealed class PerformanceSamplingSettingsTests
         Assert.Equal(expected: 1, PerformanceSamplingSettings.DefaultHistoryLengthMinutes);
         Assert.Equal(expected: 1_000, PerformanceSamplingSettings.DefaultSampleIntervalMilliseconds);
         Assert.Equal(
-            expected: 60,
+            expected: 62,
             PerformanceSamplingSettings.CalculateMaximumHistoryCount(
                 PerformanceSamplingSettings.DefaultHistoryLengthMinutes,
                 PerformanceSamplingSettings.DefaultSampleIntervalMilliseconds));
@@ -43,13 +43,13 @@ public sealed class PerformanceSamplingSettingsTests
         Assert.Equal(expected, PerformanceSamplingSettings.NormalizeSampleIntervalMilliseconds(value));
 
     [Theory]
-    [InlineData(1, 1, 240)]
-    [InlineData(1, 700, 85)]
-    [InlineData(1, 60_000, 1)]
-    [InlineData(5, 1_000, 300)]
-    [InlineData(60, 1, 14_400)]
-    [InlineData(0, int.MaxValue, 1)]
-    public void MaximumHistoryCountUsesNormalizedIntegerDivision(
+    [InlineData(1, 1, 242)]
+    [InlineData(1, 700, 87)]
+    [InlineData(1, 60_000, 3)]
+    [InlineData(5, 1_000, 302)]
+    [InlineData(60, 1, 14_402)]
+    [InlineData(0, int.MaxValue, 3)]
+    public void MaximumHistoryCountCoversTheNormalizedWindowPlusTwoEdgeSamples(
         int historyLengthMinutes,
         int sampleIntervalMilliseconds,
         int expected)
