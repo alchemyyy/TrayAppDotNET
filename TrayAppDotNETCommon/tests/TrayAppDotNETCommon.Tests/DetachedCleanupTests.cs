@@ -72,7 +72,7 @@ public sealed class DetachedCleanupTests : IDisposable
         Assert.DoesNotContain("Jos", startInfo.Arguments, StringComparison.Ordinal);
         Assert.Equal(path, startInfo.Environment[DetachedCleanup.PathVariablePrefix + "0"]);
         Assert.Equal(Path.Combine(Environment.SystemDirectory, "cmd.exe"), startInfo.FileName);
-        Assert.Equal(Path.Combine(Environment.SystemDirectory, "timeout.exe"), startInfo.Environment[DetachedCleanup.TimeoutVariable]);
+        Assert.Equal(Path.Combine(Environment.SystemDirectory, "PING.EXE"), startInfo.Environment[DetachedCleanup.DelayVariable]);
     }
 
     public void Dispose() => _temp.Dispose();

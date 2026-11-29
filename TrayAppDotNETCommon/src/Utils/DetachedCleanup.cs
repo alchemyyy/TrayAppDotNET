@@ -35,8 +35,10 @@ public sealed class DetachedCleanupTarget(DetachedCleanupAction action, string p
 /// reads every path from an environment variable of the child process. Nothing a user can write is executed, so
 /// an elevated caller is safe, and any character Windows allows in a path, non-ASCII letters, <c>&amp;</c>,
 /// <c>%</c>, <c>^</c> or <c>!</c> included, reaches cmd unchanged (the environment block is UTF-16, an expanded
-/// variable is never expanded again, and every reference is quoted). <c>cmd.exe</c> and <c>timeout.exe</c> come
-/// from the system directory, never from the caller's <c>PATH</c> or <c>ComSpec</c>.
+/// variable is never expanded again, and every reference is quoted). <c>cmd.exe</c> and <c>PING.EXE</c> come
+/// from the system directory, never from the caller's <c>PATH</c> or <c>ComSpec</c>. The retry delay pings the
+/// loopback address because <c>timeout.exe</c> exits at once when its standard input is redirected, as it is under a
+/// service, a CI runner or any parent without a console.
 /// </para>
 /// </summary>
 public static class DetachedCleanup
@@ -45,7 +47,7 @@ public static class DetachedCleanup
     public const int DefaultRetryDelaySeconds = 1;
 
     internal const string PathVariablePrefix = "TADN_CLEANUP_PATH_";
-    internal const string TimeoutVariable = "TADN_CLEANUP_TIMEOUT";
+    internal const string DelayVariable = "TADN_CLEANUP_DELAY";
 
     /// <summary>
     /// Starts the cleanup and returns the started process ID, or null when it could not start (logged). Never throws
@@ -100,7 +102,7 @@ public static class DetachedCleanup
             // Never inside a folder being removed
             WorkingDirectory = systemDirectory
         };
-        startInfo.Environment[TimeoutVariable] = Path.Combine(systemDirectory, "timeout.exe");
+        startInfo.Environment[DelayVariable] = Path.Combine(systemDirectory, "PING.EXE");
         for (int index = 0; index < targets.Count; index++)
             startInfo.Environment[PathVariablePrefix + index.ToString(CultureInfo.InvariantCulture)] = targets[index].Path;
         return startInfo;
@@ -138,8 +140,9 @@ public static class DetachedCleanup
         // Without a path that must disappear, one pass is all there is to do
         int loopCount = anyRequired ? attempts : 1;
         string exitWhenDone = anyRequired ? "(" + exitCondition + "exit 0) & " : string.Empty;
-        string delay = "\"%" + TimeoutVariable + "%\" /t "
-                       + retryDelaySeconds.ToString(CultureInfo.InvariantCulture) + " /nobreak >nul 2>&1";
+        // n echo requests are sent one second apart, so n + 1 of them wait n seconds
+        string delay = "\"%" + DelayVariable + "%\" -n "
+                       + (retryDelaySeconds + 1).ToString(CultureInfo.InvariantCulture) + " 127.0.0.1 >nul 2>&1";
         // /d skips AutoRun commands, /e:on enables "for /l", /v:off keeps "!" literal whatever the registry says
         return "/d /q /e:on /v:off /c for /l %i in (1,1,"
                + loopCount.ToString(CultureInfo.InvariantCulture)
