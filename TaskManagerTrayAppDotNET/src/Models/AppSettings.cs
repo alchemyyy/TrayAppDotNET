@@ -48,15 +48,6 @@ public sealed class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>
     public const int GridRowHeightDefault = 19;
     public const int GridRowHeightMinimum = 14;
     public const int GridRowHeightMaximum = 64;
-    public const double LiveTotalFontSizeDefault = 13;
-    public const double LiveTotalFontSizeMinimum = 6;
-    public const double LiveTotalFontSizeMaximum = 24;
-    public const double LiveTotalHorizontalScaleDefault = 0.75;
-    public const double LiveTotalHorizontalScaleMinimum = 0.25;
-    public const double LiveTotalHorizontalScaleMaximum = 1;
-    public const double LiveTotalTextGapDefault = 4;
-    public const double LiveTotalTextGapMinimum = 0;
-    public const double LiveTotalTextGapMaximum = 32;
 
     private const double LegacyGridRowTextHeightMultiplier = 1.35;
 
@@ -280,41 +271,6 @@ public sealed class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>
         get;
         set => SetField(ref field, NormalizeGridRowSpacing(value));
     } = GridRowSpacingDefault;
-
-    /// <summary>Gets the font size of the live totals drawn in Processes column headers.</summary>
-    public double LiveTotalFontSize
-    {
-        get;
-        set => SetField(ref field, NormalizeLiveTotalFontSize(value));
-    } = LiveTotalFontSizeDefault;
-
-    /// <summary>Gets the font weight of the live totals drawn in Processes column headers.</summary>
-    public TaskManagerGridFontWeight LiveTotalFontWeight
-    {
-        get;
-        set => SetField(ref field, NormalizeGridFontWeight(value));
-    } = TaskManagerGridFontWeight.Normal;
-
-    /// <summary>Gets the horizontal scale that narrows live-total text; 1 draws it unscaled.</summary>
-    public double LiveTotalHorizontalScale
-    {
-        get;
-        set => SetField(ref field, NormalizeLiveTotalHorizontalScale(value));
-    } = LiveTotalHorizontalScaleDefault;
-
-    /// <summary>Gets the gap between a live total and its column name when both share one line.</summary>
-    public double LiveTotalTextGap
-    {
-        get;
-        set => SetField(ref field, NormalizeLiveTotalTextGap(value));
-    } = LiveTotalTextGapDefault;
-
-    /// <summary>Gets whether live totals take a header line above the column names, doubling its height.</summary>
-    public bool ShowLiveTotalsAboveColumnNames
-    {
-        get;
-        set => SetField(ref field, value);
-    }
 
     public int PerformanceHistoryLengthMinutes
     {
@@ -761,21 +717,6 @@ public sealed class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>
         double.IsFinite(value)
             ? Math.Clamp(value, GridRowSpacingMinimum, GridRowSpacingMaximum)
             : GridRowSpacingDefault;
-
-    internal static double NormalizeLiveTotalFontSize(double value) =>
-        double.IsFinite(value)
-            ? Math.Clamp(value, LiveTotalFontSizeMinimum, LiveTotalFontSizeMaximum)
-            : LiveTotalFontSizeDefault;
-
-    internal static double NormalizeLiveTotalHorizontalScale(double value) =>
-        double.IsFinite(value)
-            ? Math.Clamp(value, LiveTotalHorizontalScaleMinimum, LiveTotalHorizontalScaleMaximum)
-            : LiveTotalHorizontalScaleDefault;
-
-    internal static double NormalizeLiveTotalTextGap(double value) =>
-        double.IsFinite(value)
-            ? Math.Clamp(value, LiveTotalTextGapMinimum, LiveTotalTextGapMaximum)
-            : LiveTotalTextGapDefault;
 
     internal static TaskManagerGridFontWeight NormalizeGridFontWeight(TaskManagerGridFontWeight value) =>
         Enum.IsDefined(value) ? value : TaskManagerGridFontWeight.Normal;

@@ -587,17 +587,6 @@
                    Source="TaskManagerSettingsWindow.AddProcessZoomCards" />
             <Leaf ID="FontWeight" Kind="Select" Event="Callback"
                   Source="TaskManagerSettingsWindow.AddProcessZoomCards" />
-            <Leaf ID="ShowTotalsAboveColumnNames" Kind="Toggle" Event="Callback"
-                  Source="TaskManagerSettingsWindow.AddLiveTotalCards" />
-            <Scope ID="TotalFontSize" Template="ResettableNumberCard"
-                   Source="TaskManagerSettingsWindow.AddLiveTotalCards" />
-            <Leaf ID="TotalFontWeight" Kind="Select" Event="Callback"
-                  Source="TaskManagerSettingsWindow.AddLiveTotalCards" />
-            <Scope ID="TotalWidth" Template="ResettableNumberCard"
-                   Source="TaskManagerSettingsWindow.AddLiveTotalCards" />
-            <Scope ID="TotalTextGap" Template="ResettableNumberCard"
-                   Source="TaskManagerSettingsWindow.AddLiveTotalCards"
-                   Description="Gap before column name" />
             <Leaf ID="LiveColumnResizing" Kind="Toggle" Event="Callback"
                   Source="TaskManagerSettingsWindow.BuildProcessesPage" />
             <Leaf ID="LeftAlignSearchBar" Kind="Toggle" Event="Callback"

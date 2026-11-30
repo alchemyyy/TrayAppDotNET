@@ -86,7 +86,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     private const int SemanticSectionLayoutFlag = 1 << 9;
     private const int SemanticSectionHeaderLayoutFlag = 1 << 10;
     private const int ProcessGroupingLayoutFlag = 1 << 11;
-    private const int StackedHeaderLineCount = 2;
 
     private static readonly Typeface DefaultTableTypeface = new(TADNFontResolver.SegoeUIFamilyName);
     private static readonly CultureInfo TableCulture = CultureInfo.CurrentCulture;
@@ -99,8 +98,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     private readonly int[] _availableTableFontWeights;
     private readonly double _rowTextHeightScale;
     private Typeface _tableTypeface;
-    private readonly Typeface _liveTotalTypeface;
-    private readonly ProcessLiveTotalAppearance _liveTotalAppearance;
     private int _tableFontWeight;
     private readonly ProcessTableRenderLayer _selectionLayer;
     private readonly ProcessTableRenderLayer _staticRowsLayer;
@@ -192,6 +189,14 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     private ProcessColumnSetting[] _settingsByColumn;
     private readonly string?[] _liveTotalTextsByColumn =
         new string?[ProcessTableColumnCatalog.Definitions.Length];
+    private readonly TextLayout?[] _liveTotalLayoutsByColumn =
+        new TextLayout?[ProcessTableColumnCatalog.Definitions.Length];
+    private readonly double[] _liveTotalLayoutWidthsByColumn =
+        new double[ProcessTableColumnCatalog.Definitions.Length];
+    private Typeface _liveTotalTypeface;
+    private int _liveTotalFontWeight;
+    private double _liveTotalFontSize;
+    private int _presentationSourceRowCount;
     private ProcessTableColumn[] _columns;
     private HeaderTextLayouts[] _headerTexts = [];
     private int[] _visibleRowIndexes = [];
@@ -206,6 +211,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     private bool[] _treeStackHidden = [];
     private byte[] _treeVisited = [];
     private bool[] _filterIncludedRows = [];
+    private bool[] _filterMatchedRows = [];
     private byte[] _rowDepths = [];
     private bool[] _rowHasChildren = [];
     private SemanticProcessSectionRowKind[] _semanticSectionRowKinds = [];
@@ -281,7 +287,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         double gridFontSize,
         TaskManagerGridFontWeight gridFontWeight,
         double gridRowSpacing,
-        ProcessLiveTotalAppearance liveTotalAppearance,
         SettingsPalette palette,
         TaskManagerWindowResources resources,
         bool isLightTheme)
@@ -302,8 +307,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             DefaultTableTypeface.FontFamily);
         _tableFontWeight = CalculateTableFontWeight(gridFontSize);
         _tableTypeface = CreateTableTypeface(_tableFontWeight);
-        _liveTotalAppearance = NormalizeLiveTotalAppearance(liveTotalAppearance);
-        _liveTotalTypeface = CreateTableTypeface((int)_liveTotalAppearance.FontWeight);
         _columnSettings = ProcessColumnSettings.Normalize(columnSettings);
         _settingsByColumn = CreateColumnSettingsIndex(_columnSettings);
         _hasVisibleLiveTotals = ProcessColumnSettings.HasVisibleLiveTotals(_columnSettings);
@@ -312,7 +315,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         double gridRowHeight = CalculateRowHeight(gridFontSize, gridRowSpacing);
         _metrics = CreateTableMetrics(
             resources,
-            ResolveHeaderHeight(),
+            resources.AxamlProcessTable.HeaderHeight,
             gridFontSize,
             gridRowHeight,
             _rowTextHeightScale);
@@ -428,8 +431,14 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     private ProcessTableColumn[] DisplayColumns =>
         _isLiveColumnResizeActive ? _liveResizeColumns! : _columns;
 
-    /// <summary>Gets whether live totals take their own header line above the column names.</summary>
-    private bool StacksLiveTotals => _liveTotalAppearance.ShowAboveColumnNames && _hasVisibleLiveTotals;
+    /// <summary>
+    /// Gets whether the live totals row takes its own slot ahead of the process rows. With semantic sections the
+    /// row shares the first section's empty spacer row instead, so it does not move the section header.
+    /// </summary>
+    private bool ReservesLiveTotalsRow => _hasVisibleLiveTotals && !(_usesSemanticSections && _visibleRowCount > 0);
+
+    /// <summary>Gets the top of the first process row, below the header and any live totals row with its own slot.</summary>
+    private double RowsTop => _metrics.HeaderHeight + (ReservesLiveTotalsRow ? _metrics.RowHeight : 0);
 
     /// <summary>Gets the collapsed trees the view honors: the search's own set while a search is active.</summary>
     private HashSet<ProcessInstanceKey> ActiveCollapsedProcesses =>
@@ -438,7 +447,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     /// <summary>Returns the fixed retained visual stack rendered beneath the input canvas.</summary>
     public IReadOnlyList<Control> RenderLayers => _renderLayers;
 
-    /// <summary>Returns the column header height, doubled while live totals are stacked above the names.</summary>
+    /// <summary>Returns the column header height; live totals sit on a row beneath it.</summary>
     public double HeaderHeight => _metrics.HeaderHeight;
 
     /// <summary>Returns the effective row height derived from rendered text and spacing.</summary>
@@ -461,7 +470,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     }
 
     protected override int TaskManagerGridRowCount => _visibleRowCount;
-    protected override double TaskManagerGridHeaderHeight => _metrics.HeaderHeight;
+    protected override double TaskManagerGridHeaderHeight => RowsTop;
     protected override double TaskManagerGridRowHeight => _metrics.RowHeight;
     protected override double TaskManagerGridFontSize => _metrics.FontSize;
     protected override double TaskManagerGridDefaultViewportHeight => _visualMetrics.DefaultViewportHeight;
@@ -604,7 +613,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         SynchronizeRenderCacheMembership();
         RebuildVisibleRows();
         EnsureSelectedProcessesStillExist();
-        RefreshLiveTotalHeaders();
         InvalidateMeasure();
         RestoreViewportAnchor(viewportAnchor, followSectionChange);
         _pendingViewportAnchor = null;
@@ -621,6 +629,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             throw new InvalidOperationException("The copied process count does not match its snapshot.");
 
         RebuildSourceRowIndex();
+        _presentationSourceRowCount = sourceCount;
         ResetSemanticSectionPresentation();
         if (_processGroupingStyle != ProcessGroupingStyle.Semantic)
         {
@@ -1492,7 +1501,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         _sourceSnapshot.Reset();
         _snapshot.Reset();
         _snapshotVersion = -1;
-        ClearLiveTotalHeaders();
+        ClearLiveTotalTexts();
 
         ApplySamplingSchemaIfActive(schema);
         PublishWarmProcesses();
@@ -1529,6 +1538,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         _semanticParentByInstance.Clear();
         _semanticClassificationByInstance.Clear();
         ResetSemanticSectionPresentation();
+        _presentationSourceRowCount = 0;
         Array.Fill(_semanticSectionVisibleStarts, value: -1);
         _usesSemanticSections = false;
         _hasSemanticGroupRootLines = false;
@@ -1546,7 +1556,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             width,
             TaskManagerGridLayout.GetContentHeight(
                 _visibleRowCount,
-                _metrics.HeaderHeight,
+                RowsTop,
                 _metrics.RowHeight));
     }
 
@@ -1597,8 +1607,13 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
                 return;
             }
             case RenderLayerKind.Header:
-                DrawHeaderContent(context, ResolveStickyHeaderTop(ResolveViewport()));
+            {
+                Rect viewport = ResolveViewport();
+                double headerTop = ResolveStickyHeaderTop(viewport);
+                DrawHeaderContent(context, headerTop);
+                DrawLiveTotalsRow(context, viewport, headerTop);
                 return;
+            }
             case RenderLayerKind.HeaderInteraction:
             {
                 Rect viewport = ResolveViewport();
@@ -1648,7 +1663,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             int contextVisibleIndex = TaskManagerGridLayout.HitTestRow(
                 position.Y,
                 _visibleRowCount,
-                _metrics.HeaderHeight,
+                RowsTop,
                 _metrics.RowHeight);
             if (contextVisibleIndex >= 0)
             {
@@ -1721,7 +1736,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         int visibleIndex = TaskManagerGridLayout.HitTestRow(
             position.Y,
             _visibleRowCount,
-            _metrics.HeaderHeight,
+            RowsTop,
             _metrics.RowHeight);
         if (pointerPoint.Properties.IsLeftButtonPressed
             && TryHandleTreeRowClick(visibleIndex, eventArgs.KeyModifiers))
@@ -1820,7 +1835,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             BuildLogicalParentIndexes();
             SynchronizeRenderCacheMembership();
             EnsureSelectedProcessesStillExist();
-            RefreshLiveTotalHeaders();
         }
         RebuildVisibleRows();
         InvalidateMeasure();
@@ -2087,7 +2101,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         int visibleIndex = TaskManagerGridLayout.HitTestRow(
             position.Y,
             _visibleRowCount,
-            _metrics.HeaderHeight,
+            RowsTop,
             _metrics.RowHeight);
         if (visibleIndex < 0) return null;
 
@@ -2207,7 +2221,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         double nextRowHeight = CalculateRowHeight(nextFontSize, nextRowSpacing);
         ProcessTableMetrics nextMetrics = CreateTableMetrics(
             _resources,
-            ResolveHeaderHeight(),
+            _resources.AxamlProcessTable.HeaderHeight,
             nextFontSize,
             nextRowHeight,
             _rowTextHeightScale);
@@ -2397,7 +2411,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         TaskManagerGridLayout.GetVisibleRowRange(
             viewport,
             _visibleRowCount,
-            _metrics.HeaderHeight,
+            RowsTop,
             _metrics.RowHeight,
             out int firstRow,
             out int lastRowExclusive);
@@ -2415,7 +2429,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         if (row == null || !_renderCaches.TryGetValue(row.InstanceKey, out ProcessRowRenderCache? cache))
             return;
 
-        double top = _metrics.HeaderHeight + visibleIndex * _metrics.RowHeight;
+        double top = RowsTop + visibleIndex * _metrics.RowHeight;
         using (context.PushTransform(Matrix.CreateTranslation(xPosition: 0, top)))
         {
             if (_isLiveColumnResizeActive && _liveResizeColumns != null)
@@ -2431,7 +2445,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         TaskManagerGridLayout.GetVisibleRowRange(
             viewport,
             _visibleRowCount,
-            _metrics.HeaderHeight,
+            RowsTop,
             _metrics.RowHeight,
             out int firstRow,
             out int lastRowExclusive);
@@ -2441,7 +2455,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             ProcessStaticData? row = _snapshot.StaticRows[rowIndex];
             if (row == null) continue;
 
-            double top = _metrics.HeaderHeight + visibleIndex * _metrics.RowHeight;
+            double top = RowsTop + visibleIndex * _metrics.RowHeight;
             DrawProcessIcon(context, viewport, rowIndex, row, top);
         }
     }
@@ -2454,7 +2468,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         TaskManagerGridLayout.GetVisibleRowRange(
             viewport,
             _visibleRowCount,
-            _metrics.HeaderHeight,
+            RowsTop,
             _metrics.RowHeight,
             out int firstRow,
             out int lastRowExclusive);
@@ -2463,7 +2477,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             ProcessStaticData? row = _snapshot.StaticRows[_visibleRowIndexes[visibleIndex]];
             if (row == null || !_selectedProcesses.Contains(row.InstanceKey)) continue;
 
-            double top = _metrics.HeaderHeight + visibleIndex * _metrics.RowHeight;
+            double top = RowsTop + visibleIndex * _metrics.RowHeight;
             Rect bounds = new(x: 0, top, Bounds.Width, _metrics.RowHeight);
             context.FillRectangle(_selectionBackgroundBrush, bounds);
             DrawSelectionBorder(context, bounds);
@@ -2717,7 +2731,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             int rowIndex = _visibleRowIndexes[visibleIndex];
             ProcessStaticData? row = _snapshot.StaticRows[rowIndex];
             if (row == null) continue;
-            double rowTop = _metrics.HeaderHeight + visibleIndex * _metrics.RowHeight;
+            double rowTop = RowsTop + visibleIndex * _metrics.RowHeight;
             int treeLayoutKey = GetTreeLayoutKey(rowIndex);
             if (_copyPreviewMode == ProcessCopyPreviewMode.Row)
             {
@@ -2779,10 +2793,10 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
 
         return new ProcessViewportAnchor(
             selectedProcess,
-            _metrics.HeaderHeight + visibleIndex * _metrics.RowHeight,
+            RowsTop + visibleIndex * _metrics.RowHeight,
             TaskManagerGridLayout.GetContentHeight(
                 _visibleRowCount,
-                _metrics.HeaderHeight,
+                RowsTop,
                 _metrics.RowHeight),
             _semanticRowClassifications[_visibleRowIndexes[visibleIndex]]);
     }
@@ -2802,10 +2816,10 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         int visibleIndex = FindVisibleProcess(anchor.Process);
         if (visibleIndex < 0) return;
 
-        double nextRowTop = _metrics.HeaderHeight + visibleIndex * _metrics.RowHeight;
+        double nextRowTop = RowsTop + visibleIndex * _metrics.RowHeight;
         double nextContentHeight = TaskManagerGridLayout.GetContentHeight(
             _visibleRowCount,
-            _metrics.HeaderHeight,
+            RowsTop,
             _metrics.RowHeight);
         ProcessViewportAnchorAdjustment? adjustment = anchor.ResolveAdjustment(
             nextRowTop,
@@ -3162,11 +3176,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     {
         ProcessTableColumn[] columns = DisplayColumns;
         Rect viewport = ResolveViewport();
-        // Column names occupy the lower line while live totals are stacked above them
-        double titleLineHeight = StacksLiveTotals
-            ? _metrics.HeaderHeight / StackedHeaderLineCount
-            : _metrics.HeaderHeight;
-        double titleLineTop = top + _metrics.HeaderHeight - titleLineHeight;
         for (int columnIndex = 0; columnIndex < columns.Length; columnIndex++)
         {
             ProcessTableColumn column = columns[columnIndex];
@@ -3191,27 +3200,23 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             {
                 bool needsLiveResizeLayout = column.Alignment == ProcessTableColumnAlignment.Right
                                              && Math.Abs(column.Width - _columns[columnIndex].Width) >= 0.01;
-                using HeaderContentLayout? liveResizeText = needsLiveResizeLayout
-                    ? CreateHeaderText(column, headerTextWidth)
+                using TextLayout? liveResizeText = needsLiveResizeLayout
+                    ? CreateColumnTitleText(column, headerTextWidth)
                     : null;
-                HeaderContentLayout headerText = liveResizeText
-                                                 ?? _headerTexts[columnIndex].Get(
-                                                     isSortedColumn,
-                                                     useDescendingCaret);
+                TextLayout headerText = liveResizeText
+                                        ?? _headerTexts[columnIndex].Get(
+                                            isSortedColumn,
+                                            useDescendingCaret);
                 Rect headerClip = new(
                     textLeft,
                     top,
                     headerTextWidth,
                     _metrics.HeaderHeight);
                 using (context.PushClip(headerClip))
-                    headerText.Draw(context, textLeft, top, _metrics.HeaderHeight);
+                    headerText.Draw(context, new Point(textLeft, CenterInHeader(headerText, top)));
             }
 
-            if (caret != null)
-            {
-                double caretTop = titleLineTop + Math.Max(val1: 0, (titleLineHeight - caret.Height) / 2);
-                caret.Draw(context, new Point(caretX, caretTop));
-            }
+            if (caret != null) caret.Draw(context, new Point(caretX, CenterInHeader(caret, top)));
 
             if (columnIndex == 0) continue;
             context.DrawLine(
@@ -3278,7 +3283,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         context.FillRectangle(_backgroundBrush, bounds);
         context.DrawRectangle(brush: null, _columnInteractionPen, bounds);
 
-        HeaderContentLayout headerText = _headerTexts[_interactionColumnIndex].Normal;
+        TextLayout headerText = _headerTexts[_interactionColumnIndex].Normal;
         double textLeft = left + _metrics.CellPadding;
         double textWidth = Math.Max(val1: 0, column.Width - _metrics.CellPadding * 2);
         if (textWidth <= 0 || _metrics.HeaderHeight <= 0) return;
@@ -3288,7 +3293,42 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             textWidth,
             _metrics.HeaderHeight);
         using (context.PushClip(textClip))
-            headerText.Draw(context, textLeft, headerTop, _metrics.HeaderHeight);
+            headerText.Draw(context, new Point(textLeft, CenterInHeader(headerText, headerTop)));
+    }
+
+    private double CenterInHeader(TextLayout text, double headerTop) =>
+        headerTop + Math.Max(val1: 0, (_metrics.HeaderHeight - text.Height) / 2);
+
+    /// <summary>
+    /// Draws each column's live total on the row under its header. The row shares the first semantic section's
+    /// empty spacer row, or takes its own slot ahead of the process rows, and scrolls beneath the sticky header.
+    /// </summary>
+    private void DrawLiveTotalsRow(DrawingContext context, Rect viewport, double headerTop)
+    {
+        if (!_hasVisibleLiveTotals || _metrics.RowHeight <= 0) return;
+
+        double rowTop = _metrics.HeaderHeight;
+        double rowBottom = rowTop + _metrics.RowHeight;
+        double visibleTop = Math.Max(rowTop, headerTop + _metrics.HeaderHeight);
+        if (rowBottom <= visibleTop) return;
+
+        EnsureLiveTotalTypography();
+        ProcessTableColumn[] columns = DisplayColumns;
+        double textTop = rowTop + Math.Max(val1: 0, (_metrics.RowHeight - _metrics.RowTextHeight) / 2);
+        for (int columnIndex = 0; columnIndex < columns.Length; columnIndex++)
+        {
+            ProcessTableColumn column = columns[columnIndex];
+            if (column.Right <= viewport.Left || column.Left >= viewport.Right) continue;
+
+            string text = _liveTotalTextsByColumn[(int)column.Kind] ?? string.Empty;
+            double availableWidth = column.Width - _metrics.CellPadding * 2;
+            if (text.Length == 0 || availableWidth <= 0) continue;
+
+            TextLayout layout = GetLiveTotalLayout(column, text, availableWidth);
+            double textLeft = column.Left + _metrics.CellPadding;
+            using (context.PushClip(new Rect(textLeft, visibleTop, availableWidth, rowBottom - visibleTop)))
+                layout.Draw(context, new Point(textLeft, textTop));
+        }
     }
 
     private void UpdateRetainedDrawings()
@@ -3302,7 +3342,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         TaskManagerGridLayout.GetRetainedRowRange(
             ResolveViewport(),
             _visibleRowCount,
-            _metrics.HeaderHeight,
+            RowsTop,
             _metrics.RowHeight,
             out int firstVisibleIndex,
             out int lastVisibleIndexExclusive);
@@ -3321,7 +3361,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         TaskManagerGridLayout.GetRetainedRowRange(
             ResolveViewport(),
             _visibleRowCount,
-            _metrics.HeaderHeight,
+            RowsTop,
             _metrics.RowHeight,
             out int firstVisibleIndex,
             out int lastVisibleIndexExclusive);
@@ -4165,26 +4205,13 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         }
     }
 
-    private void RefreshLiveTotalHeaders()
+    /// <summary>
+    /// Totals each shown live-total column over the processes the search matches, or over every process without
+    /// a search. Ancestors kept only to place matches in their trees are not counted, and neither are synthetic rows.
+    /// </summary>
+    private void UpdateLiveTotalTexts()
     {
-        ulong changedColumns = UpdateLiveTotalTexts();
-        if (changedColumns == 0 || _headerTexts.Length != _columns.Length) return;
-
-        for (int columnIndex = 0; columnIndex < _columns.Length; columnIndex++)
-        {
-            ProcessTableColumn column = _columns[columnIndex];
-            if (!ProcessTableColumnCatalog.Contains(changedColumns, column.Kind)) continue;
-
-            HeaderTextLayouts replacement = CreateHeaderTextLayouts(column);
-            HeaderTextLayouts previous = _headerTexts[columnIndex];
-            _headerTexts[columnIndex] = replacement;
-            previous.Dispose();
-        }
-    }
-
-    private ulong UpdateLiveTotalTexts()
-    {
-        ulong changedColumns = 0;
+        ReadOnlySpan<bool> matchedRows = _filterMatchedRows.AsSpan(start: 0, _presentationSourceRowCount);
         for (int definitionIndex = 0;
              definitionIndex < ProcessTableColumnCatalog.Definitions.Length;
              definitionIndex++)
@@ -4198,9 +4225,10 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
                 && setting.ShowLiveTotal
                 && ProcessColumnSettings.SupportsLiveTotal(column))
             {
+                // Root process rows carry their group's sums in the presentation snapshot, so sum the source rows
                 ProcessLiveTotalValue total = ProcessLiveTotalFunctions.Calculate(
                     _sourceSnapshot,
-                    _sourceSnapshot.Count,
+                    matchedRows,
                     column);
                 nextText = FormatLiveTotal(column, total, out nextFixedText);
             }
@@ -4209,24 +4237,18 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             if (nextText.SequenceEqual(previousText)) continue;
 
             _liveTotalTextsByColumn[definitionIndex] = nextFixedText ?? nextText.ToString();
-            changedColumns |= ProcessTableColumnCatalog.GetMask(column);
+            ReleaseLiveTotalLayout(definitionIndex);
         }
-
-        return changedColumns;
     }
 
-    private void ClearLiveTotalHeaders()
+    private void ClearLiveTotalTexts()
     {
-        bool changed = false;
         for (int columnIndex = 0; columnIndex < _liveTotalTextsByColumn.Length; columnIndex++)
         {
             if (string.IsNullOrEmpty(_liveTotalTextsByColumn[columnIndex])) continue;
             _liveTotalTextsByColumn[columnIndex] = string.Empty;
-            changed = true;
+            ReleaseLiveTotalLayout(columnIndex);
         }
-
-        if (changed && _headerTexts.Length == _columns.Length)
-            ReplaceHeaderTexts(_columns);
     }
 
     private ReadOnlySpan<char> FormatLiveTotal(
@@ -4455,7 +4477,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         TaskManagerGridLayout.GetVisibleRowRange(
             viewport,
             _visibleRowCount,
-            _metrics.HeaderHeight,
+            RowsTop,
             _metrics.RowHeight,
             out int visibleFirst,
             out int visibleLastExclusive);
@@ -4568,7 +4590,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         _columnSettings = normalized;
         _settingsByColumn = CreateColumnSettingsIndex(normalized);
         _hasVisibleLiveTotals = ProcessColumnSettings.HasVisibleLiveTotals(normalized);
-        bool headerHeightChanged = UpdateHeaderHeight();
         _filterQuery = filterQuery;
         if (_schema.VisibleMask != schema.VisibleMask)
             ApplySearchSchema(schema, viewportAnchor);
@@ -4580,7 +4601,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
 
         ApplyDisplayColumnLayout(columns, viewportAnchor);
         ColumnLayoutChanged?.Invoke(normalized);
-        if (headerHeightChanged) HeaderHeightChanged?.Invoke();
     }
 
     private void CommitPendingColumnLayout(
@@ -4599,30 +4619,12 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         _settingsByColumn = CreateColumnSettingsIndex(pendingColumnLayout.Settings);
         _hasVisibleLiveTotals =
             ProcessColumnSettings.HasVisibleLiveTotals(pendingColumnLayout.Settings);
-        bool headerHeightChanged = UpdateHeaderHeight();
         _filterQuery = pendingColumnLayout.FilterQuery;
         _columns = pendingColumnLayout.Columns;
-        UpdateLiveTotalTexts();
         ReplaceHeaderTexts(pendingColumnLayout.Columns);
         UpdateHeaderHoverVisual();
         RebuildFromCopiedSnapshot(count, version, viewportAnchor, followSectionChange: true);
-        if (headerHeightChanged) HeaderHeightChanged?.Invoke();
     }
-
-    /// <summary>Applies the header height the live-total layout needs and reports whether it changed.</summary>
-    private bool UpdateHeaderHeight()
-    {
-        double headerHeight = ResolveHeaderHeight();
-        if (headerHeight == _metrics.HeaderHeight) return false;
-
-        _metrics = _metrics with { HeaderHeight = headerHeight };
-        PublishRowHoverGeometry();
-        return true;
-    }
-
-    /// <summary>Doubles the AXAML header height while live totals take their own line above the names.</summary>
-    private double ResolveHeaderHeight() =>
-        _resources.AxamlProcessTable.HeaderHeight * (StacksLiveTotals ? StackedHeaderLineCount : 1);
 
     private void PrepareColumnLayout(ProcessTableColumn[] columns)
     {
@@ -4649,7 +4651,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     {
         SetStatusToolTipText(null);
         _columns = columns;
-        UpdateLiveTotalTexts();
         ReplaceHeaderTexts(columns);
         RebuildVisibleRows();
         InvalidateMeasure();
@@ -4967,6 +4968,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             viewport,
             _visibleRowCount,
             _metrics.HeaderHeight,
+            RowsTop,
             _metrics.RowHeight,
             ResolveStickyHeaderTop(viewport),
             _headerInteraction == HeaderInteractionMode.None && !IsTaskManagerGridDisposed,
@@ -4994,6 +4996,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         Array.Fill(_semanticSectionVisibleStarts, value: -1);
         _usesSemanticSections = SemanticProcessSections.IsEnabled(_processGroupingStyle);
         Array.Clear(_filterIncludedRows, index: 0, _rowCount);
+        Array.Clear(_filterMatchedRows, index: 0, _rowCount);
         for (int rowIndex = 0; rowIndex < _rowCount; rowIndex++)
         {
             ProcessStaticData? row = _snapshot.StaticRows[rowIndex];
@@ -5002,6 +5005,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
                 || !MatchesFilter(rowIndex))
                 continue;
             _filterIncludedRows[rowIndex] = true;
+            _filterMatchedRows[rowIndex] = true;
 
             if (_processGroupingStyle == ProcessGroupingStyle.None) continue;
             int ancestorRowIndex = _treeParentIndexes[rowIndex];
@@ -5042,6 +5046,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             BuildGroupedVisibleRows();
         else
             ClearTreeLayout();
+        UpdateLiveTotalTexts();
         PublishRowHoverGeometry();
         // A regex can time out while matching, which invalidates a query that parsed
         PublishFilterError();
@@ -5389,7 +5394,8 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         if (_visibleRowIndexes.Length >= count
             && _treeOrderBuffer.Length >= count
             && _treeParentIndexes.Length >= count
-            && _filterIncludedRows.Length >= count)
+            && _filterIncludedRows.Length >= count
+            && _filterMatchedRows.Length >= count)
             return;
 
         int capacity = Math.Max(val1: 256, _visibleRowIndexes.Length);
@@ -5407,6 +5413,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         Array.Resize(ref _treeStackHidden, capacity);
         Array.Resize(ref _treeVisited, capacity);
         Array.Resize(ref _filterIncludedRows, capacity);
+        Array.Resize(ref _filterMatchedRows, capacity);
         Array.Resize(ref _rowDepths, capacity);
         Array.Resize(ref _rowHasChildren, capacity);
         Array.Resize(ref _semanticSectionRowKinds, capacity);
@@ -5531,16 +5538,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             DefaultTableTypeface.FontFamily,
             FontStyle.Normal,
             (FontWeight)fontWeight);
-
-    /// <summary>Clamps a caller-built appearance to the ranges the settings model enforces.</summary>
-    private static ProcessLiveTotalAppearance NormalizeLiveTotalAppearance(ProcessLiveTotalAppearance appearance) =>
-        appearance with
-        {
-            FontSize = AppSettings.NormalizeLiveTotalFontSize(appearance.FontSize),
-            FontWeight = AppSettings.NormalizeGridFontWeight(appearance.FontWeight),
-            HorizontalScale = AppSettings.NormalizeLiveTotalHorizontalScale(appearance.HorizontalScale),
-            TextGap = AppSettings.NormalizeLiveTotalTextGap(appearance.TextGap)
-        };
 
     private static double MeasureRowTextHeightScale(Typeface typeface)
     {
@@ -5677,12 +5674,12 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         double descendingSortWidth = Math.Max(
             val1: 0,
             normalWidth - _sortCaretRightMargin - _descendingCaretText.Width);
-        List<HeaderContentLayout> layouts = new(3);
+        List<TextLayout> layouts = new(3);
         try
         {
-            layouts.Add(CreateHeaderText(column, normalWidth));
-            layouts.Add(CreateHeaderText(column, ascendingSortWidth));
-            layouts.Add(CreateHeaderText(column, descendingSortWidth));
+            layouts.Add(CreateColumnTitleText(column, normalWidth));
+            layouts.Add(CreateColumnTitleText(column, ascendingSortWidth));
+            layouts.Add(CreateColumnTitleText(column, descendingSortWidth));
             return new HeaderTextLayouts(layouts[0], layouts[1], layouts[2]);
         }
         catch
@@ -5761,129 +5758,6 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         };
     }
 
-    private HeaderContentLayout CreateHeaderText(
-        ProcessTableColumn column,
-        double maximumWidth)
-    {
-        string liveTotal = _liveTotalTextsByColumn[(int)column.Kind] ?? string.Empty;
-        if (StacksLiveTotals) return CreateStackedHeaderText(column, liveTotal, maximumWidth);
-        if (liveTotal.Length == 0) return new HeaderContentLayout(CreateColumnTitleText(column, maximumWidth));
-
-        double availableWidth = Math.Max(val1: 0, maximumWidth);
-        double horizontalScale = _liveTotalAppearance.HorizontalScale;
-        TextLayout? totalLayout = CreateLiveTotalText(liveTotal, double.PositiveInfinity);
-        TextLayout? titleLayout = null;
-        try
-        {
-            double totalVisualWidth = totalLayout.Width * horizontalScale;
-            if (totalVisualWidth >= availableWidth)
-            {
-                totalLayout.Dispose();
-                totalLayout = null;
-                totalLayout = CreateLiveTotalText(liveTotal, availableWidth / horizontalScale);
-                totalVisualWidth = Math.Min(availableWidth, totalLayout.Width * horizontalScale);
-                double totalLeft = column.Alignment == ProcessTableColumnAlignment.Right
-                    ? availableWidth - totalVisualWidth
-                    : 0;
-                return new HeaderContentLayout(
-                    title: null,
-                    totalLayout,
-                    horizontalScale,
-                    totalLeft,
-                    titleLeft: 0);
-            }
-
-            double remainingWidth = availableWidth - totalVisualWidth;
-            double textGap = remainingWidth > _liveTotalAppearance.TextGap
-                ? _liveTotalAppearance.TextGap
-                : 0;
-            double titleAvailableWidth = Math.Max(val1: 0, remainingWidth - textGap);
-            if (titleAvailableWidth <= 0)
-            {
-                double totalLeft = column.Alignment == ProcessTableColumnAlignment.Right
-                    ? availableWidth - totalVisualWidth
-                    : 0;
-                return new HeaderContentLayout(
-                    title: null,
-                    totalLayout,
-                    horizontalScale,
-                    totalLeft,
-                    titleLeft: 0);
-            }
-
-            titleLayout = CreateHeaderTitleText(
-                column.Title,
-                double.PositiveInfinity,
-                TextAlignment.Left,
-                trim: false);
-            double titleWidth = Math.Min(titleLayout.Width, titleAvailableWidth);
-            if (titleLayout.Width - titleWidth >= 0.01)
-            {
-                titleLayout.Dispose();
-                titleLayout = null;
-                titleLayout = CreateHeaderTitleText(
-                    column.Title,
-                    titleWidth,
-                    TextAlignment.Left,
-                    trim: true);
-            }
-
-            double contentWidth = totalVisualWidth + textGap + titleWidth;
-            double contentLeft = column.Alignment == ProcessTableColumnAlignment.Right
-                ? availableWidth - contentWidth
-                : 0;
-            return new HeaderContentLayout(
-                titleLayout,
-                totalLayout,
-                horizontalScale,
-                totalLeft: contentLeft,
-                titleLeft: contentLeft + totalVisualWidth + textGap);
-        }
-        catch
-        {
-            titleLayout?.Dispose();
-            totalLayout?.Dispose();
-            throw;
-        }
-    }
-
-    /// <summary>Places a column's live total on the upper header line and its name on the lower line.</summary>
-    private HeaderContentLayout CreateStackedHeaderText(
-        ProcessTableColumn column,
-        string liveTotal,
-        double maximumWidth)
-    {
-        TextLayout title = CreateColumnTitleText(column, maximumWidth);
-        TextLayout? totalLayout = null;
-        try
-        {
-            if (liveTotal.Length == 0)
-                return HeaderContentLayout.CreateStacked(title, total: null, horizontalScale: 1, totalLeft: 0);
-
-            double availableWidth = Math.Max(val1: 0, maximumWidth);
-            double horizontalScale = _liveTotalAppearance.HorizontalScale;
-            totalLayout = CreateLiveTotalText(liveTotal, double.PositiveInfinity);
-            if (totalLayout.Width * horizontalScale >= availableWidth)
-            {
-                totalLayout.Dispose();
-                totalLayout = null;
-                totalLayout = CreateLiveTotalText(liveTotal, availableWidth / horizontalScale);
-            }
-
-            double totalVisualWidth = Math.Min(availableWidth, totalLayout.Width * horizontalScale);
-            double totalLeft = column.Alignment == ProcessTableColumnAlignment.Right
-                ? availableWidth - totalVisualWidth
-                : 0;
-            return HeaderContentLayout.CreateStacked(title, totalLayout, horizontalScale, totalLeft);
-        }
-        catch
-        {
-            title.Dispose();
-            totalLayout?.Dispose();
-            throw;
-        }
-    }
-
     /// <summary>Creates a column name aligned like its values; right-aligned names trim to the column.</summary>
     private TextLayout CreateColumnTitleText(ProcessTableColumn column, double maximumWidth)
     {
@@ -5913,19 +5787,68 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
                 : Math.Max(val1: 0, maximumWidth),
             maxLines: 1);
 
-    private TextLayout CreateLiveTotalText(string text, double maximumWidth) =>
-        new(
+    /// <summary>
+    /// Returns a column's live-total text, aligned like its values, in the table font one face heavier, so the
+    /// totals read slightly bolder than the rows beneath them.
+    /// </summary>
+    private TextLayout GetLiveTotalLayout(ProcessTableColumn column, string text, double maximumWidth)
+    {
+        int columnIndex = (int)column.Kind;
+        TextLayout? layout = _liveTotalLayoutsByColumn[columnIndex];
+        if (layout != null && Math.Abs(_liveTotalLayoutWidthsByColumn[columnIndex] - maximumWidth) < 0.01)
+            return layout;
+
+        layout?.Dispose();
+        layout = new TextLayout(
             LimitTextLayoutInput(text),
             _liveTotalTypeface,
-            _liveTotalAppearance.FontSize,
+            _metrics.FontSize,
             _foregroundBrush,
-            TextAlignment.Left,
+            column.Alignment == ProcessTableColumnAlignment.Right ? TextAlignment.Right : TextAlignment.Left,
             TextWrapping.NoWrap,
-            double.IsPositiveInfinity(maximumWidth)
-                ? TextTrimming.None
-                : TextTrimming.CharacterEllipsis,
+            TextTrimming.CharacterEllipsis,
             maxWidth: maximumWidth,
             maxLines: 1);
+        _liveTotalLayoutsByColumn[columnIndex] = layout;
+        _liveTotalLayoutWidthsByColumn[columnIndex] = maximumWidth;
+        return layout;
+    }
+
+    /// <summary>Drops live-total text layouts built for a table font size or face no longer in use.</summary>
+    private void EnsureLiveTotalTypography()
+    {
+        int fontWeight = ResolveLiveTotalFontWeight();
+        if (fontWeight == _liveTotalFontWeight && _metrics.FontSize.Equals(_liveTotalFontSize)) return;
+
+        DisposeLiveTotalLayouts();
+        _liveTotalFontWeight = fontWeight;
+        _liveTotalFontSize = _metrics.FontSize;
+        _liveTotalTypeface = CreateTableTypeface(fontWeight);
+    }
+
+    /// <summary>Returns the next heavier face the table font has, or the table face when none is heavier.</summary>
+    private int ResolveLiveTotalFontWeight()
+    {
+        for (int weightIndex = 0; weightIndex < _availableTableFontWeights.Length; weightIndex++)
+        {
+            int fontWeight = _availableTableFontWeights[weightIndex];
+            if (fontWeight > _tableFontWeight) return fontWeight;
+        }
+
+        return _tableFontWeight;
+    }
+
+    private void ReleaseLiveTotalLayout(int columnIndex)
+    {
+        _liveTotalLayoutsByColumn[columnIndex]?.Dispose();
+        _liveTotalLayoutsByColumn[columnIndex] = null;
+    }
+
+    private void DisposeLiveTotalLayouts()
+    {
+        for (int columnIndex = 0; columnIndex < _liveTotalLayoutsByColumn.Length; columnIndex++)
+            ReleaseLiveTotalLayout(columnIndex);
+    }
 
     private TextLayout CreateBoundedText(
         string value,
@@ -6023,6 +5946,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         foreach (SharedCellLayout sharedCell in _sharedCellLayouts.Values)
             sharedCell.Dispose();
         _sharedCellLayouts.Clear();
+        DisposeLiveTotalLayouts();
         _syntheticStaticRows.Clear();
         _glyphText = null;
         _sharedCellBuffer.Clear();
@@ -6096,121 +6020,18 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         public void Dispose() => Text.Dispose();
     }
 
-    private sealed class HeaderContentLayout : IDisposable
-    {
-        private readonly TextLayout? _title;
-        private readonly TextLayout? _total;
-        private readonly double _horizontalScale;
-        private readonly double _totalLeft;
-        private readonly double _titleLeft;
-        private readonly double _baseline;
-        private readonly double _height;
-        private readonly bool _isStacked;
-        private bool _disposed;
-
-        public HeaderContentLayout(TextLayout title)
-            : this(title, total: null, horizontalScale: 1, totalLeft: 0, titleLeft: 0)
-        {
-        }
-
-        public HeaderContentLayout(
-            TextLayout? title,
-            TextLayout? total,
-            double horizontalScale,
-            double totalLeft,
-            double titleLeft,
-            bool isStacked = false)
-        {
-            if (title == null && total == null)
-                throw new ArgumentException("A header content layout needs text.");
-
-            _title = title;
-            _total = total;
-            _horizontalScale = horizontalScale;
-            _totalLeft = totalLeft;
-            _titleLeft = titleLeft;
-            _isStacked = isStacked;
-
-            double titleBaseline = title?.Baseline ?? 0;
-            double totalBaseline = total?.Baseline ?? 0;
-            _baseline = Math.Max(titleBaseline, totalBaseline);
-            double titleBelowBaseline = title == null ? 0 : title.Height - titleBaseline;
-            double totalBelowBaseline = total == null ? 0 : total.Height - totalBaseline;
-            _height = _baseline + Math.Max(titleBelowBaseline, totalBelowBaseline);
-        }
-
-        /// <summary>Creates a two-line layout with the total above the column name.</summary>
-        public static HeaderContentLayout CreateStacked(
-            TextLayout title,
-            TextLayout? total,
-            double horizontalScale,
-            double totalLeft) =>
-            new(title, total, horizontalScale, totalLeft, titleLeft: 0, isStacked: true);
-
-        public void Draw(DrawingContext context, double left, double top, double availableHeight)
-        {
-            if (_isStacked)
-            {
-                DrawStacked(context, left, top, availableHeight);
-                return;
-            }
-
-            double contentTop = top + Math.Max(val1: 0, (availableHeight - _height) / 2);
-            if (_total != null) DrawTotal(context, _total, left, contentTop + _baseline - _total.Baseline);
-
-            if (_title != null)
-            {
-                double titleTop = contentTop + _baseline - _title.Baseline;
-                _title.Draw(context, new Point(left + _titleLeft, titleTop));
-            }
-        }
-
-        /// <summary>Centers the total in the upper header line and the name in the lower line.</summary>
-        private void DrawStacked(DrawingContext context, double left, double top, double availableHeight)
-        {
-            double lineHeight = availableHeight / StackedHeaderLineCount;
-            if (_total != null)
-                DrawTotal(context, _total, left, top + Math.Max(val1: 0, (lineHeight - _total.Height) / 2));
-
-            if (_title != null)
-            {
-                double titleTop = top + lineHeight + Math.Max(val1: 0, (lineHeight - _title.Height) / 2);
-                _title.Draw(context, new Point(left + _titleLeft, titleTop));
-            }
-        }
-
-        private void DrawTotal(DrawingContext context, TextLayout total, double left, double totalTop)
-        {
-            using (context.PushTransform(Matrix.CreateScale(_horizontalScale, 1)))
-            {
-                total.Draw(
-                    context,
-                    new Point((left + _totalLeft) / _horizontalScale, totalTop));
-            }
-        }
-
-        public void Dispose()
-        {
-            if (_disposed) return;
-
-            _disposed = true;
-            _title?.Dispose();
-            _total?.Dispose();
-        }
-    }
-
     private sealed class HeaderTextLayouts(
-        HeaderContentLayout normal,
-        HeaderContentLayout ascendingSort,
-        HeaderContentLayout descendingSort) : IDisposable
+        TextLayout normal,
+        TextLayout ascendingSort,
+        TextLayout descendingSort) : IDisposable
     {
         private bool _disposed;
 
-        public HeaderContentLayout Normal { get; } = normal;
-        private HeaderContentLayout AscendingSort { get; } = ascendingSort;
-        private HeaderContentLayout DescendingSort { get; } = descendingSort;
+        public TextLayout Normal { get; } = normal;
+        private TextLayout AscendingSort { get; } = ascendingSort;
+        private TextLayout DescendingSort { get; } = descendingSort;
 
-        public HeaderContentLayout Get(bool isSorted, bool useDescendingCaret)
+        public TextLayout Get(bool isSorted, bool useDescendingCaret)
         {
             if (!isSorted) return Normal;
             return useDescendingCaret ? DescendingSort : AscendingSort;

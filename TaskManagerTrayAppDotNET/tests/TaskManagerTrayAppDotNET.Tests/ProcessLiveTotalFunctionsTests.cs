@@ -19,7 +19,7 @@ public sealed class ProcessLiveTotalFunctionsTests
 
         ProcessLiveTotalValue total = ProcessLiveTotalFunctions.Calculate(
             snapshot,
-            snapshot.Count,
+            AllRows(snapshot),
             ProcessTableColumnKind.CPU);
 
         Assert.True(total.HasValue);
@@ -40,7 +40,7 @@ public sealed class ProcessLiveTotalFunctionsTests
 
         ProcessLiveTotalValue total = ProcessLiveTotalFunctions.Calculate(
             snapshot,
-            snapshot.Count,
+            AllRows(snapshot),
             column);
 
         Assert.True(total.HasValue);
@@ -58,7 +58,7 @@ public sealed class ProcessLiveTotalFunctionsTests
 
         ProcessLiveTotalValue total = ProcessLiveTotalFunctions.Calculate(
             snapshot,
-            snapshot.Count,
+            AllRows(snapshot),
             ProcessTableColumnKind.PrivateMemory);
 
         Assert.True(total.HasValue);
@@ -76,7 +76,7 @@ public sealed class ProcessLiveTotalFunctionsTests
 
         ProcessLiveTotalValue total = ProcessLiveTotalFunctions.Calculate(
             snapshot,
-            snapshot.Count,
+            AllRows(snapshot),
             ProcessTableColumnKind.WorkingSetDelta);
 
         Assert.True(total.HasValue);
@@ -93,7 +93,7 @@ public sealed class ProcessLiveTotalFunctionsTests
 
         ProcessLiveTotalValue total = ProcessLiveTotalFunctions.Calculate(
             snapshot,
-            snapshot.Count,
+            AllRows(snapshot),
             ProcessTableColumnKind.IOReads);
 
         Assert.True(total.HasValue);
@@ -110,11 +110,44 @@ public sealed class ProcessLiveTotalFunctionsTests
 
         ProcessLiveTotalValue total = ProcessLiveTotalFunctions.Calculate(
             snapshot,
-            snapshot.Count,
+            AllRows(snapshot),
             ProcessTableColumnKind.Handles);
 
         Assert.True(total.HasValue);
         Assert.Equal(long.MaxValue, total.EncodedValue);
+    }
+
+    [Fact]
+    public void AggregateCountsOnlyIncludedRows()
+    {
+        ProcessSnapshotBuffer snapshot = CreateSnapshot(
+            ProcessTableColumnKind.PrivateMemory,
+            (ProcessID: 10, Value: 1_000),
+            (ProcessID: 11, Value: 2_000),
+            (ProcessID: 12, Value: 4_000));
+
+        ProcessLiveTotalValue total = ProcessLiveTotalFunctions.Calculate(
+            snapshot,
+            [true, false, true],
+            ProcessTableColumnKind.PrivateMemory);
+
+        Assert.True(total.HasValue);
+        Assert.Equal(expected: 5_000, total.EncodedValue);
+    }
+
+    [Fact]
+    public void AggregateWithNoIncludedRowsProducesNoValue()
+    {
+        ProcessSnapshotBuffer snapshot = CreateSnapshot(
+            ProcessTableColumnKind.IOReads,
+            (ProcessID: 10, Value: 5));
+
+        ProcessLiveTotalValue total = ProcessLiveTotalFunctions.Calculate(
+            snapshot,
+            [false],
+            ProcessTableColumnKind.IOReads);
+
+        Assert.False(total.HasValue);
     }
 
     [Fact]
@@ -127,7 +160,7 @@ public sealed class ProcessLiveTotalFunctionsTests
 
         ProcessLiveTotalValue total = ProcessLiveTotalFunctions.Calculate(
             snapshot,
-            snapshot.Count,
+            AllRows(snapshot),
             ProcessTableColumnKind.DedicatedGPUMemory);
 
         Assert.False(total.HasValue);
@@ -175,6 +208,13 @@ public sealed class ProcessLiveTotalFunctionsTests
 
         snapshot.CompleteWrite(rows.Length);
         return snapshot;
+    }
+
+    private static bool[] AllRows(ProcessSnapshotBuffer snapshot)
+    {
+        bool[] includedRows = new bool[snapshot.Count];
+        Array.Fill(includedRows, value: true);
+        return includedRows;
     }
 
     private static long EncodeDouble(double value) => BitConverter.DoubleToInt64Bits(value);

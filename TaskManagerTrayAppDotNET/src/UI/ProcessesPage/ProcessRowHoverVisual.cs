@@ -88,11 +88,15 @@ internal abstract class ProcessTableHighlightVisual : Control, IDisposable
     }
 }
 
-/// <summary>Immutable geometry used to resolve a hovered process row on the render thread.</summary>
+/// <summary>
+/// Immutable geometry used to resolve a hovered process row on the render thread. <paramref name="RowsTop"/> is
+/// where the first row starts, below the header and any live totals row that takes its own slot.
+/// </summary>
 internal readonly record struct ProcessRowHoverGeometry(
     Rect Viewport,
     int VisibleRowCount,
     double HeaderHeight,
+    double RowsTop,
     double RowHeight,
     double StickyHeaderTop,
     bool IsEnabled,
@@ -110,6 +114,7 @@ internal readonly record struct ProcessRowHoverGeometry(
             || !double.IsFinite(Viewport.Width)
             || !double.IsFinite(Viewport.Height)
             || !double.IsFinite(HeaderHeight)
+            || !double.IsFinite(RowsTop)
             || !double.IsFinite(RowHeight)
             || !double.IsFinite(StickyHeaderTop)
             || HeaderHeight <= 0
@@ -130,7 +135,7 @@ internal readonly record struct ProcessRowHoverGeometry(
             && position.Y < StickyHeaderTop + HeaderHeight)
             return -1;
 
-        double rowPosition = position.Y - HeaderHeight;
+        double rowPosition = position.Y - RowsTop;
         if (rowPosition < 0) return -1;
 
         int visibleIndex = (int)Math.Floor(rowPosition / RowHeight);
@@ -146,6 +151,7 @@ internal readonly record struct ProcessRowHoverGeometry(
         if ((uint)visibleIndex >= (uint)VisibleRowCount
             || !double.IsFinite(hostWidth)
             || !double.IsFinite(HeaderHeight)
+            || !double.IsFinite(RowsTop)
             || !double.IsFinite(RowHeight)
             || hostWidth <= 0)
             return default;
@@ -155,7 +161,7 @@ internal readonly record struct ProcessRowHoverGeometry(
         int rowCount = mergedRowStart >= 0 ? 2 : 1;
         return new Rect(
             x: 0,
-            HeaderHeight + firstVisibleIndex * RowHeight,
+            RowsTop + firstVisibleIndex * RowHeight,
             hostWidth,
             rowCount * RowHeight);
     }
@@ -169,6 +175,7 @@ internal readonly record struct ProcessRowHoverGeometry(
             || !double.IsFinite(Viewport.Width)
             || !double.IsFinite(Viewport.Height)
             || !double.IsFinite(HeaderHeight)
+            || !double.IsFinite(RowsTop)
             || !double.IsFinite(RowHeight)
             || !double.IsFinite(StickyHeaderTop)
             || Viewport.Width <= 0
@@ -177,7 +184,7 @@ internal readonly record struct ProcessRowHoverGeometry(
             || RowHeight <= 0)
             return false;
 
-        double rowTop = HeaderHeight + visibleIndex * RowHeight;
+        double rowTop = RowsTop + visibleIndex * RowHeight;
         double visibleTop = Math.Max(Viewport.Y, StickyHeaderTop + HeaderHeight);
         return rowTop + RowHeight > visibleTop && rowTop < Viewport.Bottom;
     }

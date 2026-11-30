@@ -318,15 +318,15 @@ A few columns are worth explaining:
 
 ## Live Totals
 
-The "dynamic sum totals". Any column marked in the list above can show a live total in its header, e.g. `23.4% CPU`. Turn it on with **Show live total** in the column's properties (right-click the header).
+The "dynamic sum totals". Any column marked in the list above can show a live total on a row just under its column name. Turn it on with **Show live total** in the column's properties (right-click the header).
 
-- The total adds up every process. The search, grouping, collapsed trees and the selection don't change it.
+- The total adds up the processes the table lists. Without a search that is every process; with one, only the processes that match it. Rows shown only to place a match in its tree don't count, and neither do group rows. Grouping, collapsed trees and the selection don't change it.
 - CPU totals leave out the System Idle Process.
 - **CPU (single)** totals are a plain sum of each process's value, so they can go past 100 %.
 - Totals use the column's own format (unit, suffix, decimals).
 - While any visible column has its total on, every process is sampled on every refresh, not only the rows on screen. That costs a bit more CPU.
 
-By default the total sits on the same line, in front of the column name. When the column is too narrow, the name gets cut first. The look is set in **Settings** > **Processes** > **Live totals**, see [Settings](#settings).
+The totals use the table's font and size, one weight heavier. With semantic sections they share the empty line above the first section's title, so the title stays where it is; otherwise the rows move down one line to make room. The totals scroll with the rows.
 
 ## Zoom and Stretch
 
@@ -456,16 +456,6 @@ All of these are in **Settings** > **Processes**.
 
 The number cards have a **Reset** button. **Zoom** and **Stretch** reset to their baselines; the baselines reset to 12 and 3.5.
 
-### Live Totals
-
-| Setting | Default | What it does |
-| --- | --- | --- |
-| **Show totals above column names** | Off | Puts totals on their own line above the names. The header row doubles in height while any total is visible. |
-| **Total font size** | 13 | 6 to 24 |
-| **Total font weight** | **Normal** | |
-| **Total width** | 75 % | Squishes totals horizontally (25 to 100 %) so wide values fit. 100 % draws them unscaled. |
-| **Gap before column name** | 4 | Space between a total and its column name on the same line (0 to 32) |
-
 ### Columns and Search
 
 | Setting | Default | What it does |
@@ -503,7 +493,6 @@ The other pages' tables have their own row keys, see [Other Pages](other-pages.m
 
 ## Usage Notes
 
-- Live totals ignore the search, so they always show the whole system, never just the matches.
 - Section counts don't shrink while you search.
 - Selected rows that a search hides stay selected, and **End task** still includes them. Check the button label (**End task** vs **End tasks**) before you press ++delete++.
 - **Copy rows** on a collapsed group row copies that one row with the group's totals, not the member rows.

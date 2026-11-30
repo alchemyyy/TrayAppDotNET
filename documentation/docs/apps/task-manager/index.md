@@ -145,7 +145,7 @@ Open them with **Settings** at the bottom of the sidebar. The settings window ha
 | **General** | **Window management** | See [Background Mode](#background-mode) |
 | **General** | **Replace Ctrl+Shift+Esc shortcut**, **Replace Windows Task Manager** | Off, see [above](#replacing-windows-task-manager) |
 | **General** | **Administrator actions** | See [Administrator Actions](#administrator-actions) |
-| **Processes** | Grouping, zoom and stretch, live totals, columns and search | See [Processes](processes.md) |
+| **Processes** | Grouping, zoom and stretch, columns and search | See [Processes](processes.md) |
 | **Tray icon** | **Style**, **Data source**, **Show highest core trace** | See [Display Modes](#display-modes) |
 | **Performance** | History, sampling, graphs, device order, hardware names | See [Performance](performance.md) |
 | **Hotkeys** | A read-only list of the table mouse and key gestures | See [Processes](processes.md) |

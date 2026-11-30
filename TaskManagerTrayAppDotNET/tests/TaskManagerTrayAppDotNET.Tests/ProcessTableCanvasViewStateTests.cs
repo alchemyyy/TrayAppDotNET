@@ -70,7 +70,6 @@ public sealed class ProcessTableCanvasViewStateTests
             AppSettings.GridFontSizeDefault,
             TaskManagerGridFontWeight.Normal,
             AppSettings.GridRowSpacingDefault,
-            ProcessLiveTotalAppearance.Default,
             TestPalettes.Default(),
             new TaskManagerWindowResources(),
             isLightTheme: false);

@@ -297,54 +297,6 @@
   <data name="Settings_Processes_FontWeight_Black" xml:space="preserve">
     <value>Black</value>
   </data>
-  <data name="Settings_Processes_LiveTotals_Header" xml:space="preserve">
-    <value>Live totals</value>
-  </data>
-  <data name="Settings_Processes_ShowTotalsAboveColumnNames_Title" xml:space="preserve">
-    <value>Show totals above column names</value>
-  </data>
-  <data name="Settings_Processes_ShowTotalsAboveColumnNames_Description" xml:space="preserve">
-    <value>Give live totals their own line above the column names, which doubles the height of the column header row. Turn on a column's live total from its properties by right-clicking its header.</value>
-  </data>
-  <data name="Settings_Processes_ShowTotalsAboveColumnNames_SearchKeywords" xml:space="preserve">
-    <value>live total sum header stacked two lines above column name double height</value>
-  </data>
-  <data name="Settings_Processes_TotalFontSize_Title" xml:space="preserve">
-    <value>Total font size</value>
-  </data>
-  <data name="Settings_Processes_TotalFontSize_Description" xml:space="preserve">
-    <value>Set the text size of live totals in the column headers.</value>
-  </data>
-  <data name="Settings_Processes_TotalFontSize_SearchKeywords" xml:space="preserve">
-    <value>live total sum header text size</value>
-  </data>
-  <data name="Settings_Processes_TotalFontWeight_Title" xml:space="preserve">
-    <value>Total font weight</value>
-  </data>
-  <data name="Settings_Processes_TotalFontWeight_Description" xml:space="preserve">
-    <value>Set the text weight of live totals in the column headers.</value>
-  </data>
-  <data name="Settings_Processes_TotalFontWeight_SearchKeywords" xml:space="preserve">
-    <value>live total sum header text thickness bold</value>
-  </data>
-  <data name="Settings_Processes_TotalWidth_Title" xml:space="preserve">
-    <value>Total width</value>
-  </data>
-  <data name="Settings_Processes_TotalWidth_Description" xml:space="preserve">
-    <value>Squish live totals horizontally so wide values fit their columns. 100 % draws them unscaled.</value>
-  </data>
-  <data name="Settings_Processes_TotalWidth_SearchKeywords" xml:space="preserve">
-    <value>live total sum header squish condense narrow horizontal scale</value>
-  </data>
-  <data name="Settings_Processes_TotalTextGap_Title" xml:space="preserve">
-    <value>Gap before column name</value>
-  </data>
-  <data name="Settings_Processes_TotalTextGap_Description" xml:space="preserve">
-    <value>Set the space between a live total and its column name when both share one line.</value>
-  </data>
-  <data name="Settings_Processes_TotalTextGap_SearchKeywords" xml:space="preserve">
-    <value>live total sum header spacing gap</value>
-  </data>
   <data name="Settings_Processes_ColumnsAndSearch_Header" xml:space="preserve">
     <value>Columns and search</value>
   </data>
@@ -1060,7 +1012,7 @@
     <value>Show live total</value>
   </data>
   <data name="ColumnProperties_LiveTotal_Description" xml:space="preserve">
-    <value>Show the live aggregate for all processes before the column name.</value>
+    <value>Show the live total of the processes the table lists, on a row under the column name. A search narrows the total to its matches.</value>
   </data>
   <data name="ColumnProperties_PercentSuffix_Title" xml:space="preserve">
     <value>Show % suffix</value>

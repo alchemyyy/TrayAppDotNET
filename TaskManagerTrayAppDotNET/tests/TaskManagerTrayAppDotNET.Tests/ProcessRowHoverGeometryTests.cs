@@ -19,6 +19,7 @@ public sealed class ProcessRowHoverGeometryTests
             new Rect(x: 0, y: 0, width: 800, height: 300),
             VisibleRowCount: 10,
             HeaderHeight: 32,
+            RowsTop: 32,
             RowHeight: 20,
             StickyHeaderTop: 0,
             IsEnabled: true);
@@ -43,6 +44,7 @@ public sealed class ProcessRowHoverGeometryTests
             new Rect(x: 200, y: 100, width: 600, height: 200),
             VisibleRowCount: 20,
             HeaderHeight: 32,
+            RowsTop: 32,
             RowHeight: 20,
             StickyHeaderTop: 100,
             IsEnabled: true);
@@ -59,6 +61,7 @@ public sealed class ProcessRowHoverGeometryTests
             new Rect(x: 200, y: 100, width: 600, height: 200),
             VisibleRowCount: 20,
             HeaderHeight: 32,
+            RowsTop: 32,
             RowHeight: 20,
             StickyHeaderTop: 100,
             IsEnabled: true);
@@ -74,6 +77,7 @@ public sealed class ProcessRowHoverGeometryTests
             new Rect(x: 0, y: 0, width: 800, height: 300),
             VisibleRowCount: 10,
             HeaderHeight: 32,
+            RowsTop: 32,
             RowHeight: 20,
             StickyHeaderTop: 0,
             IsEnabled: false);
@@ -88,6 +92,7 @@ public sealed class ProcessRowHoverGeometryTests
             new Rect(x: 0, y: 0, width: 800, height: 300),
             VisibleRowCount: 10,
             HeaderHeight: 32,
+            RowsTop: 32,
             RowHeight: 20,
             StickyHeaderTop: 0,
             IsEnabled: true);
@@ -110,6 +115,7 @@ public sealed class ProcessRowHoverGeometryTests
             new Rect(x: 200, y: 100, width: 600, height: 200),
             VisibleRowCount: 20,
             HeaderHeight: 32,
+            RowsTop: 32,
             RowHeight: 20,
             StickyHeaderTop: 100,
             IsEnabled: false);
@@ -126,6 +132,7 @@ public sealed class ProcessRowHoverGeometryTests
             Viewport: new Rect(x: 0, y: 0, width: 500, height: 500),
             VisibleRowCount: 8,
             HeaderHeight: headerHeight,
+            RowsTop: headerHeight,
             RowHeight: rowHeight,
             StickyHeaderTop: 0,
             IsEnabled: true,
@@ -142,5 +149,28 @@ public sealed class ProcessRowHoverGeometryTests
         Assert.Equal(
             new Rect(x: 0, y: 112, width: 500, height: 20),
             geometry.GetRowBounds(visibleIndex: 4, hostWidth: 500));
+    }
+
+    [Theory]
+    [InlineData(31.999, -1)]
+    [InlineData(32, -1)]
+    [InlineData(51.999, -1)]
+    [InlineData(52, 0)]
+    [InlineData(72, 1)]
+    public void HitTestStartsRowsBelowAReservedLiveTotalsRow(double positionY, int expectedVisibleIndex)
+    {
+        ProcessRowHoverGeometry geometry = new(
+            new Rect(x: 0, y: 0, width: 800, height: 300),
+            VisibleRowCount: 10,
+            HeaderHeight: 32,
+            RowsTop: 52,
+            RowHeight: 20,
+            StickyHeaderTop: 0,
+            IsEnabled: true);
+
+        Assert.Equal(expectedVisibleIndex, geometry.HitTest(new Point(x: 100, positionY)));
+        Assert.Equal(
+            new Rect(x: 0, y: 52, width: 800, height: 20),
+            geometry.GetRowBounds(visibleIndex: 0, hostWidth: 800));
     }
 }

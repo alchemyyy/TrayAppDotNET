@@ -19,16 +19,12 @@ public enum TaskManagerSettingsPage
 /// <summary>Classic TrayAppDotNET settings window for Task Manager.</summary>
 public sealed partial class TaskManagerSettingsWindow : SettingsWindowCommon<TaskManagerSettingsPage>
 {
-    private const double PercentScale = 100;
     private const double GridTypographyStep = 0.5;
-    private const double LiveTotalHorizontalScaleStepPercent = 5;
     private const string ShortcutGestureSeparator = "\n";
 
     private static string ResetText => L(nameof(AppStrings.Common_Reset));
 
     private static string DIPSuffix => L(nameof(AppStrings.Common_DIPSuffix));
-
-    private static string PercentSuffix => L(nameof(CommonStrings.Common_PercentSuffix));
 
     private readonly AppSettings _settings;
     private readonly Func<InstallScope, IProgress<TrayAppDotNETInstallProgress>?, Task<bool>> _showUninstaller;

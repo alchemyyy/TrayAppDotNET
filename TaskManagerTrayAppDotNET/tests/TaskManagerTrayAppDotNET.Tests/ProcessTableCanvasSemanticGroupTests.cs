@@ -370,6 +370,51 @@ public sealed class ProcessTableCanvasSemanticGroupTests
     });
 
     [Fact]
+    public void LiveTotalsSumOnlyTheProcessesTheSearchMatches() => AvaloniaTestHost.RunWithFluentTheme(static () =>
+    {
+        using ProcessIconService processIconService = new();
+        using ProcessTableCanvas canvas = CreateSemanticCanvas(
+            processIconService,
+            useRootProcessForSemanticGroups: true,
+            rows: CreateKibibyteRows());
+        ShowPrivateMemoryLiveTotalInKibibytes(canvas);
+
+        Assert.Equal("31 K", GetPrivateMemoryLiveTotal(canvas));
+
+        // browser.exe stays listed above alpha.exe and shows the group's sum, but only alpha.exe matches
+        canvas.SetFilter("alpha");
+
+        Assert.Equal("4 K", GetPrivateMemoryLiveTotal(canvas));
+
+        canvas.SetFilter(null);
+
+        Assert.Equal("31 K", GetPrivateMemoryLiveTotal(canvas));
+    });
+
+    [Fact]
+    public void LiveTotalsRowSharesTheFirstSectionSpacerRowOrTakesItsOwnSlot() => AvaloniaTestHost.RunWithFluentTheme(static () =>
+    {
+        TaskManagerWindowResources resources = new();
+        using ProcessIconService processIconService = new();
+        using ProcessTableCanvas canvas = CreateSemanticCanvas(
+            processIconService,
+            useRootProcessForSemanticGroups: true,
+            rows: CreateKibibyteRows());
+
+        Assert.Equal(canvas.HeaderHeight, canvas.RowHoverGeometry.RowsTop);
+
+        ShowPrivateMemoryLiveTotalInKibibytes(canvas);
+
+        Assert.Equal(resources.AxamlProcessTable.HeaderHeight, canvas.HeaderHeight);
+        Assert.Equal(canvas.HeaderHeight, canvas.RowHoverGeometry.RowsTop);
+
+        canvas.SetProcessGroupingStyle(ProcessGroupingStyle.None);
+
+        Assert.Equal(resources.AxamlProcessTable.HeaderHeight, canvas.HeaderHeight);
+        Assert.Equal(canvas.HeaderHeight + canvas.RowHeight, canvas.RowHoverGeometry.RowsTop);
+    });
+
+    [Fact]
     public void WindowsProcessesGetTheirOwnSectionOnlyWhenEnabled() => AvaloniaTestHost.RunWithFluentTheme(static () =>
     {
         using ProcessIconService processIconService = new();
@@ -433,7 +478,6 @@ public sealed class ProcessTableCanvasSemanticGroupTests
             AppSettings.GridFontSizeDefault,
             TaskManagerGridFontWeight.Normal,
             AppSettings.GridRowSpacingDefault,
-            ProcessLiveTotalAppearance.Default,
             TestPalettes.Default(),
             new TaskManagerWindowResources(),
             isLightTheme: false);
@@ -465,6 +509,33 @@ public sealed class ProcessTableCanvasSemanticGroupTests
         new(20, 400, -1, "other.exe", OtherPath, ProcessIndependentWindowState.Qualifying,
             PrivateBytes: 1_600, RootBasePriority)
     ];
+
+    /// <summary>The default browser group and singleton with private memory in whole, distinct kibibytes.</summary>
+    private static ProcessRow[] CreateKibibyteRows() =>
+    [
+        new(10, 100, -1, "browser.exe", BrowserPath, ProcessIndependentWindowState.None,
+            PrivateBytes: 1 * 1_024, RootBasePriority),
+        new(11, 200, 10, "browser.exe", BrowserPath, ProcessIndependentWindowState.Qualifying,
+            PrivateBytes: 2 * 1_024, WindowBasePriority),
+        new(12, 300, 10, "alpha.exe", AlphaPath, ProcessIndependentWindowState.None,
+            PrivateBytes: 4 * 1_024, RootBasePriority),
+        new(13, 350, 10, "zeta.exe", ZetaPath, ProcessIndependentWindowState.None,
+            PrivateBytes: 8 * 1_024, RootBasePriority),
+        new(20, 400, -1, "other.exe", OtherPath, ProcessIndependentWindowState.Qualifying,
+            PrivateBytes: 16 * 1_024, RootBasePriority)
+    ];
+
+    private static void ShowPrivateMemoryLiveTotalInKibibytes(ProcessTableCanvas canvas)
+    {
+        ProcessColumnSetting setting = canvas.GetColumnSetting(ProcessTableColumnKind.PrivateMemory);
+        setting.ShowLiveTotal = true;
+        setting.MemoryUnit = ProcessMemoryUnit.Kilobytes;
+        setting.MemorySuffix = "K";
+        canvas.ApplyColumnProperties(setting);
+    }
+
+    private static string? GetPrivateMemoryLiveTotal(ProcessTableCanvas canvas) =>
+        GetPrivateField<string?[]>(canvas, "_liveTotalTextsByColumn")[(int)ProcessTableColumnKind.PrivateMemory];
 
     /// <summary>Adds a child beneath alpha.exe, so alpha.exe heads a subgroup, and suspends alpha.exe.</summary>
     private static ProcessRow[] CreateRowsWithGrandchild() =>

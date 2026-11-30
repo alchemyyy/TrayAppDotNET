@@ -198,54 +198,6 @@ public sealed class AppSettingsTests
     }
 
     [Fact]
-    public void LiveTotalAppearanceDefaultsClampAndRoundTrip()
-    {
-        AppSettings settings = new() { Autosave = false };
-        Assert.Equal(AppSettings.LiveTotalFontSizeDefault, settings.LiveTotalFontSize);
-        Assert.Equal(TaskManagerGridFontWeight.Normal, settings.LiveTotalFontWeight);
-        Assert.Equal(AppSettings.LiveTotalHorizontalScaleDefault, settings.LiveTotalHorizontalScale);
-        Assert.Equal(AppSettings.LiveTotalTextGapDefault, settings.LiveTotalTextGap);
-        Assert.False(settings.ShowLiveTotalsAboveColumnNames);
-        Assert.Equal(ProcessLiveTotalAppearance.Default, ProcessLiveTotalAppearance.FromSettings(settings));
-
-        settings.LiveTotalFontSize = AppSettings.LiveTotalFontSizeMaximum + 10;
-        settings.LiveTotalFontWeight = (TaskManagerGridFontWeight)1;
-        settings.LiveTotalHorizontalScale = 0;
-        settings.LiveTotalTextGap = double.PositiveInfinity;
-        Assert.Equal(AppSettings.LiveTotalFontSizeMaximum, settings.LiveTotalFontSize);
-        Assert.Equal(TaskManagerGridFontWeight.Normal, settings.LiveTotalFontWeight);
-        Assert.Equal(AppSettings.LiveTotalHorizontalScaleMinimum, settings.LiveTotalHorizontalScale);
-        Assert.Equal(AppSettings.LiveTotalTextGapDefault, settings.LiveTotalTextGap);
-
-        string path = Path.Combine(Path.GetTempPath(), $"TaskManagerTrayAppDotNET-{Guid.NewGuid():N}.xml");
-        try
-        {
-            settings.LiveTotalFontSize = 11;
-            settings.LiveTotalFontWeight = TaskManagerGridFontWeight.SemiBold;
-            settings.LiveTotalHorizontalScale = 0.9;
-            settings.LiveTotalTextGap = 6;
-            settings.ShowLiveTotalsAboveColumnNames = true;
-            TrayXmlSerializer.WriteFile(path, settings);
-
-            ProcessLiveTotalAppearance loaded =
-                ProcessLiveTotalAppearance.FromSettings(AppSettings.LoadOrDefault(path));
-
-            Assert.Equal(
-                new ProcessLiveTotalAppearance(
-                    FontSize: 11,
-                    TaskManagerGridFontWeight.SemiBold,
-                    HorizontalScale: 0.9,
-                    TextGap: 6,
-                    ShowAboveColumnNames: true),
-                loaded);
-        }
-        finally
-        {
-            if (File.Exists(path)) File.Delete(path);
-        }
-    }
-
-    [Fact]
     public void HideUnusedProcessColumnsDefaultsOffAndPersistsWithoutAGlobalShellNotification()
     {
         AppSettings settings = new() { Autosave = false };

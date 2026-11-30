@@ -115,7 +115,6 @@ internal sealed class ProcessDetailsPage : TaskManagerPageLayout, ITaskManagerSe
             settings.GridFontSize,
             settings.GridFontWeight,
             settings.GridRowSpacing,
-            ProcessLiveTotalAppearance.FromSettings(settings),
             palette,
             resources,
             isLightTheme);

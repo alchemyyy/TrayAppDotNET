@@ -10,7 +10,6 @@ public sealed partial class TaskManagerSettingsWindow
         StackPanel stack = PageStack(L(nameof(AppStrings.Settings_Processes_SectionHeader)), palette);
         AddProcessGroupingCards(stack, palette);
         AddProcessZoomCards(stack, palette);
-        AddLiveTotalCards(stack, palette);
         stack.Children.Add(TrayAppDotNETSettingsUI.SubsectionHeader(
             L(nameof(AppStrings.Settings_Processes_ColumnsAndSearch_Header)),
             palette));
@@ -229,80 +228,6 @@ public sealed partial class TaskManagerSettingsWindow
             palette,
             searchKeywords: [L(nameof(AppStrings.Settings_Processes_FontWeight_SearchKeywords))],
             node: ControlMap.Settings.ProcessesPage.FontWeight));
-    }
-
-    private void AddLiveTotalCards(StackPanel stack, SettingsPalette palette)
-    {
-        stack.Children.Add(TrayAppDotNETSettingsUI.SubsectionHeader(
-            L(nameof(AppStrings.Settings_Processes_LiveTotals_Header)),
-            palette));
-        stack.Children.Add(BoolCard(
-            L(nameof(AppStrings.Settings_Processes_ShowTotalsAboveColumnNames_Title)),
-            L(nameof(AppStrings.Settings_Processes_ShowTotalsAboveColumnNames_Description)),
-            _settings.ShowLiveTotalsAboveColumnNames,
-            value => _settings.ShowLiveTotalsAboveColumnNames = value,
-            palette,
-            searchKeywords: [L(nameof(AppStrings.Settings_Processes_ShowTotalsAboveColumnNames_SearchKeywords))],
-            node: ControlMap.Settings.ProcessesPage.ShowTotalsAboveColumnNames));
-        stack.Children.Add(TrackResettableNumber(ResettableDoubleCard(
-            L(nameof(AppStrings.Settings_Processes_TotalFontSize_Title)),
-            L(nameof(AppStrings.Settings_Processes_TotalFontSize_Description)),
-            () => _settings.LiveTotalFontSize,
-            value => _settings.LiveTotalFontSize = value,
-            static () => AppSettings.LiveTotalFontSizeDefault,
-            AppSettings.LiveTotalFontSizeMinimum,
-            AppSettings.LiveTotalFontSizeMaximum,
-            palette,
-            ResetText,
-            out SettingsResettableNumber fontSize,
-            DIPSuffix,
-            [L(nameof(AppStrings.Settings_Processes_TotalFontSize_SearchKeywords))],
-            step: GridTypographyStep,
-            node: ControlMap.Settings.ProcessesPage.TotalFontSize.ID), fontSize));
-        stack.Children.Add(ComboCard(
-            L(nameof(AppStrings.Settings_Processes_TotalFontWeight_Title)),
-            L(nameof(AppStrings.Settings_Processes_TotalFontWeight_Description)),
-            FontWeightItems(),
-            _settings.LiveTotalFontWeight.ToString(),
-            tag =>
-            {
-                if (Enum.TryParse(tag, out TaskManagerGridFontWeight value))
-                    _settings.LiveTotalFontWeight = value;
-            },
-            palette,
-            searchKeywords: [L(nameof(AppStrings.Settings_Processes_TotalFontWeight_SearchKeywords))],
-            node: ControlMap.Settings.ProcessesPage.TotalFontWeight));
-        stack.Children.Add(TrackResettableNumber(ResettableDoubleCard(
-            L(nameof(AppStrings.Settings_Processes_TotalWidth_Title)),
-            L(nameof(AppStrings.Settings_Processes_TotalWidth_Description)),
-            () => _settings.LiveTotalHorizontalScale * PercentScale,
-            value => _settings.LiveTotalHorizontalScale = value / PercentScale,
-            static () => AppSettings.LiveTotalHorizontalScaleDefault * PercentScale,
-            AppSettings.LiveTotalHorizontalScaleMinimum * PercentScale,
-            AppSettings.LiveTotalHorizontalScaleMaximum * PercentScale,
-            palette,
-            ResetText,
-            out SettingsResettableNumber horizontalScale,
-            PercentSuffix,
-            [L(nameof(AppStrings.Settings_Processes_TotalWidth_SearchKeywords))],
-            decimalPlaces: 0,
-            step: LiveTotalHorizontalScaleStepPercent,
-            node: ControlMap.Settings.ProcessesPage.TotalWidth.ID), horizontalScale));
-        stack.Children.Add(TrackResettableNumber(ResettableDoubleCard(
-            L(nameof(AppStrings.Settings_Processes_TotalTextGap_Title)),
-            L(nameof(AppStrings.Settings_Processes_TotalTextGap_Description)),
-            () => _settings.LiveTotalTextGap,
-            value => _settings.LiveTotalTextGap = value,
-            static () => AppSettings.LiveTotalTextGapDefault,
-            AppSettings.LiveTotalTextGapMinimum,
-            AppSettings.LiveTotalTextGapMaximum,
-            palette,
-            ResetText,
-            out SettingsResettableNumber textGap,
-            DIPSuffix,
-            [L(nameof(AppStrings.Settings_Processes_TotalTextGap_SearchKeywords))],
-            step: GridTypographyStep,
-            node: ControlMap.Settings.ProcessesPage.TotalTextGap.ID), textGap));
     }
 
     private static IReadOnlyList<(string Tag, string Text)> FontWeightItems() =>
