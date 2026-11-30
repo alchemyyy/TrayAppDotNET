@@ -2253,7 +2253,7 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
         PerformanceMetricHistory Write);
 
     /// <summary>One device in the device column: a preview graph beside the title and up to two lines.</summary>
-    private sealed class PerformanceDeviceCard : Border
+    private sealed class PerformanceDeviceCard : Border, IPerformanceDeviceRowPressVisual
     {
         private readonly SettingsPalette _palette;
         private readonly Border _surface;
@@ -2264,6 +2264,7 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
         private Color _accent;
         private IBrush _accentBrush;
         private bool _isPointerOver;
+        private bool _isPressed;
         private bool _isSelected;
         private PerformanceDeviceCardText _text;
 
@@ -2404,16 +2405,26 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
 
         private void OnPointerExited(object? sender, PointerEventArgs eventArgs)
         {
+            // The column's capture during a press moves pointer-over off the card; the press reports it instead
+            if (_isPressed) return;
             _isPointerOver = false;
             UpdateSurface();
         }
 
+        public void SetPressed(bool isPressed, bool isPointerOver)
+        {
+            _isPressed = isPressed;
+            _isPointerOver = isPointerOver;
+            UpdateSurface();
+        }
+
+        // A press keeps the card's hover look rather than a pressed color of its own
         private void UpdateSurface()
         {
             _surface.Background = TrayAppDotNETSettingsUI.Brush(
                 _isSelected
                     ? _palette.SearchListItemSelected
-                    : _isPointerOver
+                    : _isPressed || _isPointerOver
                         ? _palette.HoverDeep
                         : _palette.Background);
             _surface.BorderBrush = _isSelected

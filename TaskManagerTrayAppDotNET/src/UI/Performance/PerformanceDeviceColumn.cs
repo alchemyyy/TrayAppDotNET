@@ -90,6 +90,17 @@ internal readonly record struct PerformanceDeviceRowGeometry(
     double Height);
 
 /// <summary>
+/// A device row's content told while the column holds a press on it. Capturing the pointer on the row host moves
+/// pointer-over off the content, so the content takes its pressed and hover looks from here instead.
+/// </summary>
+internal interface IPerformanceDeviceRowPressVisual
+{
+    /// <param name="isPressed">Whether the column holds a press on the row.</param>
+    /// <param name="isPointerOver">Whether the pointer is over the row as the press begins or ends.</param>
+    void SetPressed(bool isPressed, bool isPointerOver);
+}
+
+/// <summary>
 /// Hosts caller-styled Performance device rows and adds selection and reorder behavior.
 /// </summary>
 internal sealed class PerformanceDeviceColumn : StackPanel, IDisposable
@@ -264,6 +275,7 @@ internal sealed class PerformanceDeviceColumn : StackPanel, IDisposable
         _pressPosition = eventArgs.GetPosition(this);
         _pressedRowPointerOffsetY = eventArgs.GetPosition(host).Y;
         _targetIndex = _rows.IndexOf(row);
+        (row.Content as IPerformanceDeviceRowPressVisual)?.SetPressed(isPressed: true, isPointerOver: true);
         _isDragging = false;
         host.Focus();
 
@@ -338,11 +350,14 @@ internal sealed class PerformanceDeviceColumn : StackPanel, IDisposable
         bool wasDragging = _isDragging;
         int sourceIndex = _rows.IndexOf(pressedRow);
         int targetIndex = _targetIndex;
+        // A dragged row follows the pointer, so a drop also lands it under the pointer
         Point releasePosition = eventArgs.GetPosition(host);
-        bool isClick = !wasDragging
-                       && new Rect(x: 0, y: 0, host.Bounds.Width, host.Bounds.Height).Contains(releasePosition);
+        bool releasedOverRow = new Rect(x: 0, y: 0, host.Bounds.Width, host.Bounds.Height).Contains(releasePosition);
+        bool isClick = !wasDragging && releasedOverRow;
 
         ResetGesture(true);
+        // Released over the row it stays hovered, as a button does after a click
+        (pressedRow.Content as IPerformanceDeviceRowPressVisual)?.SetPressed(isPressed: false, releasedOverRow);
 
         if (wasDragging)
         {
@@ -509,8 +524,10 @@ internal sealed class PerformanceDeviceColumn : StackPanel, IDisposable
     private void ResetGesture(bool releasePointer)
     {
         IPointer? pointer = _capturedPointer;
+        RowEntry? pressedRow = _pressedRow;
         _capturedPointer = null;
         _pressedRow = null;
+        (pressedRow?.Content as IPerformanceDeviceRowPressVisual)?.SetPressed(isPressed: false, isPointerOver: false);
         _pressPosition = default;
         _pressedRowPointerOffsetY = 0;
         _targetIndex = -1;
