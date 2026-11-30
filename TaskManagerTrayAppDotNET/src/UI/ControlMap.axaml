@@ -238,8 +238,8 @@
                     <Leaf ID="ExpandCommandLine" Kind="Region" IsRepeated="True" IsTabStop="False"
                           Pointer="DoubleClick" Event="OnPointerPressed"
                           Source="ProcessTableCanvas.TryGetCommandLineExpansionTarget"
-                          Description="Command line cell beyond the second column, with CommandLineExpansion on; slides it
-                                       open leftwards to the second column's left edge. Scrolling keeps it; focus loss,
+                          Description="Command line cell beyond the second column, with CommandLineExpansion on; widens it
+                                       leftwards to the second column's left edge at once. Scrolling keeps it; focus loss,
                                        deactivation or a press anywhere but the viewport scrollbars closes it" />
                     <Leaf ID="RowMenu" Kind="Region" IsRepeated="True" IsTabStop="False" Pointer="RightClick"
                           Event="OnPointerPressed" Source="ProcessTableCanvas.CreateRowContextMenuRequest"

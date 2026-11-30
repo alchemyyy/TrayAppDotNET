@@ -5730,8 +5730,7 @@ internal sealed partial class ProcessTableCanvas : TaskManagerGridControl
             resources.AxamlProcessTable.TreeExpanderLineThickness,
             resources.AxamlProcessTable.RootLineGlyphWidth,
             resources.AxamlProcessTable.RootLineGlyphHeight,
-            Math.Clamp(resources.AxamlProcessTable.FilterContextRowOpacity, min: 0, max: 1),
-            Math.Max(val1: 0, resources.AxamlProcessTable.CommandLineExpansionMilliseconds));
+            Math.Clamp(resources.AxamlProcessTable.FilterContextRowOpacity, min: 0, max: 1));
 
 #if DEBUG
     private static ProcessTableAXAMLColumnWidths CreateAXAMLColumnWidths(
@@ -6226,8 +6225,7 @@ internal sealed partial class ProcessTableCanvas : TaskManagerGridControl
         double TreeExpanderLineThickness,
         double RootLineGlyphWidth,
         double RootLineGlyphHeight,
-        double FilterContextRowOpacity,
-        double CommandLineExpansionMilliseconds);
+        double FilterContextRowOpacity);
 
     private enum HeaderInteractionMode : byte
     {

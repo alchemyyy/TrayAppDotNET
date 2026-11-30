@@ -166,7 +166,7 @@ public sealed class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>
         set => SetField(ref field, value);
     }
 
-    /// <summary>Gets whether double-clicking a Processes Command line cell slides it open over its row.</summary>
+    /// <summary>Gets whether double-clicking a Processes Command line cell widens it over its row.</summary>
     public bool EnableCommandLineExpansion
     {
         get;

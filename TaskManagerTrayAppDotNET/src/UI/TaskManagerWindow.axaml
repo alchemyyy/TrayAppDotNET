@@ -313,8 +313,6 @@
   <sys:Double x:Key="ProcessTable.RootLineGlyphHeight">10.1</sys:Double>
   <!-- Opacity of grouped rows a search keeps only as tree context for a match: non-matching ancestors and descendants -->
   <sys:Double x:Key="ProcessTable.FilterContextRowOpacity">0.45</sys:Double>
-  <!-- Duration of the double-clicked Command line cell's slide leftwards to the second column's left edge -->
-  <sys:Double x:Key="ProcessTable.CommandLineExpansionMilliseconds">160</sys:Double>
   <!-- Task Manager's Status glyph colors (Fluent caution and success); not responding uses Fluent critical -->
   <Color x:Key="ProcessTable.DarkStatusSuspendedGlyphColor">#FCE100</Color>
   <Color x:Key="ProcessTable.LightStatusSuspendedGlyphColor">#9D5D00</Color>

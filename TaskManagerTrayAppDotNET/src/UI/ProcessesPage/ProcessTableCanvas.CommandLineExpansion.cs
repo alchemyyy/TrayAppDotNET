@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -11,9 +10,9 @@ using TrayAppDotNETCommon.UI.Controls;
 namespace TaskManagerTrayAppDotNET.UI.ProcessesPage;
 
 /// <summary>
-/// Double-clicking a Command line cell slides that row's command line leftwards over the row until it starts at
-/// the second column's left edge. Scrolling keeps it; any focus loss, or a press anywhere but the table's
-/// scrollbars, restores the row at once.
+/// Double-clicking a Command line cell widens that row's command line leftwards over the row so it starts at the
+/// second column's left edge. Scrolling keeps it; any focus loss, or a press anywhere but the table's scrollbars,
+/// restores the row at once.
 /// </summary>
 internal sealed partial class ProcessTableCanvas
 {
@@ -25,9 +24,6 @@ internal sealed partial class ProcessTableCanvas
     private readonly bool _enableCommandLineExpansion;
     private readonly bool _commandLineClickSkipsTreeToggle;
     private ProcessInstanceKey? _expandedCommandLineProcess;
-    private long _commandLineExpansionStartTimestamp;
-    private bool _commandLineExpansionFrameRequested;
-    private Action<TimeSpan>? _commandLineExpansionFrameCallback;
     private TopLevel? _commandLineExpansionTopLevel;
     private SettingsScrollViewport? _commandLineExpansionScrollViewport;
     private TextLayout? _commandLineExpansionText;
@@ -107,9 +103,7 @@ internal sealed partial class ProcessTableCanvas
     private void ExpandCommandLine(ProcessInstanceKey instanceKey)
     {
         _expandedCommandLineProcess = instanceKey;
-        _commandLineExpansionStartTimestamp = Stopwatch.GetTimestamp();
         InvalidateLayers(RenderLayerMask.CommandLineExpansion);
-        RequestCommandLineExpansionFrame();
     }
 
     private void CollapseCommandLineExpansion()
@@ -140,32 +134,6 @@ internal sealed partial class ProcessTableCanvas
 
         Visual tableSurface = this.GetVisualParent() ?? this;
         return !ReferenceEquals(tableSurface, source) && !tableSurface.IsVisualAncestorOf(source);
-    }
-
-    private void RequestCommandLineExpansionFrame()
-    {
-        if (_commandLineExpansionFrameRequested || _commandLineExpansionTopLevel is not { } topLevel) return;
-
-        _commandLineExpansionFrameRequested = true;
-        topLevel.RequestAnimationFrame(_commandLineExpansionFrameCallback ??= OnCommandLineExpansionFrame);
-    }
-
-    private void OnCommandLineExpansionFrame(TimeSpan frameTime)
-    {
-        _commandLineExpansionFrameRequested = false;
-        if (IsTaskManagerGridDisposed || _expandedCommandLineProcess == null) return;
-
-        InvalidateLayers(RenderLayerMask.CommandLineExpansion);
-        if (GetCommandLineExpansionProgress() < 1) RequestCommandLineExpansionFrame();
-    }
-
-    private double GetCommandLineExpansionProgress()
-    {
-        double durationMilliseconds = _visualMetrics.CommandLineExpansionMilliseconds;
-        if (durationMilliseconds <= 0) return 1;
-
-        double elapsedMilliseconds = Stopwatch.GetElapsedTime(_commandLineExpansionStartTimestamp).TotalMilliseconds;
-        return Math.Clamp(elapsedMilliseconds / durationMilliseconds, min: 0, max: 1);
     }
 
     /// <summary>Finds the expanded row's display position, or fails once its row or the column left the table.</summary>
@@ -202,9 +170,7 @@ internal sealed partial class ProcessTableCanvas
 
         ProcessTableColumn[] columns = DisplayColumns;
         ProcessTableColumn column = columns[columnIndex];
-        double targetLeft = columns[CommandLineExpansionTargetColumnIndex].Left;
-        double easedProgress = 1 - Math.Pow(1 - GetCommandLineExpansionProgress(), y: 3);
-        double left = column.Left + (targetLeft - column.Left) * easedProgress;
+        double left = columns[CommandLineExpansionTargetColumnIndex].Left;
         double top = RowsTop + visibleIndex * _metrics.RowHeight;
         Rect bounds = new(left, top, Math.Max(val1: 0, column.Right - left), _metrics.RowHeight);
 
@@ -220,10 +186,9 @@ internal sealed partial class ProcessTableCanvas
         if (clip.Width <= 0 || clip.Height <= 0) return;
 
         int rowIndex = _visibleRowIndexes[visibleIndex];
-        // Laid out once at the final width; the clip reveals it as the cell slides open
         TextLayout text = GetCommandLineExpansionText(
             GetCellDisplayValue(rowIndex, ProcessTableColumnKind.CommandLine),
-            column.Right - targetLeft - _metrics.CellPadding * 2);
+            bounds.Width - _metrics.CellPadding * 2);
         double textTop = top + Math.Max(val1: 0, (_metrics.RowHeight - _metrics.RowTextHeight) / 2);
         using (context.PushClip(clip))
         {
