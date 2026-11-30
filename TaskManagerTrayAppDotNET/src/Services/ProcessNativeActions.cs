@@ -481,13 +481,7 @@ internal static class ProcessNativeActions
     {
         if (!TryResolveImagePath(target, out string imagePath, out errorMessage)) return false;
 
-        return ExplorerProcessLauncher.TryShellExecute(
-            imagePath,
-            arguments: null,
-            workingDirectory: Path.GetDirectoryName(imagePath),
-            verb: "properties",
-            out _,
-            out errorMessage);
+        return ShellFileActions.TryShowProperties(imagePath, out errorMessage);
     }
 
     public static bool TrySwitchToWindow(ProcessTerminationTarget target, out string errorMessage) =>

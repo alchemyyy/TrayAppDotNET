@@ -61,17 +61,37 @@ internal static class ShellFileActions
     }
 
     /// <summary>Shows the shell Properties sheet for an existing file or directory.</summary>
+    /// <remarks>
+    /// "properties" is a context-menu verb, not a file association, so Explorer's automation ShellExecute
+    /// cannot run it. Shell32 hosts the sheet on its own thread in this process; no child process starts.
+    /// </remarks>
     public static bool TryShowProperties(string? path, out string errorMessage)
     {
         if (!TryNormalizeExistingPath(path, out string normalizedPath, out errorMessage)) return false;
 
-        return ExplorerProcessLauncher.TryShellExecute(
-            normalizedPath,
-            arguments: null,
-            workingDirectory: Path.GetDirectoryName(normalizedPath),
-            verb: "properties",
-            out _,
-            out errorMessage);
+        using ComApartmentScope apartment = ComApartmentScope.Enter(
+            Ole32.COINIT_MULTITHREADED | Ole32.COINIT_DISABLE_OLE1DDE);
+        if (!apartment.IsUsable)
+        {
+            errorMessage = DescribeShellError("COM initialization failed", apartment.HResult);
+            return false;
+        }
+
+        if (NativeMethods.SHObjectProperties(
+                IntPtr.Zero,
+                NativeMethods.ShellObjectPropertiesFilePath,
+                normalizedPath,
+                propertyPage: null))
+        {
+            errorMessage = string.Empty;
+            return true;
+        }
+
+        int lastError = Marshal.GetLastWin32Error();
+        errorMessage = lastError != 0
+            ? $"The Properties window could not be opened: {new Win32Exception(lastError).Message}."
+            : "The Properties window could not be opened.";
+        return false;
     }
 
     private static bool TryNormalizeExistingPath(
@@ -131,5 +151,15 @@ internal static class ShellFileActions
             uint itemCount,
             IntPtr itemIDLists,
             uint flags);
+
+        public const uint ShellObjectPropertiesFilePath = 0x00000002;
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SHObjectProperties(
+            IntPtr window,
+            uint objectType,
+            string objectName,
+            string? propertyPage);
     }
 }
