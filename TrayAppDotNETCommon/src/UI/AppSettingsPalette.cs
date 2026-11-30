@@ -16,7 +16,14 @@ public static class AppSettingsPalette
     /// flyout background). Every other slot, including the Deep colors, comes from <paramref name="theme"/>.
     /// </summary>
     public static SettingsPalette Create(AppTheme theme, Color background, Color foreground, bool isLight) =>
-        Create(theme, background, foreground, isLight, theme.Hover.For(isLight), theme.Pressed.For(isLight));
+        Create(
+            theme,
+            background,
+            foreground,
+            isLight,
+            theme.Hover.For(isLight),
+            theme.Pressed.For(isLight),
+            theme.PressedDeep.For(isLight));
 
     /// <summary>
     /// Palette for the window background and text color the user chose in <paramref name="settings"/>, or the theme
@@ -33,6 +40,25 @@ public static class AppSettingsPalette
     }
 
     /// <summary>
+    /// Palette whose pressed states light a hovered control further, as the flyout buttons do, instead of darkening
+    /// it: <see cref="SettingsPalette.Pressed"/> and <see cref="SettingsPalette.PressedDeep"/> both take
+    /// <see cref="AppTheme.ButtonPressed"/>, while hover keeps the settings-row colors.
+    /// </summary>
+    public static SettingsPalette CreateWithFlyoutPresses(AppTheme? theme, AppSettingsCommon? settings, bool isLight)
+    {
+        AppTheme resolvedTheme = theme ?? AppTheme.Default;
+        Color pressed = resolvedTheme.ButtonPressed.For(isLight);
+        return Create(
+            resolvedTheme,
+            resolvedTheme.ResolveBackground(settings, isLight),
+            resolvedTheme.ResolveForeground(settings, isLight),
+            isLight,
+            resolvedTheme.Hover.For(isLight),
+            pressed,
+            pressed);
+    }
+
+    /// <summary>
     /// Flyout variant: hover and pressed use the flyout button colors (<see cref="AppTheme.ButtonHover"/>,
     /// <see cref="AppTheme.ButtonPressed"/>) instead of the settings-row ones.
     /// </summary>
@@ -43,7 +69,8 @@ public static class AppSettingsPalette
             theme.ResolveForeground(settings, isLight),
             isLight,
             theme.ButtonHover.For(isLight),
-            theme.ButtonPressed.For(isLight));
+            theme.ButtonPressed.For(isLight),
+            theme.PressedDeep.For(isLight));
 
     private static SettingsPalette Create(
         AppTheme theme,
@@ -51,7 +78,8 @@ public static class AppSettingsPalette
         Color foreground,
         bool isLight,
         Color hover,
-        Color pressed) =>
+        Color pressed,
+        Color pressedDeep) =>
         new(
             background,
             foreground,
@@ -75,6 +103,6 @@ public static class AppSettingsPalette
             theme.CloseButtonPressed.For(isLight),
             theme.CloseButtonGlyphActive.For(isLight),
             theme.HoverDeep.For(isLight),
-            theme.PressedDeep.For(isLight),
+            pressedDeep,
             theme.ControlBackgroundDeep.For(isLight));
 }

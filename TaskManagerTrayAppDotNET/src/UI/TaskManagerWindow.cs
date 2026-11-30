@@ -120,6 +120,10 @@ internal sealed class TaskManagerWindow : SettingsWindowCommon<TaskManagerPage>
     protected override AppTheme? SettingsTheme => _theme;
     protected override bool UseWindows11SettingsNavigation => true;
 
+    // Presses light a hovered control further, as the TADN flyout buttons do, instead of darkening it
+    protected override SettingsPalette ResolvePalette() =>
+        AppSettingsPalette.CreateWithFlyoutPresses(SettingsTheme, CommonSettings, ResolveEffectiveIsLight());
+
     // The main window keeps its own sidebar width; a resize saves it without rebuilding the window
     protected override ISettingsSidebarWidthSettings SidebarWidthSettings => _settings.MainWindowSidebar;
     protected override bool ShowSettingsSearchBox => false;

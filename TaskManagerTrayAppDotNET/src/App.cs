@@ -138,8 +138,9 @@ internal sealed class TaskManagerAvaloniaApp : Application
             GetThemePath = AppThemeStore.GetDefaultPath,
             LoadTheme = AppThemeStore.LoadOrDefault,
             LoadAppIcon = static () => AppServices.AppIcon.LoadWindowIcon(),
+            // Presses light a hovered control further, as the TADN flyout buttons do, instead of darkening it
             CreatePalette = static (theme, settings) =>
-                AppSettingsPalette.Create(theme, settings, AppTheme.ResolveIsLight(settings, theme)),
+                AppSettingsPalette.CreateWithFlyoutPresses(theme, settings, AppTheme.ResolveIsLight(settings, theme)),
             SaveSettings = static settings => settings.Save(),
             SaveSettingsOnExit = static settings => settings.SaveOnExit()
         };

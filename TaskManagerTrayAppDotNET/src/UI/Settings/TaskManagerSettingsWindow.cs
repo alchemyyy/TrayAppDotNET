@@ -61,6 +61,10 @@ public sealed partial class TaskManagerSettingsWindow : SettingsWindowCommon<Tas
 
     protected override bool OpensAtScreenProportionalHeight => true;
 
+    // Presses light a hovered control further, as the TADN flyout buttons do, instead of darkening it
+    protected override SettingsPalette ResolvePalette() =>
+        AppSettingsPalette.CreateWithFlyoutPresses(SettingsTheme, CommonSettings, ResolveEffectiveIsLight());
+
     protected override TaskManagerSettingsPage DefaultPageKey => TaskManagerSettingsPage.General;
 
     protected override string HeaderText => L(nameof(AppStrings.TaskManager_SettingsWindow_Header));
