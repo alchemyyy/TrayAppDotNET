@@ -187,7 +187,7 @@
     <Using Include="TrayAppDotNETCommon.TestSupport" />
   </ItemGroup>
 
-  <!-- Every app runs with a hard GC heap limit and an 8 MiB generation 0 budget. The default budget follows the CPU
+  <!-- Every app runs with a hard GC heap limit and a 6 MiB generation 0 budget. The default budget follows the CPU
        cache size (10 MiB on a desktop CPU), and an idle tray app keeps that much garbage committed until it allocates
        enough to collect it; the smaller budget costs only more frequent, sub-millisecond gen0 collections. An app that
        needs more sets TrayAppDotNETGCHeapHardLimitBytes or TrayAppDotNETGCGen0MaxBudgetBytes. -->
@@ -195,7 +195,7 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <TrayAppDotNETGCHeapHardLimitBytes Condition="'$(TrayAppDotNETGCHeapHardLimitBytes)' == ''">104857600</TrayAppDotNETGCHeapHardLimitBytes>
-    <TrayAppDotNETGCGen0MaxBudgetBytes Condition="'$(TrayAppDotNETGCGen0MaxBudgetBytes)' == ''">8388608</TrayAppDotNETGCGen0MaxBudgetBytes>
+    <TrayAppDotNETGCGen0MaxBudgetBytes Condition="'$(TrayAppDotNETGCGen0MaxBudgetBytes)' == ''">6291456</TrayAppDotNETGCGen0MaxBudgetBytes>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(TrayAppDotNETIsAppProject)' == 'true'">

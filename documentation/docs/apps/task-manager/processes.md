@@ -67,6 +67,7 @@ A group with a single process is just that process's row. For bigger groups, it 
 How the group totals are built:
 
 - CPU, Disk, Disk read, Disk write, Network, GPU and NPU usage, memory, handles, threads, objects, page faults and I/O counters are added up.
+- **CPU (single)** shows the busiest member's value, since the group's busiest thread is one of its members' busiest threads.
 - **Lifetime** shows the longest-lived member.
 - **Status** on a synthetic group row shows the most urgent status of any member. On a root-process group row it's blank, and the **Root** entry carries the process's own status.
 - Everything else (PID, user name, command line, etc.) comes from the process that leads the group.

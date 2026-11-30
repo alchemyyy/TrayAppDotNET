@@ -18,7 +18,6 @@ internal static class SemanticProcessAggregation
         return column switch
         {
             ProcessTableColumnKind.CPU
-                or ProcessTableColumnKind.CPUSingle
                 or ProcessTableColumnKind.Disk
                 or ProcessTableColumnKind.DiskRead
                 or ProcessTableColumnKind.DiskWrite
@@ -29,6 +28,11 @@ internal static class SemanticProcessAggregation
                     snapshot,
                     memberRowIndexes,
                     column),
+            // The busiest thread of any member is the group's busiest thread; summing could pass 100 %
+            ProcessTableColumnKind.CPUSingle => MaximumDouble(
+                snapshot,
+                memberRowIndexes,
+                column),
             ProcessTableColumnKind.Lifetime => MaximumNonNegative(
                 snapshot,
                 memberRowIndexes,
@@ -97,6 +101,22 @@ internal static class SemanticProcessAggregation
         }
 
         return BitConverter.DoubleToInt64Bits(hasValue ? total : -1);
+    }
+
+    private static long MaximumDouble(
+        ProcessSnapshotBuffer snapshot,
+        ReadOnlySpan<int> memberRowIndexes,
+        ProcessTableColumnKind column)
+    {
+        double maximum = -1;
+        for (int memberIndex = 0; memberIndex < memberRowIndexes.Length; memberIndex++)
+        {
+            double value = BitConverter.Int64BitsToDouble(
+                snapshot.GetDynamicNumeric(memberRowIndexes[memberIndex], column));
+            if (double.IsFinite(value) && value > maximum) maximum = value;
+        }
+
+        return BitConverter.DoubleToInt64Bits(maximum);
     }
 
     private static long MaximumNonNegative(

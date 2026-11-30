@@ -29,6 +29,25 @@ public sealed class SemanticProcessAggregationTests
     }
 
     [Fact]
+    public void CPUSingleAggregateUsesTheBusiestMemberInsteadOfSumming()
+    {
+        ProcessSnapshotBuffer snapshot = CreateSnapshot(
+            ProcessTableColumnKind.CPUSingle,
+            EncodeDouble(60),
+            EncodeDouble(-1),
+            EncodeDouble(85.5),
+            EncodeDouble(70));
+
+        long aggregate = SemanticProcessAggregation.AggregateDynamicNumeric(
+            snapshot,
+            [0, 1, 2, 3],
+            ProcessTableColumnKind.CPUSingle,
+            representativeRowIndex: 0);
+
+        Assert.Equal(expected: 85.5, BitConverter.Int64BitsToDouble(aggregate), precision: 10);
+    }
+
+    [Fact]
     public void MemoryAggregateIgnoresUnavailableMembers()
     {
         ProcessSnapshotBuffer snapshot = CreateSnapshot(
