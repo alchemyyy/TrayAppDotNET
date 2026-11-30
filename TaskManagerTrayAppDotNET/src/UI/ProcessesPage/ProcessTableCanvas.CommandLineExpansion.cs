@@ -20,6 +20,10 @@ internal sealed partial class ProcessTableCanvas
     // The column the expansion reaches is the second one, so the Command line column must lie beyond it
     private const int CommandLineExpansionTargetColumnIndex = 1;
 
+    // Settings > Processes: whether a double-click expands a Command line cell, and whether a click on one skips
+    // the tree toggle a click on a grouped row otherwise does
+    private readonly bool _enableCommandLineExpansion;
+    private readonly bool _commandLineClickSkipsTreeToggle;
     private ProcessInstanceKey? _expandedCommandLineProcess;
     private long _commandLineExpansionStartTimestamp;
     private bool _commandLineExpansionFrameRequested;
@@ -70,7 +74,7 @@ internal sealed partial class ProcessTableCanvas
         out ProcessInstanceKey instanceKey)
     {
         instanceKey = default;
-        if ((uint)visibleIndex >= (uint)_visibleRowCount) return false;
+        if (!_enableCommandLineExpansion || (uint)visibleIndex >= (uint)_visibleRowCount) return false;
 
         ProcessTableColumn[] columns = DisplayColumns;
         int columnIndex = ProcessTableLayout.HitTestColumn(positionX, columns);
@@ -86,6 +90,18 @@ internal sealed partial class ProcessTableCanvas
 
         instanceKey = row.InstanceKey;
         return true;
+    }
+
+    /// <summary>Returns whether a click lands on a process row's Command line cell, which then skips the tree toggle.</summary>
+    private bool IsTreeToggleSkippedForCommandLineClick(int visibleIndex, double positionX)
+    {
+        if (!_commandLineClickSkipsTreeToggle || (uint)visibleIndex >= (uint)_visibleRowCount) return false;
+
+        ProcessTableColumn[] columns = DisplayColumns;
+        int columnIndex = ProcessTableLayout.HitTestColumn(positionX, columns);
+        return columnIndex >= 0
+               && columns[columnIndex].Kind == ProcessTableColumnKind.CommandLine
+               && !IsSemanticSectionRow(_visibleRowIndexes[visibleIndex]);
     }
 
     private void ExpandCommandLine(ProcessInstanceKey instanceKey)

@@ -29,6 +29,22 @@ public sealed partial class TaskManagerSettingsWindow
             palette,
             searchKeywords: [L(nameof(AppStrings.Settings_Processes_LeftAlignSearchBar_SearchKeywords))],
             node: ControlMap.Settings.ProcessesPage.LeftAlignSearchBar));
+        stack.Children.Add(BoolCard(
+            L(nameof(AppStrings.Settings_Processes_CommandLineExpansion_Title)),
+            L(nameof(AppStrings.Settings_Processes_CommandLineExpansion_Description)),
+            _settings.EnableCommandLineExpansion,
+            value => _settings.EnableCommandLineExpansion = value,
+            palette,
+            searchKeywords: [L(nameof(AppStrings.Settings_Processes_CommandLineExpansion_SearchKeywords))],
+            node: ControlMap.Settings.ProcessesPage.CommandLineExpansion));
+        stack.Children.Add(BoolCard(
+            L(nameof(AppStrings.Settings_Processes_CommandLineClickSkipsTreeToggle_Title)),
+            L(nameof(AppStrings.Settings_Processes_CommandLineClickSkipsTreeToggle_Description)),
+            _settings.CommandLineClickSkipsTreeToggle,
+            value => _settings.CommandLineClickSkipsTreeToggle = value,
+            palette,
+            searchKeywords: [L(nameof(AppStrings.Settings_Processes_CommandLineClickSkipsTreeToggle_SearchKeywords))],
+            node: ControlMap.Settings.ProcessesPage.CommandLineClickSkipsTreeToggle));
         stack.Children.Add(TrayAppDotNETSettingsUI.SubsectionHeader(
             L(nameof(AppStrings.Settings_Processes_Actions_Header)),
             palette));

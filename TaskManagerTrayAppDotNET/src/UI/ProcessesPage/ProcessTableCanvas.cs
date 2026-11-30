@@ -308,7 +308,9 @@ internal sealed partial class ProcessTableCanvas : TaskManagerGridControl
         double gridRowSpacing,
         SettingsPalette palette,
         TaskManagerWindowResources resources,
-        bool isLightTheme)
+        bool isLightTheme,
+        bool enableCommandLineExpansion = true,
+        bool commandLineClickSkipsTreeToggle = true)
     {
         ArgumentNullException.ThrowIfNull(processIconService);
         ArgumentNullException.ThrowIfNull(schema);
@@ -356,6 +358,8 @@ internal sealed partial class ProcessTableCanvas : TaskManagerGridControl
         _useRootProcessForSemanticGroups = useRootProcessForSemanticGroups;
         _useRootProcessForSemanticSubgroups = useRootProcessForSemanticSubgroups;
         _groupWindowsProcesses = groupWindowsProcesses;
+        _enableCommandLineExpansion = enableCommandLineExpansion;
+        _commandLineClickSkipsTreeToggle = commandLineClickSkipsTreeToggle;
         _liveResizeColumns = enableLiveColumnResizing
             ? new ProcessTableColumn[_columns.Length]
             : null;
@@ -1784,6 +1788,7 @@ internal sealed partial class ProcessTableCanvas : TaskManagerGridControl
         }
 
         if (pointerPoint.Properties.IsLeftButtonPressed
+            && !IsTreeToggleSkippedForCommandLineClick(visibleIndex, position.X)
             && TryHandleTreeRowClick(visibleIndex, eventArgs.KeyModifiers))
         {
             if (commandLineProcess is { } expandedProcess) ExpandCommandLine(expandedProcess);

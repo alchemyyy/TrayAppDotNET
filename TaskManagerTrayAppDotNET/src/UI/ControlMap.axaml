@@ -222,8 +222,9 @@
                     <Leaf ID="TreeToggle" Kind="Region" IsRepeated="True" IsTabStop="False"
                           Pointer="Click;Ctrl+Click" Event="OnPointerPressed"
                           Source="ProcessTableCanvas.TryHandleTreeRowClick"
-                          Description="Any column of a grouped parent or section row; Ctrl+Click expands or collapses
-                                       the whole subtree" />
+                          Description="Any column of a grouped parent or section row, except a process row's Command line
+                                       cell with CommandLineClickSkipsTreeToggle on; Ctrl+Click expands or collapses the
+                                       whole subtree" />
                     <Leaf ID="Row" Kind="Region" IsRepeated="True" IsTabStop="False"
                           Pointer="Click;Ctrl+Click;Shift+Click;Ctrl+Shift+Click" Event="OnPointerPressed"
                           Source="ProcessTableCanvas.ApplyPointerSelection"
@@ -237,9 +238,9 @@
                     <Leaf ID="ExpandCommandLine" Kind="Region" IsRepeated="True" IsTabStop="False"
                           Pointer="DoubleClick" Event="OnPointerPressed"
                           Source="ProcessTableCanvas.TryGetCommandLineExpansionTarget"
-                          Description="Command line cell beyond the second column; slides it open leftwards to the
-                                       second column's left edge. Scrolling keeps it; focus loss, deactivation or a
-                                       press anywhere but the viewport scrollbars closes it" />
+                          Description="Command line cell beyond the second column, with CommandLineExpansion on; slides it
+                                       open leftwards to the second column's left edge. Scrolling keeps it; focus loss,
+                                       deactivation or a press anywhere but the viewport scrollbars closes it" />
                     <Leaf ID="RowMenu" Kind="Region" IsRepeated="True" IsTabStop="False" Pointer="RightClick"
                           Event="OnPointerPressed" Source="ProcessTableCanvas.CreateRowContextMenuRequest"
                           Description="Selects the row unless already selected, then opens ProcessRowMenu; a Root line
@@ -609,6 +610,10 @@
             <Leaf ID="LiveColumnResizing" Kind="Toggle" Event="Callback"
                   Source="TaskManagerSettingsWindow.BuildProcessesPage" />
             <Leaf ID="LeftAlignSearchBar" Kind="Toggle" Event="Callback"
+                  Source="TaskManagerSettingsWindow.BuildProcessesPage" />
+            <Leaf ID="CommandLineExpansion" Kind="Toggle" Event="Callback"
+                  Source="TaskManagerSettingsWindow.BuildProcessesPage" />
+            <Leaf ID="CommandLineClickSkipsTreeToggle" Kind="Toggle" Event="Callback"
                   Source="TaskManagerSettingsWindow.BuildProcessesPage" />
             <Leaf ID="SkipExplorerRestartConfirmation" Kind="Toggle" Event="Callback"
                   Source="TaskManagerSettingsWindow.BuildProcessesPage" />

@@ -117,7 +117,9 @@ internal sealed class ProcessDetailsPage : TaskManagerPageLayout, ITaskManagerSe
             settings.GridRowSpacing,
             palette,
             resources,
-            isLightTheme);
+            isLightTheme,
+            settings.EnableCommandLineExpansion,
+            settings.CommandLineClickSkipsTreeToggle);
         _processCanvas.SelectedProcessChanged += OnSelectedProcessChanged;
         _processCanvas.RowHoverGeometryChanged += OnRowHoverGeometryChanged;
         _processCanvas.ViewportAnchorAdjustmentRequested += OnViewportAnchorAdjustmentRequested;

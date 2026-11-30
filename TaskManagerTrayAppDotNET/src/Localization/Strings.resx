@@ -318,6 +318,24 @@
   <data name="Settings_Processes_LeftAlignSearchBar_SearchKeywords" xml:space="preserve">
     <value>process search position search alignment</value>
   </data>
+  <data name="Settings_Processes_CommandLineExpansion_Title" xml:space="preserve">
+    <value>Expand command lines on double-click</value>
+  </data>
+  <data name="Settings_Processes_CommandLineExpansion_Description" xml:space="preserve">
+    <value>Double-click a Command line cell to slide it open over its row, so more of the command line fits.</value>
+  </data>
+  <data name="Settings_Processes_CommandLineExpansion_SearchKeywords" xml:space="preserve">
+    <value>command line double click expand slide wide full</value>
+  </data>
+  <data name="Settings_Processes_CommandLineClickSkipsTreeToggle_Title" xml:space="preserve">
+    <value>Command line clicks keep groups as they are</value>
+  </data>
+  <data name="Settings_Processes_CommandLineClickSkipsTreeToggle_Description" xml:space="preserve">
+    <value>Clicking a grouped row's Command line cell only selects it instead of expanding or collapsing its tree.</value>
+  </data>
+  <data name="Settings_Processes_CommandLineClickSkipsTreeToggle_SearchKeywords" xml:space="preserve">
+    <value>command line click group expand collapse tree toggle</value>
+  </data>
   <data name="Settings_Processes_Actions_Header" xml:space="preserve">
     <value>Actions</value>
   </data>

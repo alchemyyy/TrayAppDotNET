@@ -76,7 +76,7 @@ What a group row acts on matters when you end things: selecting a group row and 
 
 ### Expanding and Collapsing
 
-Click anywhere on an expandable row, in any column, not only the chevron.
+Click anywhere on an expandable row, in any column, not only the chevron. The **Command line** cell is the exception: with **Command line clicks keep groups as they are** on (the default, see [Columns and Search](#columns-and-search)), a click there only selects the row.
 
 - Clicking a collapsed row expands one level.
 - Clicking an expanded row collapses it and everything under it.
@@ -107,7 +107,7 @@ Click a column header to sort by it, click it again to reverse. Number columns s
 | ++shift++ + click | Selects the range from the last clicked row to this one. On an expandable row, with nothing else selected (or only that row), it instead expands the whole tree and selects the row and every row under it |
 | ++ctrl+shift++ + click | Adds that range to the selection |
 | Click empty space in the table | Clears the selection |
-| Double-click a **Command line** cell | Slides the command line open leftwards over its row, up to the left edge of the second column, so more of it fits. Scrolling keeps it open; clicking anywhere else (except the table's scrollbars) or switching away closes it. Nothing happens when **Command line** is the first or second column |
+| Double-click a **Command line** cell | Slides the command line open leftwards over its row, up to the left edge of the second column, so more of it fits. Scrolling keeps it open; clicking anywhere else (except the table's scrollbars) or switching away closes it. Nothing happens when **Command line** is the first or second column, or when **Expand command lines on double-click** is off |
 | Click anywhere else in the window | Clears the selection, except on **End task** |
 
 The selection follows the process, not the row position: it survives refreshes and re-sorting, and a process drops out of it when it exits. Collapsing a tree deselects the rows it hides.
@@ -472,6 +472,8 @@ The number cards have a **Reset** button. **Zoom** and **Stretch** reset to thei
 | --- | --- | --- |
 | **Live column resizing** | On | Reflow the table while dragging a divider. Off shows a guide line and applies on release. |
 | **Left-align search bar** | Off | Puts the search box at the left edge of the page area instead of centered in the window. This applies to the search box on every page. |
+| **Expand command lines on double-click** | On | Double-clicking a **Command line** cell slides it open over its row, see [Selecting Processes](#selecting-processes). |
+| **Command line clicks keep groups as they are** | On | A click on a grouped row's **Command line** cell only selects the row instead of expanding or collapsing its tree. |
 
 ### Actions
 

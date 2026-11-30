@@ -166,6 +166,20 @@ public sealed class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>
         set => SetField(ref field, value);
     }
 
+    /// <summary>Gets whether double-clicking a Processes Command line cell slides it open over its row.</summary>
+    public bool EnableCommandLineExpansion
+    {
+        get;
+        set => SetField(ref field, value);
+    } = true;
+
+    /// <summary>Gets whether a click on a Command line cell leaves a grouped row's tree as it is.</summary>
+    public bool CommandLineClickSkipsTreeToggle
+    {
+        get;
+        set => SetField(ref field, value);
+    } = true;
+
     /// <summary>
     /// Gets whether Set priority and Set affinity on a root-process group row also change every process in its tree.
     /// </summary>
