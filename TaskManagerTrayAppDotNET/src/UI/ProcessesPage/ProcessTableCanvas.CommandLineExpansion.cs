@@ -24,6 +24,9 @@ internal sealed partial class ProcessTableCanvas
     private readonly bool _enableCommandLineExpansion;
     private readonly bool _commandLineClickSkipsTreeToggle;
     private ProcessInstanceKey? _expandedCommandLineProcess;
+    // Set by a right-press on the expanded cell, whose row menu takes activation, then focus, from the window
+    // without restoring the row; the window's next activation or the next press clears it
+    private bool _keepsCommandLineExpansionForRowMenu;
     private TopLevel? _commandLineExpansionTopLevel;
     private SettingsScrollViewport? _commandLineExpansionScrollViewport;
     private TextLayout? _commandLineExpansionText;
@@ -47,7 +50,11 @@ internal sealed partial class ProcessTableCanvas
             OnTopLevelPointerPressed,
             RoutingStrategies.Tunnel,
             handledEventsToo: true);
-        if (_commandLineExpansionTopLevel is WindowBase window) window.Deactivated += OnTopLevelDeactivated;
+        if (_commandLineExpansionTopLevel is WindowBase window)
+        {
+            window.Deactivated += OnTopLevelDeactivated;
+            window.Activated += OnTopLevelActivated;
+        }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs eventArgs)
@@ -60,7 +67,7 @@ internal sealed partial class ProcessTableCanvas
     protected override void OnLostFocus(FocusChangedEventArgs eventArgs)
     {
         base.OnLostFocus(eventArgs);
-        CollapseCommandLineExpansion();
+        if (!_keepsCommandLineExpansionForRowMenu) CollapseCommandLineExpansion();
     }
 
     /// <summary>Resolves the process whose Command line cell a double-click at this row and x position expands.</summary>
@@ -116,14 +123,55 @@ internal sealed partial class ProcessTableCanvas
 
     private void OnTopLevelPointerPressed(object? sender, PointerPressedEventArgs eventArgs)
     {
+        _keepsCommandLineExpansionForRowMenu = false;
         if (_expandedCommandLineProcess == null) return;
         if (eventArgs.Source is Visual source && IsTableScrollChrome(source)) return;
+
+        // A right-press on the expanded cell opens its row's menu and keeps the cell open
+        if (eventArgs.GetCurrentPoint(this).Properties.IsRightButtonPressed
+            && TryHitCommandLineExpansion(eventArgs.GetPosition(this), out _, out int rowIndex))
+        {
+            _keepsCommandLineExpansionForRowMenu = !IsSemanticGroupRootLine(rowIndex);
+            return;
+        }
 
         // A double-click on another Command line cell expands that one after this restores the row
         CollapseCommandLineExpansion();
     }
 
-    private void OnTopLevelDeactivated(object? sender, EventArgs eventArgs) => CollapseCommandLineExpansion();
+    private void OnTopLevelDeactivated(object? sender, EventArgs eventArgs)
+    {
+        if (!_keepsCommandLineExpansionForRowMenu) CollapseCommandLineExpansion();
+    }
+
+    // The row menu has closed and handed activation back
+    private void OnTopLevelActivated(object? sender, EventArgs eventArgs) =>
+        _keepsCommandLineExpansionForRowMenu = false;
+
+    /// <summary>
+    /// Returns whether a point lies on the expanded cell, with the Command line column it stands for and its row.
+    /// </summary>
+    private bool TryHitCommandLineExpansion(Point position, out int columnIndex, out int rowIndex)
+    {
+        columnIndex = -1;
+        rowIndex = -1;
+        if (_expandedCommandLineProcess is not { } instanceKey
+            || IsHeaderPosition(position.Y)
+            || !TryResolveCommandLineExpansion(instanceKey, out int visibleIndex, out int commandLineColumnIndex))
+            return false;
+
+        ProcessTableColumn[] columns = DisplayColumns;
+        double top = RowsTop + visibleIndex * _metrics.RowHeight;
+        if (position.Y < top
+            || position.Y >= top + _metrics.RowHeight
+            || position.X < columns[CommandLineExpansionTargetColumnIndex].Left
+            || position.X >= columns[commandLineColumnIndex].Right)
+            return false;
+
+        columnIndex = commandLineColumnIndex;
+        rowIndex = _visibleRowIndexes[visibleIndex];
+        return true;
+    }
 
     /// <summary>Returns whether a press lands on the table's scrollbars or corner rather than on the table itself.</summary>
     private bool IsTableScrollChrome(Visual source)
@@ -199,10 +247,49 @@ internal sealed partial class ProcessTableCanvas
                 DrawCommandLineExpansionSelectionEdges(context, bounds);
             }
 
+            Point textOrigin = new(bounds.Left + _metrics.CellPadding, textTop);
             using (PushFilterContextOpacity(context, rowIndex))
-                text.Draw(context, new Point(bounds.Left + _metrics.CellPadding, textTop));
+                text.Draw(context, textOrigin);
+            // The expanded cell hides the Command line cell's own copy underline, so it draws its own
+            if (IsCommandLineExpansionCopyPreviewed(instanceKey))
+                DrawCommandLineExpansionCopyUnderline(context, text, textOrigin, bounds);
             context.DrawRectangle(brush: null, _gridPen, bounds.Deflate(_gridPen.Thickness / 2));
         }
+    }
+
+    /// <summary>Returns whether the row menu's Copy or Copy row preview covers the expanded row's command line.</summary>
+    private bool IsCommandLineExpansionCopyPreviewed(ProcessInstanceKey instanceKey)
+    {
+        bool coversCommandLine = _copyPreviewMode == ProcessCopyPreviewMode.Row
+                                 || (_copyPreviewMode == ProcessCopyPreviewMode.Cell
+                                     && _contextCopyColumn == ProcessTableColumnKind.CommandLine);
+        if (!coversCommandLine) return false;
+
+        for (int copyRowIndex = 0; copyRowIndex < _contextCopyRows.Length; copyRowIndex++)
+        {
+            if (_contextCopyRows[copyRowIndex].Process == instanceKey) return true;
+        }
+
+        return false;
+    }
+
+    // Placed as AddTextUnderlineSegment places a cell's underline
+    private void DrawCommandLineExpansionCopyUnderline(
+        DrawingContext context,
+        TextLayout text,
+        Point textOrigin,
+        Rect bounds)
+    {
+        double width = Math.Min(text.Width, Math.Max(val1: 0, bounds.Width - _metrics.CellPadding * 2));
+        if (width <= 0) return;
+
+        double underlineY = Math.Min(
+            bounds.Bottom - _visualMetrics.TextUnderlineThickness,
+            textOrigin.Y + text.Baseline + _visualMetrics.TextUnderlineThickness);
+        context.DrawLine(
+            _textUnderlinePen,
+            new Point(textOrigin.X, underlineY),
+            new Point(textOrigin.X + width, underlineY));
     }
 
     /// <summary>Continues the selected row's top and bottom selection border across the expansion.</summary>
@@ -248,7 +335,11 @@ internal sealed partial class ProcessTableCanvas
         if (_commandLineExpansionTopLevel is { } topLevel)
         {
             topLevel.RemoveHandler(PointerPressedEvent, OnTopLevelPointerPressed);
-            if (topLevel is WindowBase window) window.Deactivated -= OnTopLevelDeactivated;
+            if (topLevel is WindowBase window)
+            {
+                window.Deactivated -= OnTopLevelDeactivated;
+                window.Activated -= OnTopLevelActivated;
+            }
         }
 
         _commandLineExpansionTopLevel = null;

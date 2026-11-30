@@ -107,7 +107,7 @@ Click a column header to sort by it, click it again to reverse. Number columns s
 | ++shift++ + click | Selects the range from the last clicked row to this one. On an expandable row, with nothing else selected (or only that row), it instead expands the whole tree and selects the row and every row under it |
 | ++ctrl+shift++ + click | Adds that range to the selection |
 | Click empty space in the table | Clears the selection |
-| Double-click a **Command line** cell | Widens the command line leftwards over its row, up to the left edge of the second column, so more of it fits. Scrolling keeps it open; clicking anywhere else (except the table's scrollbars) or switching away closes it. Nothing happens when **Command line** is the first or second column, or when **Expand command lines on double-click** is off |
+| Double-click a **Command line** cell | Widens the command line leftwards over its row, up to the left edge of the second column, so more of it fits. Scrolling keeps it open, and right-clicking it opens the row's menu (where **Copy** copies the command line) without closing it; clicking anywhere else (except the table's scrollbars) or switching away closes it. Nothing happens when **Command line** is the first or second column, or when **Expand command lines on double-click** is off |
 | Click anywhere else in the window | Clears the selection, except on **End task** |
 
 The selection follows the process, not the row position: it survives refreshes and re-sorting, and a process drops out of it when it exits. Collapsing a tree deselects the rows it hides.

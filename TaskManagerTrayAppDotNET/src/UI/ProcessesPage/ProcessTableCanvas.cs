@@ -1722,7 +1722,10 @@ internal sealed partial class ProcessTableCanvas : TaskManagerGridControl
                 && _selectedProcesses.Count > 0
                 && !IsSemanticGroupRootLine(_visibleRowIndexes[contextVisibleIndex]))
             {
-                int contextColumnIndex = ProcessTableLayout.HitTestColumn(position.X, DisplayColumns);
+                // The expanded Command line cell covers the columns under it, so its menu copies the command line
+                int contextColumnIndex = TryHitCommandLineExpansion(position, out int expansionColumnIndex, out _)
+                    ? expansionColumnIndex
+                    : ProcessTableLayout.HitTestColumn(position.X, DisplayColumns);
                 ProcessRowContextMenuRequest request = CreateRowContextMenuRequest(
                     this.PointToScreen(position),
                     contextColumnIndex);
@@ -1905,7 +1908,7 @@ internal sealed partial class ProcessTableCanvas : TaskManagerGridControl
 
         _copyPreviewMode = previewMode;
         RebuildCopyPreview();
-        InvalidateLayers(RenderLayerMask.CopyPreview);
+        InvalidateLayers(RenderLayerMask.CopyPreview | RenderLayerMask.CommandLineExpansion);
     }
 
     protected override void ApplyTaskManagerGridMetrics(double fontSize, double rowHeight)

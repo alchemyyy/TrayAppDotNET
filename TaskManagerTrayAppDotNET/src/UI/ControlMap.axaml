@@ -239,8 +239,9 @@
                           Pointer="DoubleClick" Event="OnPointerPressed"
                           Source="ProcessTableCanvas.TryGetCommandLineExpansionTarget"
                           Description="Command line cell beyond the second column, with CommandLineExpansion on; widens it
-                                       leftwards to the second column's left edge at once. Scrolling keeps it; focus loss,
-                                       deactivation or a press anywhere but the viewport scrollbars closes it" />
+                                       leftwards to the second column's left edge at once. Scrolling keeps it, and so does
+                                       a right-click on it, which opens its row's menu for the Command line column; focus
+                                       loss, deactivation or any other press but the viewport scrollbars closes it" />
                     <Leaf ID="RowMenu" Kind="Region" IsRepeated="True" IsTabStop="False" Pointer="RightClick"
                           Event="OnPointerPressed" Source="ProcessTableCanvas.CreateRowContextMenuRequest"
                           Description="Selects the row unless already selected, then opens ProcessRowMenu; a Root line
