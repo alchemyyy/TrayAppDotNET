@@ -139,7 +139,9 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
     // Device pixels between a submenu and its parent menu; the submenu's hit-testable strip spans them
     private const int SubmenuGapPixels = 1;
     // A check row's box is this much smaller than the theme's, across each side
-    private const double CheckRowBoxShrink = 2;
+    private const double CheckRowBoxShrink = 4;
+    // Space between a check row's box and its label
+    private const double CheckRowLabelGap = 7;
     private const double ShadowOffsetY = 2;
     private const double ShadowBlur = 20;
     private static readonly Thickness RuleMargin = new(horizontal: -2, vertical: 0);
@@ -1319,6 +1321,8 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
                 Focusable = false,
                 MinHeight = 0,
                 Margin = new Thickness(-textInset / 2, top: 0, right: 0, bottom: 0),
+                // The theme would draw the label in its own font, whose metrics sit it lower than the text rows' labels
+                FontFamily = TrayAppDotNETSettingsUI.UIFont,
                 FontSize = options.FontSize,
                 FontWeight = options.FontWeight,
                 Foreground = TrayAppDotNETSettingsUI.Brush(entry.IsEnabled
@@ -1331,12 +1335,14 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
         }
 
         /// <summary>
-        /// Shrinks the Fluent box and its glyph, and lets the box column size to the box: Fluent pins it 32 DIPs tall,
-        /// which would make the check row taller than the text rows.
+        /// Shrinks the Fluent box and its glyph, narrows the box column to the box so the label follows at
+        /// <see cref="CheckRowLabelGap"/>, and lets the column size to the box: Fluent pins it 32 DIPs tall, which would
+        /// make the check row taller than the text rows.
         /// </summary>
         private static void OnCheckBoxTemplateApplied(object? sender, TemplateAppliedEventArgs eventArgs)
         {
-            if (eventArgs.NameScope.Find<Border>("NormalRectangle") is not { } box
+            if (sender is not CheckBox checkBox
+                || eventArgs.NameScope.Find<Border>("NormalRectangle") is not { } box
                 || !double.IsFinite(box.Width))
                 return;
 
@@ -1344,6 +1350,9 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
             box.Width = boxSize;
             box.Height = boxSize;
             box.HorizontalAlignment = HorizontalAlignment.Left;
+            checkBox.Padding = new Thickness(CheckRowLabelGap, top: 0, right: 0, bottom: 0);
+            if (eventArgs.NameScope.Find<Grid>("RootGrid") is { ColumnDefinitions.Count: > 0 } rootGrid)
+                rootGrid.ColumnDefinitions[0].Width = new GridLength(boxSize);
             if (box.Parent is not Grid boxColumn) return;
 
             boxColumn.Height = double.NaN;

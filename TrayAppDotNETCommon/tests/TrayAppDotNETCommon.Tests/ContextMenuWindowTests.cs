@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -164,10 +165,23 @@ public sealed class ContextMenuWindowTests
                 Assert.True(checkRow.PointToScreen(default).Y < owner.PointToScreen(default).Y);
                 Assert.Equal(anchor.Bounds.Height, checkRow.Bounds.Height, precision: 3);
 
-                // The theme's box is 20 DIPs; the check row's is 2 smaller
+                // The theme's box is 20 DIPs; the check row's is 4 smaller, with its label 7 after it
                 Border box = submenu.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "NormalRectangle");
-                Assert.Equal(expected: 18, box.Bounds.Width, precision: 3);
-                Assert.Equal(expected: 18, box.Bounds.Height, precision: 3);
+                Assert.Equal(expected: 16, box.Bounds.Width, precision: 3);
+                Assert.Equal(expected: 16, box.Bounds.Height, precision: 3);
+                AccessText checkLabel = Assert.Single(submenu.GetVisualDescendants().OfType<AccessText>());
+                Assert.Equal(
+                    expected: 7,
+                    checkLabel.TranslatePoint(default, box)!.Value.X - box.Bounds.Width,
+                    precision: 3);
+
+                // The check row's label sits where a text row's label does
+                TextBlock anchorLabel = anchor.GetVisualDescendants().OfType<TextBlock>().First();
+                Assert.Equal(anchorLabel.FontFamily, checkLabel.FontFamily);
+                Assert.Equal(
+                    anchorLabel.TranslatePoint(default, anchor)!.Value.Y,
+                    checkLabel.TranslatePoint(default, checkRow)!.Value.Y,
+                    precision: 3);
 
                 // One device pixel separates the menus' visible edges
                 Border parentRoot = MenuRoot(menu);
