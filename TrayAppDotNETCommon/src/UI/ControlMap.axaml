@@ -295,7 +295,7 @@
                   Source="TrayAppDotNETConfirmationWindow.BuildModalHyperlink" />
         </Scope>
         <Scope ID="Actions" Source="TrayAppDotNETConfirmationWindow.BuildContent"
-               Description="Modal layout row in this order; the standard column puts Cancel above Confirm">
+               Description="Modal layout row in this order; the standard row puts Cancel before Confirm">
             <Variant ID="StandardConfirmation" Order="Alternate Cancel Confirm" />
             <Leaf ID="Alternate" Kind="Button" Event="Click"
                   Source="TrayAppDotNETConfirmationWindow.BuildContent"

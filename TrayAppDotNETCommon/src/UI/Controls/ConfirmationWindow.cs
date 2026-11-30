@@ -50,7 +50,7 @@ internal static class ConfirmationWindowLayout
         AXAMLResources.AxamlConfirmationWindow.ModalActionButtonSpacing;
 
     public static Thickness ActionButtonPadding => AXAMLResources.AxamlConfirmationWindow.ActionButtonPadding;
-    public static Thickness SecondaryButtonMargin => AXAMLResources.AxamlConfirmationWindow.SecondaryButtonMargin;
+    public static double ActionButtonSpacing => AXAMLResources.AxamlConfirmationWindow.ActionButtonSpacing;
     public static Thickness ActionButtonsMargin => AXAMLResources.AxamlConfirmationWindow.ActionButtonsMargin;
 }
 
@@ -403,8 +403,6 @@ public sealed class TrayAppDotNETConfirmationWindow : Window, IDisposable
             SettingsButton alternate = TrayAppDotNETSettingsUI.Button(alternateText, palette)
                 .MapTo(ControlMap.Confirmation.Actions.Alternate);
             alternate.Padding = ConfirmationWindowLayout.ActionButtonPadding;
-            if (!_useModalContentLayout)
-                alternate.Margin = ConfirmationWindowLayout.SecondaryButtonMargin;
             alternate.Click += OnAlternateClick;
             resources.Add(() => alternate.Click -= OnAlternateClick);
             actionButtons.Add(alternate);
@@ -416,8 +414,6 @@ public sealed class TrayAppDotNETConfirmationWindow : Window, IDisposable
             cancel = TrayAppDotNETSettingsUI.Button(cancelText, palette)
                 .MapTo(ControlMap.Confirmation.Actions.Cancel);
             cancel.Padding = ConfirmationWindowLayout.ActionButtonPadding;
-            if (!_useModalContentLayout)
-                cancel.Margin = ConfirmationWindowLayout.SecondaryButtonMargin;
             cancel.Click += OnCancelClick;
             resources.Add(() => cancel.Click -= OnCancelClick);
         }
@@ -456,10 +452,13 @@ public sealed class TrayAppDotNETConfirmationWindow : Window, IDisposable
         }
         else
         {
-            StackPanel standardButtons = new()
+            // Wraps to another line only when the labels outgrow the window width
+            WrapPanel standardButtons = new()
             {
-                Orientation = Orientation.Vertical,
+                Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Left,
+                ItemSpacing = ConfirmationWindowLayout.ActionButtonSpacing,
+                LineSpacing = ConfirmationWindowLayout.ActionButtonSpacing,
                 Margin = ConfirmationWindowLayout.ActionButtonsMargin
             };
             foreach (SettingsButton actionButton in actionButtons)
@@ -471,7 +470,7 @@ public sealed class TrayAppDotNETConfirmationWindow : Window, IDisposable
             buttons = standardButtons;
         }
 
-        // The standard column puts Cancel above Confirm; the modal row puts it last
+        // The standard row puts Cancel before Confirm; the modal row puts it last
         buttons.MapVariant(ControlMap.Variants.StandardConfirmation, !_useModalContentLayout);
         Grid.SetRow(buttons, actionButtonsRow);
         body.Children.Add(buttons);

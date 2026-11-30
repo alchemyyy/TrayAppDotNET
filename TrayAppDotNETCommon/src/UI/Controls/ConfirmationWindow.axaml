@@ -27,6 +27,6 @@
     <sys:Double x:Key="ConfirmationWindow.ModalActionButtonSpacing">6</sys:Double>
     <!-- Dialog actions -->
     <Thickness x:Key="ConfirmationWindow.ActionButtonPadding">14,6</Thickness>
-    <Thickness x:Key="ConfirmationWindow.SecondaryButtonMargin">0,0,0,6</Thickness>
+    <sys:Double x:Key="ConfirmationWindow.ActionButtonSpacing">6</sys:Double>
     <Thickness x:Key="ConfirmationWindow.ActionButtonsMargin">0,20,0,0</Thickness>
 </ResourceDictionary>
