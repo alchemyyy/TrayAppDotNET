@@ -400,7 +400,7 @@
     `TrayAppDotNETIsCommonProject`; vendored projects get none), shared package versions, app and test project
     defaults, the app's obj\ redirect
   - `TrayAppDotNET.Parent.targets`: app references (Common, generators, Avalonia, HotAvalonia), the app `Strings.resx`
-    API, test packages and the app reference of app-folder tests, `EmbedBuildInfo`, the GC heap limit and the 2 MiB
+    API, test packages and the app reference of app-folder tests, `EmbedBuildInfo`, the GC heap limit and the 8 MiB
     generation 0 budget (an app sets `TrayAppDotNETGCHeapHardLimitBytes` or `TrayAppDotNETGCGen0MaxBudgetBytes` to
     raise them), legal files, `PublishAfterBuild` with its prune lists (read by `publish.py`), installer stamping, the
     generated app catalog, and the build-output unlock (`tools/unlock_trayappdotnet_build_outputs.ps1`; a warning
