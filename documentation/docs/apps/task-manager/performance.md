@@ -87,7 +87,7 @@ Hover any graph, including the small preview graphs in the device list, and a da
 
 The header shows the processor name. Below the graph:
 
-- **Utilization**, **Speed**, **Power**, **Highest logical processor**, **Processes**, **Threads**, **Handles**, **Up time**, **Highest recorded speed**
+- **Utilization**, **Speed**, **Power**, **Highest logical processor**, **Processes**, **Threads**, **Handles**, **Up time**, **Highest all core speed**, **Highest single core speed**
 - **Sockets**, **Physical cores**, **Logical processors**, **Virtualization**, **L1 cache**, **L2 cache**, **L3 cache**, **Base speed**
 
 **Highest logical processor** is the busiest single logical processor right now. The average **Utilization** hides a single-threaded app pegging one core on a CPU with a lot of them; this doesn't.
@@ -97,7 +97,8 @@ The header shows the processor name. Below the graph:
 ### Speed
 
 - **Speed** is the same measurement Windows Task Manager shows: the clock the processor actually ran at while busy, averaged over all logical processors. Idle time doesn't lower it, and one fast core gets diluted by the rest, so single cores can run well above it.
-- **Highest recorded speed** is the highest **Speed** seen since the app started.
+- **Highest all core speed** is the highest **Speed** seen since the app started.
+- **Highest single core speed** is the highest clock any one logical processor ran at while busy since the app started, measured the same way as **Speed** but per logical processor. Single-threaded boost shows up here, while **Speed** and **Highest all core speed** average it away.
 - **Base speed** is read directly from Windows.
 
 When the CPU is nearly idle, **Speed** waits until enough busy time has piled up to give a meaningful number, and keeps showing the previous value until then. It can be a bit stale on an idle machine, but it's never made up.

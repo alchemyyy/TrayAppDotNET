@@ -15,6 +15,13 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
     private const string ActualFrequencyTotalPath =
         @"\Processor Information(_Total)\Actual Frequency";
 
+    // The same pair for every instance; the logical processor ones feed the highest single core speed
+    private const string ActualFrequencyInstancesPath =
+        @"\Processor Information(*)\Actual Frequency";
+
+    // Instances such as "_Total" and "0,_Total" aggregate several logical processors
+    private const string TotalInstanceMarker = "_Total";
+
     // Its base counter is elapsed time in the same units as the Actual Frequency busy-time base
     private const string ProcessorUtilityTotalPath =
         @"\Processor Information(_Total)\% Processor Utility";
@@ -34,6 +41,7 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
     private const uint PdhSuccess = 0;
     private const uint PdhValidData = 0;
     private const uint PdhNewData = 1;
+    private const uint PdhMoreData = 0x800007D2;
 
     // The process sampler captures once a second; older totals mean it idles, so this reader walks the list itself
     private static readonly TimeSpan SharedProcessTotalsMaxAge =
@@ -46,7 +54,12 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
     private readonly SystemProcessSnapshot _processSnapshot = new();
     private readonly PdhQuery _frequencyQuery;
     private IntPtr _actualFrequencyTotalCounter;
+    private IntPtr _actualFrequencyInstancesCounter;
     private IntPtr _processorUtilityTotalCounter;
+    private IntPtr _instanceBuffer;
+    private uint _instanceBufferSize;
+    private string[] _processorInstanceNames = [];
+    private ProcessorFrequencyAccumulator[] _processorFrequencyAccumulators = [];
     private bool _disposed;
 
     public SystemPerformanceMetadataReader() =>
@@ -56,10 +69,13 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
     {
         uint status = query.AddCounter(ActualFrequencyTotalPath, out _actualFrequencyTotalCounter);
         if (status == PdhSuccess)
+            status = query.AddCounter(ActualFrequencyInstancesPath, out _actualFrequencyInstancesCounter);
+        if (status == PdhSuccess)
             status = query.AddCounter(ProcessorUtilityTotalPath, out _processorUtilityTotalCounter);
         if (status == PdhSuccess) return status;
 
         _actualFrequencyTotalCounter = IntPtr.Zero;
+        _actualFrequencyInstancesCounter = IntPtr.Zero;
         _processorUtilityTotalCounter = IntPtr.Zero;
         return status;
     }
@@ -75,7 +91,7 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
         bool hasFrequencyData = TryReadProcessorFrequency(
             out ulong currentSpeedHertz,
             out ulong baseSpeedHertz);
-        if (TryReadActualFrequency(out ulong actualFrequencyHertz))
+        if (TryReadActualFrequency(out ulong actualFrequencyHertz, out ulong highestSingleCoreSpeedHertz))
         {
             currentSpeedHertz = actualFrequencyHertz;
             hasFrequencyData = true;
@@ -91,6 +107,7 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
             _processorName,
             hasFrequencyData,
             currentSpeedHertz,
+            highestSingleCoreSpeedHertz,
             baseSpeedHertz,
             _topology.SocketCount,
             _topology.CoreCount,
@@ -260,27 +277,138 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
     }
 
     /// <summary>Reads the busy-time-weighted mean clock of all logical processors, held until a newer one qualifies.</summary>
-    private bool TryReadActualFrequency(out ulong currentSpeedHertz)
+    /// <param name="currentSpeedHertz">The held _Total clock, or zero before the first qualified window.</param>
+    /// <param name="highestSingleCoreSpeedHertz">
+    /// The highest clock among logical processors whose window qualified in this collection, or zero when none did.
+    /// </param>
+    private bool TryReadActualFrequency(out ulong currentSpeedHertz, out ulong highestSingleCoreSpeedHertz)
     {
         currentSpeedHertz = 0;
+        highestSingleCoreSpeedHertz = 0;
         if (_disposed || !_frequencyQuery.TryCollect())
             return false;
 
         long collectedTimestamp = Stopwatch.GetTimestamp();
-        if (!TryReadRawCounter(_processorUtilityTotalCounter, out PDH_RAW_COUNTER elapsedValue)
-            || !TryReadRawCounter(_actualFrequencyTotalCounter, out PDH_RAW_COUNTER frequencyValue))
+        if (!TryReadRawCounter(_processorUtilityTotalCounter, out PDH_RAW_COUNTER elapsedValue))
             return false;
 
         // NOTE: both bases are 32-bit counters, so only the low bits carry time
+        uint elapsedTime = unchecked((uint)elapsedValue.SecondValue);
+        highestSingleCoreSpeedHertz = ConvertMegahertzToHertz(
+            ReadHighestProcessorFrequency(elapsedTime, collectedTimestamp));
+        if (!TryReadRawCounter(_actualFrequencyTotalCounter, out PDH_RAW_COUNTER frequencyValue))
+            return false;
+
         _ = _frequencyAccumulator.Update(
             new ProcessorFrequencyReading(
                 frequencyValue.FirstValue,
                 unchecked((uint)frequencyValue.SecondValue)),
-            unchecked((uint)elapsedValue.SecondValue),
+            elapsedTime,
             collectedTimestamp);
         currentSpeedHertz = ConvertMegahertzToHertz(_frequencyAccumulator.Megahertz);
         return currentSpeedHertz > 0;
     }
+
+    /// <summary>
+    /// Folds every logical processor's Actual Frequency pair into its own busy-time-qualified window, held to the
+    /// same busy-time floor as Speed, and returns the highest clock among the windows that qualified now.
+    /// </summary>
+    private unsafe double ReadHighestProcessorFrequency(uint elapsedTime, long timestamp)
+    {
+        uint bufferSize = _instanceBufferSize;
+        uint status = PdhGetRawCounterArrayW(
+            _actualFrequencyInstancesCounter,
+            ref bufferSize,
+            out uint itemCount,
+            _instanceBuffer);
+        if (status == PdhMoreData)
+        {
+            if (_instanceBuffer != IntPtr.Zero) Marshal.FreeHGlobal(_instanceBuffer);
+            _instanceBuffer = Marshal.AllocHGlobal(checked((int)bufferSize));
+            _instanceBufferSize = bufferSize;
+            status = PdhGetRawCounterArrayW(
+                _actualFrequencyInstancesCounter,
+                ref bufferSize,
+                out itemCount,
+                _instanceBuffer);
+        }
+
+        if (status != PdhSuccess) return 0;
+
+        var items = new ReadOnlySpan<PDH_RAW_COUNTER_ITEM>((void*)_instanceBuffer, checked((int)itemCount));
+        if (!ProcessorInstancesMatch(items))
+        {
+            // A changed processor set restarts every window, since an index may now name another processor
+            int processorCount = CountProcessorInstances(items);
+            _processorInstanceNames = new string[processorCount];
+            _processorFrequencyAccumulators = new ProcessorFrequencyAccumulator[processorCount];
+            int processorIndex = 0;
+            foreach (ref readonly PDH_RAW_COUNTER_ITEM item in items)
+            {
+                ReadOnlySpan<char> name = InstanceName(item);
+                if (name.Contains(TotalInstanceMarker, StringComparison.Ordinal)) continue;
+
+                _processorInstanceNames[processorIndex] = name.ToString();
+                _processorFrequencyAccumulators[processorIndex] = new ProcessorFrequencyAccumulator();
+                processorIndex++;
+            }
+        }
+
+        double highestMegahertz = 0;
+        int accumulatorIndex = 0;
+        foreach (ref readonly PDH_RAW_COUNTER_ITEM item in items)
+        {
+            if (InstanceName(item).Contains(TotalInstanceMarker, StringComparison.Ordinal)) continue;
+
+            ProcessorFrequencyAccumulator accumulator = _processorFrequencyAccumulators[accumulatorIndex++];
+            if (item.RawValue.Status is not (PdhValidData or PdhNewData)) continue;
+
+            if (accumulator.Update(
+                    new ProcessorFrequencyReading(
+                        item.RawValue.FirstValue,
+                        unchecked((uint)item.RawValue.SecondValue)),
+                    elapsedTime,
+                    timestamp))
+                highestMegahertz = Math.Max(highestMegahertz, accumulator.Megahertz);
+        }
+
+        return highestMegahertz;
+    }
+
+    private bool ProcessorInstancesMatch(ReadOnlySpan<PDH_RAW_COUNTER_ITEM> items)
+    {
+        int processorIndex = 0;
+        foreach (ref readonly PDH_RAW_COUNTER_ITEM item in items)
+        {
+            ReadOnlySpan<char> name = InstanceName(item);
+            if (name.Contains(TotalInstanceMarker, StringComparison.Ordinal)) continue;
+
+            if (processorIndex >= _processorInstanceNames.Length
+                || !name.SequenceEqual(_processorInstanceNames[processorIndex]))
+                return false;
+
+            processorIndex++;
+        }
+
+        return processorIndex == _processorInstanceNames.Length;
+    }
+
+    private static int CountProcessorInstances(ReadOnlySpan<PDH_RAW_COUNTER_ITEM> items)
+    {
+        int processorCount = 0;
+        foreach (ref readonly PDH_RAW_COUNTER_ITEM item in items)
+        {
+            if (!InstanceName(item).Contains(TotalInstanceMarker, StringComparison.Ordinal))
+                processorCount++;
+        }
+
+        return processorCount;
+    }
+
+    private static unsafe ReadOnlySpan<char> InstanceName(in PDH_RAW_COUNTER_ITEM item) =>
+        item.Name == IntPtr.Zero
+            ? ReadOnlySpan<char>.Empty
+            : MemoryMarshal.CreateReadOnlySpanFromNullTerminated((char*)item.Name);
 
     private static bool TryReadRawCounter(IntPtr counter, out PDH_RAW_COUNTER value) =>
         PdhGetRawCounterValue(counter, out _, out value) == PdhSuccess
@@ -366,7 +494,14 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
         _processSnapshot.Dispose();
         _frequencyQuery.Dispose();
         _actualFrequencyTotalCounter = IntPtr.Zero;
+        _actualFrequencyInstancesCounter = IntPtr.Zero;
         _processorUtilityTotalCounter = IntPtr.Zero;
+        if (_instanceBuffer != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(_instanceBuffer);
+            _instanceBuffer = IntPtr.Zero;
+            _instanceBufferSize = 0;
+        }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -407,6 +542,13 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
         out uint counterType,
         out PDH_RAW_COUNTER value);
 
+    [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+    private static extern uint PdhGetRawCounterArrayW(
+        IntPtr counter,
+        ref uint bufferSize,
+        out uint itemCount,
+        IntPtr itemBuffer);
+
     [StructLayout(LayoutKind.Sequential)]
     private struct PDH_RAW_COUNTER
     {
@@ -416,6 +558,13 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
         public long FirstValue;
         public long SecondValue;
         public uint MultiCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PDH_RAW_COUNTER_ITEM
+    {
+        public IntPtr Name;
+        public PDH_RAW_COUNTER RawValue;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -465,6 +614,7 @@ internal readonly record struct SystemPerformanceMetadataSample(
     string ProcessorName,
     bool HasFrequencyData,
     ulong CurrentSpeedHertz,
+    ulong HighestSingleCoreSpeedHertz,
     ulong BaseSpeedHertz,
     int SocketCount,
     int CoreCount,

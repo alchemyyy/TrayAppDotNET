@@ -1305,8 +1305,11 @@
   <data name="Perf_Label_UpTime" xml:space="preserve">
     <value>Up time</value>
   </data>
-  <data name="Perf_Label_HighestRecordedSpeed" xml:space="preserve">
-    <value>Highest recorded speed</value>
+  <data name="Perf_Label_HighestAllCoreSpeed" xml:space="preserve">
+    <value>Highest all core speed</value>
+  </data>
+  <data name="Perf_Label_HighestSingleCoreSpeed" xml:space="preserve">
+    <value>Highest single core speed</value>
   </data>
   <data name="Perf_Label_Sockets" xml:space="preserve">
     <value>Sockets</value>

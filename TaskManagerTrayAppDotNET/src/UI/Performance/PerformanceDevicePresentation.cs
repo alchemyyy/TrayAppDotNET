@@ -276,9 +276,14 @@ internal static class PerformanceDevicePresentationFactory
             new(Label: L(nameof(AppStrings.Perf_Label_Handles)), handles ?? Unavailable),
             new(Label: L(nameof(AppStrings.Perf_Label_UpTime)), uptime),
             new(
-                Label: L(nameof(AppStrings.Perf_Label_HighestRecordedSpeed)),
-                sample.HighestRecordedSpeedHertz > 0
-                    ? FormatHertz(sample.HighestRecordedSpeedHertz)
+                Label: L(nameof(AppStrings.Perf_Label_HighestAllCoreSpeed)),
+                sample.HighestAllCoreSpeedHertz > 0
+                    ? FormatHertz(sample.HighestAllCoreSpeedHertz)
+                    : Unavailable),
+            new(
+                Label: L(nameof(AppStrings.Perf_Label_HighestSingleCoreSpeed)),
+                sample.HighestSingleCoreSpeedHertz > 0
+                    ? FormatHertz(sample.HighestSingleCoreSpeedHertz)
                     : Unavailable),
             new(Label: L(nameof(AppStrings.Perf_Label_Sockets)), FormatCount(sample.SocketCount)),
             new(Label: L(nameof(AppStrings.Perf_Label_PhysicalCores)), FormatCount(sample.CoreCount)),

@@ -2,14 +2,14 @@ using System.Diagnostics;
 
 namespace TaskManagerTrayAppDotNET.Services;
 
-/// <summary>One raw Actual Frequency counter pair from the Processor Information _Total instance.</summary>
+/// <summary>One raw Actual Frequency counter pair from a Processor Information instance.</summary>
 /// <param name="WeightedBusyTime">64-bit numerator: busy time weighted by the measured frequency in megahertz.</param>
 /// <param name="BusyTime">32-bit wrapping denominator: busy time in the counter's native units.</param>
 internal readonly record struct ProcessorFrequencyReading(
     long WeightedBusyTime,
     uint BusyTime);
 
-/// <summary>Turns raw _Total Actual Frequency counter pairs into busy-time-qualified frequencies.</summary>
+/// <summary>Turns raw Actual Frequency counter pairs of one instance into busy-time-qualified frequencies.</summary>
 /// <remarks>
 /// Windows updates the weighted numerator and the busy-time base at different moments, so a window that holds
 /// only microseconds of busy time can report several times the real ratio. Measured per logical processor on a
@@ -45,7 +45,7 @@ internal sealed class ProcessorFrequencyAccumulator
     }
 
     /// <summary>Folds one collection into the pending window.</summary>
-    /// <param name="reading">The _Total Actual Frequency counter pair from one collection.</param>
+    /// <param name="reading">The instance's Actual Frequency counter pair from one collection.</param>
     /// <param name="elapsedTime">32-bit wrapping elapsed-time base in the same units as the busy time.</param>
     /// <param name="timestamp">Stopwatch timestamp taken when the collection completed.</param>
     /// <returns>True when the pending window qualified and produced a new frequency in this collection.</returns>

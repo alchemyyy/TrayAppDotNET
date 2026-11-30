@@ -62,7 +62,8 @@ internal sealed class PerformanceSnapshotService : IDisposable
     private int _resourcesDisposed;
     private long _nextDiskMetadataRefreshTimestamp;
     private long _nextSlowCaptureLogTimestamp;
-    private ulong _highestRecordedCPUSpeedHertz;
+    private ulong _highestAllCoreCPUSpeedHertz;
+    private ulong _highestSingleCoreCPUSpeedHertz;
     private bool _systemFailureLogged;
     private bool _metadataFailureLogged;
     private bool _memoryCompositionFailureLogged;
@@ -595,10 +596,14 @@ internal sealed class PerformanceSnapshotService : IDisposable
         SystemProcessTotals processTotals = metadata.ProcessTotals;
         if (metadata.HasFrequencyData)
         {
-            _highestRecordedCPUSpeedHertz = Math.Max(
-                _highestRecordedCPUSpeedHertz,
+            _highestAllCoreCPUSpeedHertz = Math.Max(
+                _highestAllCoreCPUSpeedHertz,
                 metadata.CurrentSpeedHertz);
         }
+
+        _highestSingleCoreCPUSpeedHertz = Math.Max(
+            _highestSingleCoreCPUSpeedHertz,
+            metadata.HighestSingleCoreSpeedHertz);
 
         // A gap of several intervals means sleep or a stalled sampler; averaging over it would understate power
         TimeSpan maximumPowerSpan = TimeSpan.FromMilliseconds(
@@ -617,7 +622,7 @@ internal sealed class PerformanceSnapshotService : IDisposable
             metadata.HasFrequencyData,
             metadata.CurrentSpeedHertz,
             metadata.BaseSpeedHertz,
-            _highestRecordedCPUSpeedHertz,
+            _highestAllCoreCPUSpeedHertz,
             metadata.SocketCount,
             metadata.CoreCount,
             logicalProcessorCount,
@@ -634,7 +639,8 @@ internal sealed class PerformanceSnapshotService : IDisposable
             CCDTopology = _cpuCCDTopology,
             CoreClassTopology = _cpuCoreClassTopology,
             HasPowerData = hasPowerData,
-            PowerWatts = powerWatts
+            PowerWatts = powerWatts,
+            HighestSingleCoreSpeedHertz = _highestSingleCoreCPUSpeedHertz
         };
     }
 

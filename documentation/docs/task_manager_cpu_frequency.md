@@ -1,14 +1,16 @@
 # Task Manager CPU frequency
 
-The TMTADN CPU card shows three frequency values. Base speed is read directly
+The TMTADN CPU card shows four frequency values. Base speed is read directly
 from Windows. Speed is the value Windows Task Manager shows: Windows' own
 measurement of the clock the logical processors ran at while executing,
-averaged over all of them. Highest recorded speed is the highest Speed since
-TMTADN started. Windows measures the clock from the processor's hardware cycle
-counters and publishes it as running totals; TMTADN divides the change in those
-totals over a window. Every effective clock is obtained this way: a processor
-counts cycles, and a frequency is cycles divided by time. TMTADN does not
-model, interpolate, smooth, or clamp the result.
+averaged over all of them. Highest all core speed is the highest Speed since
+TMTADN started. Highest single core speed is the highest clock any one logical
+processor ran at while executing since TMTADN started. Windows measures the
+clock from the processor's hardware cycle counters and publishes it as running
+totals; TMTADN divides the change in those totals over a window. Every
+effective clock is obtained this way: a processor counts cycles, and a
+frequency is cycles divided by time. TMTADN does not model, interpolate,
+smooth, or clamp the result.
 
 [Counter reader](https://github.com/alchemyyy/TrayAppDotNET/blob/main/TaskManagerTrayAppDotNET/src/Services/SystemPerformanceMetadataReader.cs)
 [Busy-time accumulation](https://github.com/alchemyyy/TrayAppDotNET/blob/main/TaskManagerTrayAppDotNET/src/Services/ProcessorFrequencyAccumulator.cs)
@@ -20,7 +22,8 @@ model, interpolate, smooth, or clamp the result.
 | --- | --- |
 | Base speed | Average of the per-processor `MaxMhz` values from `CallNtPowerInformation` |
 | Speed | `\Processor Information(_Total)\Actual Frequency` over the latest window with enough busy time |
-| Highest recorded speed | Highest Speed since TMTADN started |
+| Highest all core speed | Highest Speed since TMTADN started |
+| Highest single core speed | Highest qualified `\Processor Information(<group>,<processor>)\Actual Frequency` window since TMTADN started |
 
 [Power information](https://learn.microsoft.com/en-us/windows/win32/api/powrprof/nf-powrprof-callntpowerinformation)
 [Processor power structure](https://learn.microsoft.com/en-us/windows/win32/power/processor-power-information-str)
@@ -132,7 +135,11 @@ When pending busy * seconds per unit >= 0.020:
     pending weighted = 0
     pending busy     = 0
 
-Highest recorded speed = highest Speed since TMTADN started
+Highest all core speed = highest Speed since TMTADN started
+
+Each logical processor instance of Actual Frequency runs the same calculation
+in its own window, with its own 20 ms busy-time threshold:
+    Highest single core speed = highest per-processor Speed since TMTADN started
 ```
 
 The counter units are not assumed. They ran at 625,000 per second on the test
@@ -206,7 +213,9 @@ same cores measured about 5.5 GHz.
   over all logical processors. Idle time does not lower it, and it is not an
   instantaneous clock reading.
 - One fast core is diluted by the others, so individual cores can run well
-  above Speed.
+  above Speed. Highest single core speed records them; it reads the logical
+  processor windows that qualified in each collection, so a processor whose
+  busy time stays below 20 ms keeps accumulating instead of reporting.
 - Readings above base speed are reported as measured and are not clamped to a
   rated maximum.
 

@@ -39,7 +39,7 @@ internal sealed record CPUPerformanceSnapshot(
     bool HasFrequencyData,
     ulong CurrentSpeedHertz,
     ulong BaseSpeedHertz,
-    ulong HighestRecordedSpeedHertz,
+    ulong HighestAllCoreSpeedHertz,
     int SocketCount,
     int CoreCount,
     int LogicalProcessorCount,
@@ -67,6 +67,12 @@ internal sealed record CPUPerformanceSnapshot(
     /// <summary>Gets the CPU package power over the last sampling interval, from Windows' energy meters.</summary>
     public double PowerWatts { get; init; }
 
+    /// <summary>
+    /// Gets the highest clock any single logical processor ran at while busy since the app started, or zero before
+    /// the first one is measured.
+    /// </summary>
+    public ulong HighestSingleCoreSpeedHertz { get; init; }
+
     public static CPUPerformanceSnapshot Empty { get; } = new(
         StableDeviceID,
         PerformanceDeviceKind.CPU,
@@ -79,7 +85,7 @@ internal sealed record CPUPerformanceSnapshot(
         HasFrequencyData: false,
         CurrentSpeedHertz: 0,
         BaseSpeedHertz: 0,
-        HighestRecordedSpeedHertz: 0,
+        HighestAllCoreSpeedHertz: 0,
         SocketCount: 0,
         CoreCount: 0,
         LogicalProcessorCount: 0,
