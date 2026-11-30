@@ -852,6 +852,9 @@
   <data name="Processes_Menu_OpenFileLocation" xml:space="preserve">
     <value>Open file location</value>
   </data>
+  <data name="Processes_Menu_ApplyToSubprocesses" xml:space="preserve">
+    <value>Apply to subprocesses</value>
+  </data>
   <data name="Processes_Menu_Properties" xml:space="preserve">
     <value>Properties</value>
   </data>

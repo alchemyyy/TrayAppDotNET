@@ -84,7 +84,7 @@ Click anywhere on an expandable row, in any column, not only the chevron.
 
 New trees start the way **Default process tree state** says (**Collapsed** by default). With **Keep semantic sections expanded** on (the default), the sections themselves stay open even when trees start collapsed. A tree's state is forgotten once its process exits.
 
-While you're searching, every tree is expanded, and each change to the search text expands everything again. Clearing the search puts your earlier expand/collapse state back.
+While you're searching, every tree is expanded, and each change to the search text expands everything again. Clearing the search puts your earlier expand/collapse state back. Parents and children that only show up to place a match in its tree are dimmed; the matches themselves stay at full strength.
 
 ## Sorting
 
@@ -103,9 +103,10 @@ Click a column header to sort by it, click it again to reverse. Number columns s
 | --- | --- |
 | Click | Selects only that row. On an expandable row it also expands or collapses the tree, see [Expanding and Collapsing](#expanding-and-collapsing) |
 | ++ctrl++ + click | Adds or removes that row. On an expandable row it toggles the whole tree instead, see [Expanding and Collapsing](#expanding-and-collapsing) |
-| ++shift++ + click | Selects the range from the last clicked row to this one |
+| ++shift++ + click | Selects the range from the last clicked row to this one. On an expandable row, with nothing else selected (or only that row), it instead expands the whole tree and selects the row and every row under it |
 | ++ctrl+shift++ + click | Adds that range to the selection |
 | Click empty space in the table | Clears the selection |
+| Double-click a **Command line** cell | Slides the command line open leftwards over its row, up to the left edge of the second column, so more of it fits. Scrolling keeps it open; clicking anywhere else (except the table's scrollbars) or switching away closes it. Nothing happens when **Command line** is the first or second column |
 | Click anywhere else in the window | Clears the selection, except on **End task** |
 
 The selection follows the process, not the row position: it survives refreshes and re-sorting, and a process drops out of it when it exits. Collapsing a tree deselects the rows it hides.
@@ -116,7 +117,15 @@ There's no row navigation by keyboard on this page. The table's only keys are ++
 
 ## Row Menu
 
-Right-click a row to open its menu. If the row isn't selected yet, it becomes the only selection first. If it's already selected, the menu acts on the whole selection. Labels switch to plural (**End tasks**, **Set priorities**, etc.) when the selection covers more than one process, which also happens with a single group row.
+Right-click a row to open its menu. If the row isn't selected yet, it becomes the only selection first. If it's already selected, the menu acts on the whole selection. Labels switch to plural (**End tasks**, **Set priorities**, etc.) when the selection covers more than one process. **Root** entries have no menu.
+
+A group row headed by its root process gets the menu of that one process, with these differences:
+
+- **End tasks** and **End task trees** still end the whole group.
+- There's no **Copy rows**; **Copy row** copies the group row.
+- **Set priority** and **Set affinity** have an **Apply to subprocesses** check box: off, they change only the root process; on, every process in the group (or the subtree). The choice is remembered, starts off, and is shared by both. In the priority submenu it sits above the levels, so **Realtime** still opens next to **Set priority**; in the affinity window it's above **Cancel** and **Apply**, and switching it reloads the boxes for the processes it now covers.
+
+A synthetic group row (with **Use root process as group row** off) acts on the whole group: the shared entries in their plural form, then **Open file location**.
 
 | Entry | When it's there | What it does |
 | --- | --- | --- |
@@ -126,9 +135,9 @@ Right-click a row to open its menu. If the row isn't selected yet, it becomes th
 | **End task tree** / **End task trees** | Always | Ends the processes and all their descendants after a confirmation |
 | **Set priority** / **Set priorities** | Always | Submenu: **Realtime**, **High**, **Above normal**, **Normal**, **Below normal**, **Low**. Each level asks first |
 | **Set affinity** / **Set affinities** | Always | Opens the processor affinity window |
-| **Create memory dump file** | One process selected | Writes a full memory dump |
-| **Open file location** | One process selected | Opens the executable's folder in Explorer with the file selected |
-| **Properties** | One process selected | Opens the Windows file properties of the executable |
+| **Create memory dump file** | One process or a root-process group row | Writes a full memory dump |
+| **Open file location** | One process or one group row | Opens the executable's folder in Explorer with the file selected. On a group row it's the executable of the process that leads the group |
+| **Properties** | One process or a root-process group row | Opens the Windows file properties of the executable |
 | **Switch to**, **Bring to front**, **Minimize**, **Maximize** | One process with a visible window | Acts on the process's main window |
 
 Hovering **Copy** or **Copy rows** underlines the text that's about to be copied. Copied values are the text as displayed.

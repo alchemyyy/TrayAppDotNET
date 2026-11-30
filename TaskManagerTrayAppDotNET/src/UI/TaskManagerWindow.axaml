@@ -311,6 +311,10 @@
   <!-- Root line chevron glyph size along each axis, in font size units. Its stroke is 0.145 em, so a width of 8.64 matches the 1.25 unit tree expander line; its ink spans 0.75 of the width and 0.44 of the height -->
   <sys:Double x:Key="ProcessTable.RootLineGlyphWidth">8.64</sys:Double>
   <sys:Double x:Key="ProcessTable.RootLineGlyphHeight">10.1</sys:Double>
+  <!-- Opacity of grouped rows a search keeps only as tree context for a match: non-matching ancestors and descendants -->
+  <sys:Double x:Key="ProcessTable.FilterContextRowOpacity">0.45</sys:Double>
+  <!-- Duration of the double-clicked Command line cell's slide leftwards to the second column's left edge -->
+  <sys:Double x:Key="ProcessTable.CommandLineExpansionMilliseconds">160</sys:Double>
   <!-- Task Manager's Status glyph colors (Fluent caution and success); not responding uses Fluent critical -->
   <Color x:Key="ProcessTable.DarkStatusSuspendedGlyphColor">#FCE100</Color>
   <Color x:Key="ProcessTable.LightStatusSuspendedGlyphColor">#9D5D00</Color>
@@ -406,6 +410,7 @@
   <Thickness x:Key="ProcessAffinity.ContentMargin">16</Thickness>
   <Thickness x:Key="ProcessAffinity.ExplanationMargin">0,0,0,16</Thickness>
   <Thickness x:Key="ProcessAffinity.ActionsMargin">0,16,0,0</Thickness>
+  <Thickness x:Key="ProcessAffinity.ApplyToSubprocessesMargin">0,8,0,0</Thickness>
 
   <!-- Memory error log -->
   <sys:Double x:Key="MemoryErrorLog.WindowWidth">640</sys:Double>

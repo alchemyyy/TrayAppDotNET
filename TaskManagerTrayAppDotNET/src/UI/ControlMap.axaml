@@ -229,9 +229,21 @@
                           Source="ProcessTableCanvas.ApplyPointerSelection"
                           Description="Ctrl toggles, Shift extends; empty space clears the selection. Ctrl+Click on an
                                        expandable row toggles its tree instead" />
+                    <Leaf ID="SelectTree" Kind="Region" IsRepeated="True" IsTabStop="False"
+                          Pointer="Shift+Click" Event="OnPointerPressed"
+                          Source="ProcessTableCanvas.TrySelectProcessTree"
+                          Description="Expandable process row with nothing else selected; expands its whole tree and
+                                       selects the row and every row under it instead of extending a range" />
+                    <Leaf ID="ExpandCommandLine" Kind="Region" IsRepeated="True" IsTabStop="False"
+                          Pointer="DoubleClick" Event="OnPointerPressed"
+                          Source="ProcessTableCanvas.TryGetCommandLineExpansionTarget"
+                          Description="Command line cell beyond the second column; slides it open leftwards to the
+                                       second column's left edge. Scrolling keeps it; focus loss, deactivation or a
+                                       press anywhere but the viewport scrollbars closes it" />
                     <Leaf ID="RowMenu" Kind="Region" IsRepeated="True" IsTabStop="False" Pointer="RightClick"
                           Event="OnPointerPressed" Source="ProcessTableCanvas.CreateRowContextMenuRequest"
-                          Description="Selects the row unless already selected, then opens ProcessRowMenu" />
+                          Description="Selects the row unless already selected, then opens ProcessRowMenu; a Root line
+                                       opens no menu" />
                     <Leaf ID="EndTask" Kind="Command" Keys="Delete" Event="MapCommand"
                           Source="ProcessTableCanvas.ProcessTableCanvas"
                           Description="Ends the selection after confirming and keeps it; Hotkeys lists these Keys" />
@@ -400,7 +412,7 @@
     </Surface>
 
     <Surface ID="ProcessRowMenu" Kind="Popup" Template="ContextMenu" Source="ProcessRowContextMenuController.ShowMenu"
-             Description="Entries from CreateMemoryDump on need a single selection">
+             Description="Not shown for Root lines. Entries from CreateMemoryDump on need a single process; a root-process group row is its root process here, except that End task and End process tree act on the whole group. A synthetic group row shows SetPriority, SetAffinity and OpenFileLocation after the shared entries">
         <Leaf ID="Copy" Kind="ListItem" Event="MenuEntry"
               Source="ProcessRowContextMenuController.BuildMainEntries"
               Description="Copies the clicked column of each selected row; hover previews it" />
@@ -423,7 +435,8 @@
               Source="ProcessRowContextMenuController.BuildMainEntries"
               Description="Uses the elevated broker when the target requires it" />
         <Leaf ID="OpenFileLocation" Kind="ListItem" Event="MenuEntry"
-              Source="ProcessRowContextMenuController.BuildMainEntries" />
+              Source="ProcessRowContextMenuController.BuildMainEntries"
+              Description="On a group row, opens the leading process's image location" />
         <Leaf ID="Properties" Kind="ListItem" Event="MenuEntry"
               Source="ProcessRowContextMenuController.BuildMainEntries"
               Description="Opens the shell file properties of the image" />
@@ -440,7 +453,10 @@
 
     <Surface ID="ProcessPriorityMenu" Kind="Popup" Template="ContextMenu"
              Source="ProcessRowContextMenuController.BuildPriorityEntries"
-             Description="Submenu shown without activation; checks the current class for one process; every entry confirms in the shell overlay">
+             Description="Submenu shown without activation; checks the current class for one process; every entry confirms in the shell overlay. On a root-process group row it leads with ApplyToSubprocesses, placed above the owner row">
+        <Leaf ID="ApplyToSubprocesses" Kind="Toggle" Event="MenuEntry"
+              Source="ProcessRowContextMenuController.BuildPriorityEntries"
+              Description="Root-process group rows only; check row that stays open and persists the setting the levels read when run" />
         <Leaf ID="Realtime" Kind="ListItem" Event="MenuEntry"
               Source="ProcessRowContextMenuController.AddPriorityEntry" />
         <Leaf ID="High" Kind="ListItem" Event="MenuEntry"
@@ -465,6 +481,9 @@
                   Source="ProcessAffinityWindow.BuildContent"
                   Description="Avalonia ScrollViewer and scroll bar with no handler" />
         </Scope>
+        <Leaf ID="ApplyToSubprocesses" Kind="Toggle" Event="IsCheckedChanged"
+              Source="ProcessAffinityWindow.OnApplyToSubprocessesChanged"
+              Description="Root-process group rows only; switches the processes the window shows and applies to, and persists the setting" />
         <Scope ID="Actions" Tab="Once" Arrows="Horizontal" Source="ProcessAffinityWindow.BuildContent">
             <Leaf ID="SelectAll" Kind="Button" Event="Click" Source="ProcessAffinityWindow.OnSelectAllClick" />
             <Leaf ID="Clear" Kind="Button" Event="Click" Source="ProcessAffinityWindow.OnClearClick" />

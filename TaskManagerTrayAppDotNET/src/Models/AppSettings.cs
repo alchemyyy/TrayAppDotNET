@@ -166,6 +166,15 @@ public sealed class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>
         set => SetField(ref field, value);
     }
 
+    /// <summary>
+    /// Gets whether Set priority and Set affinity on a root-process group row also change every process in its tree.
+    /// </summary>
+    public bool ApplyProcessActionsToSubprocesses
+    {
+        get;
+        set => SetField(ref field, value);
+    }
+
     public bool SkipRestartExplorerConfirmation
     {
         get;
@@ -531,6 +540,14 @@ public sealed class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>
         if (HideUnusedProcessColumns == hideUnusedColumns) return;
 
         UpdateWithoutShellRefresh(() => HideUnusedProcessColumns = hideUnusedColumns);
+    }
+
+    /// <summary>Persists the group row's Apply to subprocesses choice without rebuilding the app shell.</summary>
+    internal void UpdateApplyProcessActionsToSubprocesses(bool applyToSubprocesses)
+    {
+        if (ApplyProcessActionsToSubprocesses == applyToSubprocesses) return;
+
+        UpdateWithoutShellRefresh(() => ApplyProcessActionsToSubprocesses = applyToSubprocesses);
     }
 
     /// <summary>Persists an already-applied Performance device reorder without rebuilding the app shell.</summary>

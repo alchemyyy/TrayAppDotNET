@@ -106,6 +106,19 @@ internal static class ProcessSelectionFunctions
     }
 
     /// <summary>
+    /// Decides whether Shift+click on an expandable row selects its whole tree: only when it would start the
+    /// selection, with nothing selected or only that row, so Shift still extends a range from another row.
+    /// </summary>
+    public static bool ShouldSelectProcessTree(
+        IReadOnlySet<ProcessInstanceKey> selectedProcesses,
+        ProcessInstanceKey clickedProcess)
+    {
+        ArgumentNullException.ThrowIfNull(selectedProcesses);
+        return selectedProcesses.Count == 0
+               || (selectedProcesses.Count == 1 && selectedProcesses.Contains(clickedProcess));
+    }
+
+    /// <summary>
     /// Decides whether a click on any column of an expandable row toggles its tree. Shift extends the selection
     /// instead, so grouped rows stay multi-selectable; Ctrl toggles the whole subtree; section headers cannot
     /// be selected and always toggle.

@@ -22,12 +22,27 @@ internal enum ProcessCopyPreviewMode : byte
     Row
 }
 
+/// <summary>How the single selected row of a row menu stands for several processes.</summary>
+internal enum ProcessRowGroupKind : byte
+{
+    // A process row, or a selection of several rows
+    None,
+
+    // A group or subgroup headed by its root process, which the row also is
+    RootProcess,
+
+    // A named group row that is not a process of its own
+    Synthetic
+}
+
 internal readonly record struct ProcessRowContextMenuRequest(
     ProcessEndTaskRequest EndTaskRequest,
     PixelPoint ScreenPosition,
     string CellCopyText,
-    string RowCopyText)
+    string RowCopyText,
+    ProcessRowGroupKind GroupKind)
 {
+    /// <summary>Gets the process the row stands for; a group row lists its leading process first.</summary>
     public ProcessTerminationTarget Target => EndTaskRequest.Processes[0].Target;
 
     public bool IsMultiple => EndTaskRequest.Count > 1;
@@ -37,10 +52,10 @@ internal readonly record struct ProcessRowContextMenuRequest(
 /// Composites bounded viewport rows from shared visible-column text layouts, and live numbers from glyph runs composed
 /// out of a per-font cache of shaped characters.
 /// </summary>
-internal sealed class ProcessTableCanvas : TaskManagerGridControl
+internal sealed partial class ProcessTableCanvas : TaskManagerGridControl
 {
     [Flags]
-    private enum RenderLayerMask : byte
+    private enum RenderLayerMask : ushort
     {
         None = 0,
         StaticRows = 1 << 0,
@@ -51,8 +66,10 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         Header = 1 << 5,
         HeaderInteraction = 1 << 6,
         Selection = 1 << 7,
+        CommandLineExpansion = 1 << 8,
         Rows = StaticRows | DynamicRows,
         All = StaticRows | DynamicRows | Icons | CopyPreview | Chrome | Header | HeaderInteraction | Selection
+              | CommandLineExpansion
     }
 
     private enum RenderLayerKind : byte
@@ -64,7 +81,8 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         CopyPreview,
         Chrome,
         Header,
-        HeaderInteraction
+        HeaderInteraction,
+        CommandLineExpansion
     }
 
     private const int DynamicRefreshBatchSize = 16;
@@ -105,6 +123,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
     private readonly ProcessTableRenderLayer _iconsLayer;
     private readonly ProcessTableRenderLayer _copyPreviewLayer;
     private readonly ProcessTableRenderLayer _chromeLayer;
+    private readonly ProcessTableRenderLayer _commandLineExpansionLayer;
     private readonly ProcessTableRenderLayer _headerLayer;
     private readonly ProcessTableRenderLayer _headerInteractionLayer;
     private readonly ProcessHeaderHoverVisual _headerHoverLayer;
@@ -380,6 +399,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         _iconsLayer = new ProcessTableRenderLayer(this, RenderLayerKind.Icons);
         _copyPreviewLayer = new ProcessTableRenderLayer(this, RenderLayerKind.CopyPreview);
         _chromeLayer = new ProcessTableRenderLayer(this, RenderLayerKind.Chrome);
+        _commandLineExpansionLayer = new ProcessTableRenderLayer(this, RenderLayerKind.CommandLineExpansion);
         _headerLayer = new ProcessTableRenderLayer(this, RenderLayerKind.Header);
         _headerInteractionLayer = new ProcessTableRenderLayer(this, RenderLayerKind.HeaderInteraction);
         _headerHoverLayer = new ProcessHeaderHoverVisual(palette.Hover);
@@ -391,6 +411,8 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             _iconsLayer,
             _copyPreviewLayer,
             _chromeLayer,
+            // Above the grid lines and header background; clipped below the sticky header
+            _commandLineExpansionLayer,
             _headerHoverLayer,
             _headerLayer,
             _headerInteractionLayer
@@ -1620,6 +1642,9 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
                 DrawHeaderInteraction(context, viewport, ResolveStickyHeaderTop(viewport));
                 return;
             }
+            case RenderLayerKind.CommandLineExpansion:
+                DrawCommandLineExpansion(context);
+                return;
         }
     }
 
@@ -1631,6 +1656,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         if ((layers & RenderLayerMask.Icons) != 0) _iconsLayer.InvalidateVisual();
         if ((layers & RenderLayerMask.CopyPreview) != 0) _copyPreviewLayer.InvalidateVisual();
         if ((layers & RenderLayerMask.Chrome) != 0) _chromeLayer.InvalidateVisual();
+        if ((layers & RenderLayerMask.CommandLineExpansion) != 0) _commandLineExpansionLayer.InvalidateVisual();
         if ((layers & RenderLayerMask.Header) != 0) _headerLayer.InvalidateVisual();
         if ((layers & RenderLayerMask.HeaderInteraction) != 0)
             _headerInteractionLayer.InvalidateVisual();
@@ -1687,7 +1713,10 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             else
                 ApplyPointerSelection(contextVisibleIndex, KeyModifiers.None);
             Focus();
-            if (contextVisibleIndex >= 0 && _selectedProcesses.Count > 0)
+            // A Root line shows its root process's own usage and has no menu of its own
+            if (contextVisibleIndex >= 0
+                && _selectedProcesses.Count > 0
+                && !IsSemanticGroupRootLine(_visibleRowIndexes[contextVisibleIndex]))
             {
                 int contextColumnIndex = ProcessTableLayout.HitTestColumn(position.X, DisplayColumns);
                 ProcessRowContextMenuRequest request = CreateRowContextMenuRequest(
@@ -1738,15 +1767,33 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             _visibleRowCount,
             RowsTop,
             _metrics.RowHeight);
+        // Resolved before a tree toggle changes the rows; the row keeps its own tree behavior
+        ProcessInstanceKey? commandLineProcess = pointerPoint.Properties.IsLeftButtonPressed
+                                                 && eventArgs.ClickCount == 2
+                                                 && TryGetCommandLineExpansionTarget(
+                                                     visibleIndex,
+                                                     position.X,
+                                                     out ProcessInstanceKey expansionTarget)
+            ? expansionTarget
+            : null;
+        if (pointerPoint.Properties.IsLeftButtonPressed
+            && TrySelectProcessTree(visibleIndex, eventArgs.KeyModifiers))
+        {
+            eventArgs.Handled = true;
+            return;
+        }
+
         if (pointerPoint.Properties.IsLeftButtonPressed
             && TryHandleTreeRowClick(visibleIndex, eventArgs.KeyModifiers))
         {
+            if (commandLineProcess is { } expandedProcess) ExpandCommandLine(expandedProcess);
             eventArgs.Handled = true;
             return;
         }
 
         ApplyPointerSelection(visibleIndex, eventArgs.KeyModifiers);
         Focus();
+        if (commandLineProcess is { } clickedProcess) ExpandCommandLine(clickedProcess);
         eventArgs.Handled = visibleIndex >= 0;
     }
 
@@ -2430,6 +2477,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             return;
 
         double top = RowsTop + visibleIndex * _metrics.RowHeight;
+        using (PushFilterContextOpacity(context, rowIndex))
         using (context.PushTransform(Matrix.CreateTranslation(xPosition: 0, top)))
         {
             if (_isLiveColumnResizeActive && _liveResizeColumns != null)
@@ -2437,6 +2485,26 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             else
                 DrawRetainedRowDrawing(context, cache, lifetime);
         }
+    }
+
+    /// <summary>Dims a row the search keeps only to place a match in its tree.</summary>
+    private DrawingContext.PushedState? PushFilterContextOpacity(DrawingContext context, int rowIndex) =>
+        IsFilterContextRow(rowIndex)
+            ? context.PushOpacity(_visualMetrics.FilterContextRowOpacity)
+            : null;
+
+    private bool IsFilterContextRow(int rowIndex)
+    {
+        if (_filterQuery.IsEmpty || IsSemanticSectionRow(rowIndex)) return false;
+
+        // A Root line stands for its root process row's own figures, so it shares that row's match state
+        if (IsSemanticGroupRootLine(rowIndex))
+        {
+            int rootRowIndex = _treeParentIndexes[rowIndex];
+            return rootRowIndex >= 0 && !_filterMatchedRows[rootRowIndex];
+        }
+
+        return !_filterMatchedRows[rowIndex];
     }
 
     private void DrawProcessIcons(DrawingContext context)
@@ -2585,7 +2653,19 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             new ProcessEndTaskRequest(selectedProcesses),
             screenPosition,
             cellCopyText.ToString(),
-            rowCopyText.ToString());
+            rowCopyText.ToString(),
+            ResolveRowGroupKind(selectedRowIndexes, selectedProcesses.Length));
+    }
+
+    /// <summary>Classifies a single selected row that acts on several processes; its members list the leader first.</summary>
+    private ProcessRowGroupKind ResolveRowGroupKind(int[] selectedRowIndexes, int selectedProcessCount)
+    {
+        if (selectedRowIndexes.Length != 1 || selectedProcessCount < 2) return ProcessRowGroupKind.None;
+
+        ProcessStaticData? row = _snapshot.StaticRows[selectedRowIndexes[0]];
+        return row != null && _groupMembersByRootKey.ContainsKey(row.InstanceKey)
+            ? ProcessRowGroupKind.RootProcess
+            : ProcessRowGroupKind.Synthetic;
     }
 
     private static ProcessEndTaskItem CreateEndTaskItem(ProcessStaticData row) =>
@@ -3038,6 +3118,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             return;
         }
 
+        using DrawingContext.PushedState? filterContextOpacity = PushFilterContextOpacity(context, rowIndex);
         double iconTop = top + (_metrics.RowHeight - _metrics.ProcessIconSize) / 2;
         double expanderInset = ReservesTreeExpanderSlot(treeLayoutKey)
             ? _visualMetrics.TreeExpanderWidth
@@ -4817,6 +4898,54 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         NotifySelectionChanged();
     }
 
+    /// <summary>
+    /// Shift+click on an expandable process row, with nothing else selected, expands its whole tree and selects the
+    /// row and every row under it.
+    /// </summary>
+    private bool TrySelectProcessTree(int visibleIndex, KeyModifiers modifiers)
+    {
+        if ((modifiers & (KeyModifiers.Shift | KeyModifiers.Control)) != KeyModifiers.Shift
+            || _processGroupingStyle == ProcessGroupingStyle.None
+            || (uint)visibleIndex >= (uint)_visibleRowCount)
+            return false;
+
+        int treeRowIndex = _visibleRowIndexes[visibleIndex];
+        if (IsSemanticSectionRow(treeRowIndex)
+            || !_rowHasChildren[treeRowIndex]
+            || _snapshot.StaticRows[treeRowIndex] is not { } treeRow
+            || !ProcessSelectionFunctions.ShouldSelectProcessTree(_selectedProcesses, treeRow.InstanceKey))
+            return false;
+
+        Focus();
+        ProcessViewportAnchor? viewportAnchor = CaptureViewportAnchor();
+        ExpandTreeDeep(treeRowIndex, ActiveCollapsedProcesses);
+        RebuildVisibleRows();
+
+        _selectedProcesses.Clear();
+        ReadOnlySpan<int> parentRowIndexes = _treeParentIndexes.AsSpan(start: 0, _rowCount);
+        for (int candidateIndex = 0; candidateIndex < _visibleRowCount; candidateIndex++)
+        {
+            int rowIndex = _visibleRowIndexes[candidateIndex];
+            if (!ProcessTreeExpansionFunctions.IsDescendantOrSelf(parentRowIndexes, rowIndex, treeRowIndex)
+                || _snapshot.StaticRows[rowIndex] is not { } row)
+                continue;
+
+            _selectedProcesses.Add(row.InstanceKey);
+        }
+
+        _selectedProcess = treeRow.InstanceKey;
+        _selectionAnchorProcess = treeRow.InstanceKey;
+        NotifySelectionChanged();
+        InvalidateMeasure();
+        RestoreViewportAnchor(viewportAnchor);
+        PublishWarmProcesses();
+        UpdateRetainedDrawings();
+        UpdateSelectionOverlay();
+        RebuildCopyPreview();
+        InvalidateLayers(RenderLayerMask.All);
+        return true;
+    }
+
     /// <summary>Toggles an expandable row's tree from a click on any of its columns.</summary>
     private bool TryHandleTreeRowClick(int visibleIndex, KeyModifiers modifiers)
     {
@@ -5595,7 +5724,9 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
             resources.AxamlProcessTable.TreeExpanderChevronHalfHeight,
             resources.AxamlProcessTable.TreeExpanderLineThickness,
             resources.AxamlProcessTable.RootLineGlyphWidth,
-            resources.AxamlProcessTable.RootLineGlyphHeight);
+            resources.AxamlProcessTable.RootLineGlyphHeight,
+            Math.Clamp(resources.AxamlProcessTable.FilterContextRowOpacity, min: 0, max: 1),
+            Math.Max(val1: 0, resources.AxamlProcessTable.CommandLineExpansionMilliseconds));
 
 #if DEBUG
     private static ProcessTableAXAMLColumnWidths CreateAXAMLColumnWidths(
@@ -5979,6 +6110,7 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         _rootLineGlyphText?.Dispose();
         _rootLineGlyphText = null;
         _headerHoverLayer.Dispose();
+        DisposeCommandLineExpansion();
         _sourceSnapshot.Reset();
         _snapshot.Reset();
     }
@@ -6088,7 +6220,9 @@ internal sealed class ProcessTableCanvas : TaskManagerGridControl
         double TreeExpanderChevronHalfHeight,
         double TreeExpanderLineThickness,
         double RootLineGlyphWidth,
-        double RootLineGlyphHeight);
+        double RootLineGlyphHeight,
+        double FilterContextRowOpacity,
+        double CommandLineExpansionMilliseconds);
 
     private enum HeaderInteractionMode : byte
     {

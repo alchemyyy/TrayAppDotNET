@@ -2,9 +2,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using TaskManagerTrayAppDotNET.Interop;
+using TaskManagerTrayAppDotNET.Models;
 using TaskManagerTrayAppDotNET.Services;
 using TrayAppDotNETCommon.UI.ControlMapping;
 using TrayAppDotNETCommon.Visuals;
@@ -32,7 +34,7 @@ internal sealed class ProcessRowContextMenuController : IDisposable
 
     private readonly SettingsPalette _palette;
     private readonly bool _enableRoundedCorners;
-    private readonly ITrayAppDotNETTrayMenuSettings _trayMenuSettings;
+    private readonly AppSettings _settings;
     private readonly TryTerminateProcessAction _terminateProcess;
     private readonly Func<IReadOnlyList<ProcessEndTaskItem>, ProcessTerminationBatchAction, Task<ProcessTerminationBatchResult>>
         _executeTermination;
@@ -52,7 +54,7 @@ internal sealed class ProcessRowContextMenuController : IDisposable
     public ProcessRowContextMenuController(
         SettingsPalette palette,
         bool enableRoundedCorners,
-        ITrayAppDotNETTrayMenuSettings trayMenuSettings,
+        AppSettings settings,
         TryTerminateProcessAction terminateProcess,
         Func<IReadOnlyList<ProcessEndTaskItem>, ProcessTerminationBatchAction, Task<ProcessTerminationBatchResult>>
             executeTermination,
@@ -64,7 +66,7 @@ internal sealed class ProcessRowContextMenuController : IDisposable
         Action<string, string>? reportInformation = null)
     {
         ArgumentNullException.ThrowIfNull(palette);
-        ArgumentNullException.ThrowIfNull(trayMenuSettings);
+        ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(terminateProcess);
         ArgumentNullException.ThrowIfNull(executeTermination);
         ArgumentNullException.ThrowIfNull(confirmAction);
@@ -75,7 +77,7 @@ internal sealed class ProcessRowContextMenuController : IDisposable
 
         _palette = palette;
         _enableRoundedCorners = enableRoundedCorners;
-        _trayMenuSettings = trayMenuSettings;
+        _settings = settings;
         _terminateProcess = terminateProcess;
         _executeTermination = executeTermination;
         _confirmAction = confirmAction;
@@ -103,7 +105,11 @@ internal sealed class ProcessRowContextMenuController : IDisposable
     {
         ProcessTerminationTarget target = request.Target;
         IReadOnlyList<ProcessEndTaskItem> processes = request.EndTaskRequest.Processes;
-        bool isMultiple = request.IsMultiple;
+        // A root-process group row is its root process, except that End task and End task tree end the whole group
+        bool isRootProcessGroup = request.GroupKind == ProcessRowGroupKind.RootProcess;
+        bool isMultiple = request.IsMultiple && !isRootProcessGroup;
+        IReadOnlyList<ProcessEndTaskItem> modifiedProcesses = isRootProcessGroup ? [processes[0]] : processes;
+        IReadOnlyList<ProcessEndTaskItem>? subprocesses = isRootProcessGroup ? processes : null;
         ContextMenuEntryBuilder entries = new();
         entries.Add(new ContextMenuEntry(Text: L(nameof(AppStrings.Processes_Menu_Copy)), () => ExecuteCopy(request.CellCopyText))
         {
@@ -119,49 +125,56 @@ internal sealed class ProcessRowContextMenuController : IDisposable
         });
         entries.AddSeparator();
         entries.Add(new ContextMenuEntry(
-            Text: isMultiple ? L(nameof(AppStrings.Confirm_EndTask_MultipleButton)) : L(nameof(AppStrings.Confirm_EndTask_SingleButton)),
+            Text: request.IsMultiple ? L(nameof(AppStrings.Confirm_EndTask_MultipleButton)) : L(nameof(AppStrings.Confirm_EndTask_SingleButton)),
             () => _requestEndTask(request.EndTaskRequest))
         {
             Node = ControlMap.ProcessRowMenu.EndTask
         });
         entries.Add(new ContextMenuEntry(
-            Text: isMultiple ? L(nameof(AppStrings.Confirm_EndTaskTree_MultipleButton)) : L(nameof(AppStrings.Confirm_EndTaskTree_SingleButton)),
+            Text: request.IsMultiple ? L(nameof(AppStrings.Confirm_EndTaskTree_MultipleButton)) : L(nameof(AppStrings.Confirm_EndTaskTree_SingleButton)),
             () => ExecuteEndProcessTrees(processes))
         {
             Node = ControlMap.ProcessRowMenu.EndProcessTree
         });
         entries.AddSeparator();
         // Mark priority and affinity with the UAC shield when any target needs elevation to modify
-        Glyph? elevationGlyph = ProcessesRequireElevationToModify(processes)
+        Glyph? elevationGlyph = ProcessesRequireElevationToModify(ResolveModifiedProcesses(modifiedProcesses, subprocesses))
             ? TaskManagerGlyphCatalog.SHIELD
             : null;
         entries.Add(new ContextMenuEntry(
             isMultiple ? L(nameof(AppStrings.Processes_Menu_SetPriorities)) : L(nameof(AppStrings.Processes_Menu_SetPriority)),
             static () => { })
         {
-            SubmenuFactory = () => BuildPriorityEntries(processes),
+            SubmenuFactory = () => BuildPriorityEntries(modifiedProcesses, subprocesses),
             LeadingGlyph = elevationGlyph,
             Node = ControlMap.ProcessRowMenu.SetPriority,
             SubmenuNode = ControlMap.ProcessPriorityMenu.ID
         });
         entries.Add(new ContextMenuEntry(
             isMultiple ? L(nameof(AppStrings.Processes_Menu_SetAffinities)) : L(nameof(AppStrings.Processes_Menu_SetAffinity)),
-            () => ShowAffinityWindow(processes))
+            () => ShowAffinityWindow(modifiedProcesses, subprocesses))
         {
             LeadingGlyph = elevationGlyph,
             Node = ControlMap.ProcessRowMenu.SetAffinity
         });
-        if (isMultiple) return entries.ToList();
+        if (isMultiple)
+        {
+            // A synthetic group row is named after its leading process, listed first
+            if (request.GroupKind == ProcessRowGroupKind.Synthetic)
+            {
+                entries.AddSeparator();
+                entries.Add(CreateOpenFileLocationEntry(target));
+            }
+
+            return entries.ToList();
+        }
 
         entries.AddSeparator();
         entries.Add(new ContextMenuEntry(Text: L(nameof(AppStrings.Processes_Menu_CreateDump)), () => ExecuteCreateMemoryDump(target))
         {
             Node = ControlMap.ProcessRowMenu.CreateMemoryDump
         });
-        entries.Add(new ContextMenuEntry(Text: L(nameof(AppStrings.Processes_Menu_OpenFileLocation)), () => ExecuteBackground(
-            failureTitle: L(nameof(AppStrings.Processes_Failed_OpenFileLocation)),
-            target,
-            ProcessNativeActions.TryOpenFileLocation)) { Node = ControlMap.ProcessRowMenu.OpenFileLocation });
+        entries.Add(CreateOpenFileLocationEntry(target));
         entries.Add(new ContextMenuEntry(Text: L(nameof(AppStrings.Processes_Menu_Properties)), () => ExecuteBackground(
             failureTitle: L(nameof(AppStrings.Processes_Failed_Properties)),
             target,
@@ -191,6 +204,21 @@ internal sealed class ProcessRowContextMenuController : IDisposable
 
         return entries.ToList();
     }
+
+    /// <summary>
+    /// Returns the processes Set priority and Set affinity change: the row's own, or with Apply to subprocesses on,
+    /// every process of a root-process group row. Read when the action runs, so the check row applies at once.
+    /// </summary>
+    private IReadOnlyList<ProcessEndTaskItem> ResolveModifiedProcesses(
+        IReadOnlyList<ProcessEndTaskItem> processes,
+        IReadOnlyList<ProcessEndTaskItem>? subprocesses) =>
+        subprocesses != null && _settings.ApplyProcessActionsToSubprocesses ? subprocesses : processes;
+
+    private ContextMenuEntry CreateOpenFileLocationEntry(ProcessTerminationTarget target) =>
+        new(Text: L(nameof(AppStrings.Processes_Menu_OpenFileLocation)), () => ExecuteBackground(
+            failureTitle: L(nameof(AppStrings.Processes_Failed_OpenFileLocation)),
+            target,
+            ProcessNativeActions.TryOpenFileLocation)) { Node = ControlMap.ProcessRowMenu.OpenFileLocation };
 
     private void SetCopyPreviewHover(ProcessCopyPreviewMode previewMode, bool isHovered)
     {
@@ -247,8 +275,13 @@ internal sealed class ProcessRowContextMenuController : IDisposable
         return false;
     }
 
+    /// <summary>
+    /// Lists the priority levels. With subprocesses, a root-process group row's submenu leads with the Apply to
+    /// subprocesses check row, placed above the owner row so the levels still open level with it.
+    /// </summary>
     private List<ContextMenuEntry> BuildPriorityEntries(
-        IReadOnlyList<ProcessEndTaskItem> processes)
+        IReadOnlyList<ProcessEndTaskItem> processes,
+        IReadOnlyList<ProcessEndTaskItem>? subprocesses)
     {
         ProcessPriorityLevel? currentPriority = null;
         if (processes.Count == 1)
@@ -266,8 +299,19 @@ internal sealed class ProcessRowContextMenuController : IDisposable
         }
 
         ContextMenuEntryBuilder entries = new();
+        if (subprocesses != null)
+        {
+            entries.Add(new ContextMenuEntry(L(nameof(AppStrings.Processes_Menu_ApplyToSubprocesses)), static () => { })
+            {
+                IsChecked = _settings.ApplyProcessActionsToSubprocesses,
+                CheckedChanged = _settings.UpdateApplyProcessActionsToSubprocesses,
+                PrecedesSubmenuAnchor = true,
+                Node = ControlMap.ProcessPriorityMenu.ApplyToSubprocesses
+            });
+        }
+
         foreach ((string label, ProcessPriorityLevel priority, ControlMapNodeID node) in PriorityEntries)
-            AddPriorityEntry(entries, L(label), priority, node, currentPriority, processes);
+            AddPriorityEntry(entries, L(label), priority, node, currentPriority, processes, subprocesses);
         return entries.ToList();
     }
 
@@ -277,11 +321,12 @@ internal sealed class ProcessRowContextMenuController : IDisposable
         ProcessPriorityLevel priority,
         ControlMapNodeID node,
         ProcessPriorityLevel? currentPriority,
-        IReadOnlyList<ProcessEndTaskItem> processes)
+        IReadOnlyList<ProcessEndTaskItem> processes,
+        IReadOnlyList<ProcessEndTaskItem>? subprocesses)
     {
         entries.Add(new ContextMenuEntry(
             label,
-            () => ExecuteSetPriority(processes, priority))
+            () => ExecuteSetPriority(ResolveModifiedProcesses(processes, subprocesses), priority))
         {
             TrailingGlyphMetadata = priority == currentPriority
                 ? TaskManagerGlyphCatalog.SELECTED
@@ -634,7 +679,13 @@ internal sealed class ProcessRowContextMenuController : IDisposable
         return F(nameof(AppStrings.Processes_FailureLineFormat), processName, detail);
     }
 
-    private void ShowAffinityWindow(IReadOnlyList<ProcessEndTaskItem> processes)
+    /// <summary>
+    /// Opens the affinity editor. With subprocesses, a root-process group row's editor can switch between its root
+    /// process and every process of its tree; a subprocess it cannot read is reported if Apply reaches it.
+    /// </summary>
+    private void ShowAffinityWindow(
+        IReadOnlyList<ProcessEndTaskItem> processes,
+        IReadOnlyList<ProcessEndTaskItem>? subprocesses)
     {
         // A 64-bit affinity mask only describes one processor group; on a machine with several it would silently
         // move the process into the caller's group, so the dialog explains instead of offering a wrong choice
@@ -646,8 +697,54 @@ internal sealed class ProcessRowContextMenuController : IDisposable
             return;
         }
 
+        List<ProcessAffinityTarget> affinityTargets = ReadAffinityTargets(processes, out List<string> failures);
+        if (failures.Count > 0)
+        {
+            _reportError(
+                processes.Count > 1 ? L(nameof(AppStrings.Processes_Affinity_FailedMultiple_Title)) : L(nameof(AppStrings.Processes_Affinity_Failed_Title)),
+                string.Join(separator: "\n", failures));
+            return;
+        }
+
+        if (affinityTargets.Count == 0)
+        {
+            _requestRefresh();
+            return;
+        }
+
+        Window? owner = _owner;
+        if (owner == null) return;
+
+        ProcessAffinitySubprocesses? affinitySubprocesses = null;
+        if (subprocesses != null)
+        {
+            List<ProcessAffinityTarget> subprocessTargets = ReadAffinityTargets(
+                subprocesses,
+                out List<string> subprocessFailures);
+            affinitySubprocesses = new ProcessAffinitySubprocesses(
+                subprocessTargets,
+                subprocessFailures,
+                _settings.ApplyProcessActionsToSubprocesses,
+                _settings.UpdateApplyProcessActionsToSubprocesses);
+        }
+
+        ProcessAffinityWindow affinityWindow = new(
+            affinityTargets,
+            affinitySubprocesses,
+            _palette,
+            _reportError);
+        affinityWindow.Closed += OnActionWindowClosed;
+        _actionWindows.Add(affinityWindow);
+        affinityWindow.Show(owner);
+    }
+
+    /// <summary>Reads the affinity of each live process; failures name the process when there are several.</summary>
+    private static List<ProcessAffinityTarget> ReadAffinityTargets(
+        IReadOnlyList<ProcessEndTaskItem> processes,
+        out List<string> failures)
+    {
         List<ProcessAffinityTarget> affinityTargets = new(processes.Count);
-        List<string> failures = [];
+        failures = [];
         for (int processIndex = 0; processIndex < processes.Count; processIndex++)
         {
             ProcessEndTaskItem process = processes[processIndex];
@@ -669,30 +766,7 @@ internal sealed class ProcessRowContextMenuController : IDisposable
             }
         }
 
-        if (failures.Count > 0)
-        {
-            _reportError(
-                processes.Count > 1 ? L(nameof(AppStrings.Processes_Affinity_FailedMultiple_Title)) : L(nameof(AppStrings.Processes_Affinity_Failed_Title)),
-                string.Join(separator: "\n", failures));
-            return;
-        }
-
-        if (affinityTargets.Count == 0)
-        {
-            _requestRefresh();
-            return;
-        }
-
-        Window? owner = _owner;
-        if (owner == null) return;
-
-        ProcessAffinityWindow affinityWindow = new(
-            affinityTargets,
-            _palette,
-            _reportError);
-        affinityWindow.Closed += OnActionWindowClosed;
-        _actionWindows.Add(affinityWindow);
-        affinityWindow.Show(owner);
+        return affinityTargets;
     }
 
     private static string L(string key) => LocalizationManager.Instance[key];
@@ -710,7 +784,7 @@ internal sealed class ProcessRowContextMenuController : IDisposable
             entries,
             _palette,
             _enableRoundedCorners,
-            _trayMenuSettings).MapTo(ControlMap.ProcessRowMenu.ID);
+            _settings).MapTo(ControlMap.ProcessRowMenu.ID);
         _menuWindow = menuWindow;
         menuWindow.Closed += OnMenuClosed;
         menuWindow.ShowAt(owner, _menuPosition);
@@ -787,6 +861,16 @@ internal sealed class ProcessRowContextMenuController : IDisposable
         string ErrorMessage);
 }
 
+/// <summary>
+/// The subprocess side of a root-process group row's affinity editor: every process of its tree that could be read,
+/// the ones that could not, and the persisted Apply to subprocesses choice.
+/// </summary>
+internal sealed record ProcessAffinitySubprocesses(
+    IReadOnlyList<ProcessAffinityTarget> Targets,
+    IReadOnlyList<string> ReadFailures,
+    bool IsApplied,
+    Action<bool> SetApplied);
+
 /// <summary>Nonmodal processor-affinity editor for identity-checked process instances.</summary>
 internal sealed class ProcessAffinityWindow : Window
 {
@@ -795,14 +879,17 @@ internal sealed class ProcessAffinityWindow : Window
     private static string F(string key, params object[] arguments) =>
         string.Format(System.Globalization.CultureInfo.CurrentCulture, L(key), arguments);
 
-    private readonly ProcessAffinityTarget[] _targets;
+    private readonly ProcessAffinityTarget[] _ownTargets;
+    private readonly ProcessAffinitySubprocesses? _subprocesses;
     private readonly Action<string, string> _reportError;
     private readonly List<CheckBox> _processorChecks = [];
     private readonly SettingsButton _applyButton;
+    private ProcessAffinityTarget[] _targets;
+    private TextBlock? _explanation;
+    private CheckBox? _applyToSubprocesses;
     private bool _isApplying;
 #if DEBUG
     private Grid? _root;
-    private TextBlock? _explanation;
     private WrapPanel? _processorPanel;
     private Grid? _actions;
     private SettingsButton? _clearButton;
@@ -814,6 +901,7 @@ internal sealed class ProcessAffinityWindow : Window
 
     public ProcessAffinityWindow(
         IReadOnlyList<ProcessAffinityTarget> targets,
+        ProcessAffinitySubprocesses? subprocesses,
         SettingsPalette palette,
         Action<string, string> reportError)
     {
@@ -823,14 +911,11 @@ internal sealed class ProcessAffinityWindow : Window
         if (targets.Count == 0)
             throw new ArgumentException("At least one process is required.", nameof(targets));
 
-        _targets = new ProcessAffinityTarget[targets.Count];
-        for (int targetIndex = 0; targetIndex < targets.Count; targetIndex++)
-            _targets[targetIndex] = targets[targetIndex];
+        _ownTargets = [.. targets];
+        _subprocesses = subprocesses is { Targets.Count: > 0 } ? subprocesses : null;
+        _targets = _subprocesses is { IsApplied: true } ? [.. _subprocesses.Targets] : _ownTargets;
         _reportError = reportError;
         TaskManagerWindowResources resources = TaskManagerWindowResources.Current;
-        Title = targets.Count == 1
-            ? F(nameof(AppStrings.Processes_Affinity_SingleTitleFormat), targets[0].Process.Target.ProcessID)
-            : F(nameof(AppStrings.Processes_Affinity_MultipleTitleFormat), targets.Count);
         Width = resources.AxamlProcessAffinity.WindowWidth;
         Height = resources.AxamlProcessAffinity.WindowHeight;
         MinWidth = resources.AxamlProcessAffinity.WindowWidth;
@@ -846,6 +931,7 @@ internal sealed class ProcessAffinityWindow : Window
         Background = TrayAppDotNETSettingsUI.Brush(palette.Background);
         this.MapTo(ControlMap.ProcessAffinity.ID);
         Content = BuildContent(palette, resources, out _applyButton);
+        ApplyTargets();
     }
 
     private Grid BuildContent(
@@ -860,6 +946,7 @@ internal sealed class ProcessAffinityWindow : Window
             {
                 new RowDefinition(GridLength.Auto),
                 new RowDefinition(GridLength.Star),
+                new RowDefinition(GridLength.Auto),
                 new RowDefinition(GridLength.Auto)
             }
         };
@@ -868,15 +955,11 @@ internal sealed class ProcessAffinityWindow : Window
 #endif
 
         TextBlock explanation = TrayAppDotNETSettingsUI.Text(
-            text: _targets.Length == 1
-                ? L(nameof(AppStrings.Processes_Affinity_SingleDescription))
-                : L(nameof(AppStrings.Processes_Affinity_MultipleDescription)),
+            text: string.Empty,
             palette,
             resources.AxamlProcessAffinity.ExplanationFontSize);
         explanation.Margin = resources.AxamlProcessAffinity.ExplanationMargin;
-#if DEBUG
         _explanation = explanation;
-#endif
         root.Children.Add(explanation);
 
         WrapPanel processorPanel = new()
@@ -888,34 +971,24 @@ internal sealed class ProcessAffinityWindow : Window
 #if DEBUG
         _processorPanel = processorPanel;
 #endif
+        // Switching to the subprocesses keeps the same boxes, so they cover every processor either set can use
         ulong availableProcessorMask = 0;
-        for (int targetIndex = 0; targetIndex < _targets.Length; targetIndex++)
-            availableProcessorMask |= _targets[targetIndex].Affinity.SystemMask;
+        for (int targetIndex = 0; targetIndex < _ownTargets.Length; targetIndex++)
+            availableProcessorMask |= _ownTargets[targetIndex].Affinity.SystemMask;
+        if (_subprocesses != null)
+        {
+            for (int targetIndex = 0; targetIndex < _subprocesses.Targets.Count; targetIndex++)
+                availableProcessorMask |= _subprocesses.Targets[targetIndex].Affinity.SystemMask;
+        }
+
         for (int processorIndex = 0; processorIndex < 64; processorIndex++)
         {
             ulong processorBit = 1UL << processorIndex;
             if ((availableProcessorMask & processorBit) == 0) continue;
 
-            bool isSelectedByAny = false;
-            bool isSelectedByAll = true;
-            for (int targetIndex = 0; targetIndex < _targets.Length; targetIndex++)
-            {
-                ProcessAffinityInfo affinity = _targets[targetIndex].Affinity;
-                if ((affinity.SystemMask & processorBit) == 0) continue;
-                bool isSelected = (affinity.ProcessMask & processorBit) != 0;
-                isSelectedByAny |= isSelected;
-                isSelectedByAll &= isSelected;
-            }
-
             CheckBox processorCheck = new()
             {
                 Content = F(nameof(AppStrings.Processes_Affinity_CPUFormat), processorIndex),
-                IsThreeState = _targets.Length > 1,
-                IsChecked = isSelectedByAll
-                    ? true
-                    : isSelectedByAny
-                        ? null
-                        : false,
                 Tag = processorIndex,
                 Foreground = TrayAppDotNETSettingsUI.Brush(palette.Foreground),
                 VerticalAlignment = VerticalAlignment.Center
@@ -933,6 +1006,22 @@ internal sealed class ProcessAffinityWindow : Window
         }.MapTo(ControlMap.ProcessAffinity.Processors.ID);
         Grid.SetRow(processorScroll, value: 1);
         root.Children.Add(processorScroll);
+
+        if (_subprocesses != null)
+        {
+            CheckBox applyToSubprocesses = new CheckBox
+            {
+                Content = L(nameof(AppStrings.Processes_Menu_ApplyToSubprocesses)),
+                IsChecked = _subprocesses.IsApplied,
+                Foreground = TrayAppDotNETSettingsUI.Brush(palette.Foreground),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = resources.AxamlProcessAffinity.ApplyToSubprocessesMargin
+            }.MapTo(ControlMap.ProcessAffinity.ApplyToSubprocesses);
+            applyToSubprocesses.IsCheckedChanged += OnApplyToSubprocessesChanged;
+            _applyToSubprocesses = applyToSubprocesses;
+            Grid.SetRow(applyToSubprocesses, value: 2);
+            root.Children.Add(applyToSubprocesses);
+        }
 
         Grid actions = new()
         {
@@ -982,9 +1071,69 @@ internal sealed class ProcessAffinityWindow : Window
         applyButton.Click += OnApplyClick;
         Grid.SetColumn(applyButton, value: 4);
         actions.Children.Add(applyButton);
-        Grid.SetRow(actions, value: 2);
+        Grid.SetRow(actions, value: 3);
         root.Children.Add(actions);
         return root;
+    }
+
+    /// <summary>Shows the title, description and processor states of the processes the window currently edits.</summary>
+    private void ApplyTargets()
+    {
+        Title = _targets.Length == 1
+            ? F(nameof(AppStrings.Processes_Affinity_SingleTitleFormat), _targets[0].Process.Target.ProcessID)
+            : F(nameof(AppStrings.Processes_Affinity_MultipleTitleFormat), _targets.Length);
+        if (_explanation != null)
+        {
+            _explanation.Text = _targets.Length == 1
+                ? L(nameof(AppStrings.Processes_Affinity_SingleDescription))
+                : L(nameof(AppStrings.Processes_Affinity_MultipleDescription));
+        }
+
+        for (int checkIndex = 0; checkIndex < _processorChecks.Count; checkIndex++)
+        {
+            CheckBox processorCheck = _processorChecks[checkIndex];
+            if (processorCheck.Tag is not int processorIndex) continue;
+
+            ulong processorBit = 1UL << processorIndex;
+            bool isSelectedByAny = false;
+            bool isSelectedByAll = true;
+            for (int targetIndex = 0; targetIndex < _targets.Length; targetIndex++)
+            {
+                ProcessAffinityInfo affinity = _targets[targetIndex].Affinity;
+                if ((affinity.SystemMask & processorBit) == 0) continue;
+                bool isSelected = (affinity.ProcessMask & processorBit) != 0;
+                isSelectedByAny |= isSelected;
+                isSelectedByAll &= isSelected;
+            }
+
+            processorCheck.IsThreeState = _targets.Length > 1;
+            processorCheck.IsChecked = isSelectedByAll
+                ? true
+                : isSelectedByAny
+                    ? null
+                    : false;
+        }
+    }
+
+    // Switching the processes starts the boxes over from their current affinities
+    private void OnApplyToSubprocessesChanged(object? sender, RoutedEventArgs eventArgs)
+    {
+        if (_subprocesses == null || _applyToSubprocesses == null) return;
+
+        bool isApplied = _applyToSubprocesses.IsChecked == true;
+        _targets = isApplied ? [.. _subprocesses.Targets] : _ownTargets;
+        ApplyTargets();
+        _subprocesses.SetApplied(isApplied);
+    }
+
+    /// <summary>Adds the subprocesses the window could not read when Apply covered them.</summary>
+    private string AppendUnreadSubprocesses(string errorMessage)
+    {
+        if (_subprocesses is not { ReadFailures.Count: > 0 } || ReferenceEquals(_targets, _ownTargets))
+            return errorMessage;
+
+        string unread = string.Join(separator: "\n", _subprocesses.ReadFailures);
+        return string.IsNullOrEmpty(errorMessage) ? unread : errorMessage + "\n" + unread;
     }
 
 #if DEBUG
@@ -1022,6 +1171,8 @@ internal sealed class ProcessAffinityWindow : Window
             top: 0,
             right: 0,
             bottom: 0);
+        if (_applyToSubprocesses != null)
+            _applyToSubprocesses.Margin = resources.AxamlProcessAffinity.ApplyToSubprocessesMargin;
     }
 #endif
 
@@ -1079,6 +1230,8 @@ internal sealed class ProcessAffinityWindow : Window
 
         _isApplying = true;
         _applyButton.IsEnabled = false;
+        // The processes being applied to must not change under the running Apply
+        if (_applyToSubprocesses != null) _applyToSubprocesses.IsEnabled = false;
         try
         {
             string failureTitle = _targets.Length > 1 ? L(nameof(AppStrings.Processes_Affinity_FailedMultiple_Title)) : L(nameof(AppStrings.Processes_Affinity_Failed_Title));
@@ -1088,10 +1241,11 @@ internal sealed class ProcessAffinityWindow : Window
                 if (elevatedError == null) return; // user declined elevation; leave the window open
                 if (elevatedError.Length > 0)
                 {
-                    _reportError(failureTitle, elevatedError);
+                    _reportError(failureTitle, AppendUnreadSubprocesses(elevatedError));
                     return;
                 }
 
+                ReportUnreadSubprocesses(failureTitle);
                 Close();
                 return;
             }
@@ -1099,10 +1253,11 @@ internal sealed class ProcessAffinityWindow : Window
             string errorMessage = await Task.Run(() => ApplyAffinities(selectedMasks));
             if (!string.IsNullOrEmpty(errorMessage))
             {
-                _reportError(failureTitle, errorMessage);
+                _reportError(failureTitle, AppendUnreadSubprocesses(errorMessage));
                 return;
             }
 
+            ReportUnreadSubprocesses(failureTitle);
             Close();
         }
         catch (Exception exception)
@@ -1115,8 +1270,19 @@ internal sealed class ProcessAffinityWindow : Window
         finally
         {
             _isApplying = false;
-            if (IsVisible) _applyButton.IsEnabled = true;
+            if (IsVisible)
+            {
+                _applyButton.IsEnabled = true;
+                if (_applyToSubprocesses != null) _applyToSubprocesses.IsEnabled = true;
+            }
         }
+    }
+
+    /// <summary>After an otherwise successful Apply, names the subprocesses it could not reach.</summary>
+    private void ReportUnreadSubprocesses(string failureTitle)
+    {
+        string unread = AppendUnreadSubprocesses(string.Empty);
+        if (unread.Length > 0) _reportError(failureTitle, unread);
     }
 
     private bool AffinityTargetsRequireElevation()
