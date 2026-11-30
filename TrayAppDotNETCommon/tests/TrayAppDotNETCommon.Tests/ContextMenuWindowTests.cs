@@ -122,6 +122,73 @@ public sealed class ContextMenuWindowTests
             menu.Close();
         }
     });
+
+    [Fact]
+    public void ACheckRowAboveTheAnchorOpensItsSubmenuLevelWithTheOwnerAndAsTallAsTextRows() =>
+        RunWithMenuMap(() =>
+        {
+            ContextMenuWindow menu = new(
+                [
+                    Entry("Open"),
+                    new ContextMenuEntry(Text: "More", static () => { })
+                    {
+                        HasTopRule = true,
+                        SubmenuFactory = static () =>
+                        [
+                            new ContextMenuEntry(Text: "Apply", static () => { })
+                            {
+                                IsChecked = false, PrecedesSubmenuAnchor = true, HasBottomRule = true
+                            },
+                            Entry("Inner one") with { HasTopRule = true },
+                            Entry("Inner two")
+                        ]
+                    }
+                ],
+                new ContextMenuWindowOptions { Palette = TestPalettes.Default() });
+
+            try
+            {
+                // Clear of the work area's top, which would push a submenu that extends above its owner down
+                ShowActivated(menu);
+                menu.Position = new PixelPoint(x: 200, y: 300);
+                KeyboardInput.PressKey(menu, Key.End, PhysicalKey.End);
+                KeyboardInput.PressKey(menu, Key.Right, PhysicalKey.ArrowRight);
+                Dispatcher.UIThread.RunJobs();
+                ContextMenuWindow submenu = Assert.IsType<ContextMenuWindow>(Assert.Single(menu.OwnedWindows));
+
+                Border owner = RowHighlight(menu, "More");
+                Border anchor = RowHighlight(submenu, "Inner one");
+                Border checkRow = Assert.Single(submenu.GetVisualDescendants().OfType<CheckBox>())
+                    .GetVisualAncestors().OfType<Border>().First();
+                Assert.Equal(owner.PointToScreen(default).Y, anchor.PointToScreen(default).Y);
+                Assert.True(checkRow.PointToScreen(default).Y < owner.PointToScreen(default).Y);
+                Assert.Equal(anchor.Bounds.Height, checkRow.Bounds.Height, precision: 3);
+
+                // The theme's box is 20 DIPs; the check row's is 2 smaller
+                Border box = submenu.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "NormalRectangle");
+                Assert.Equal(expected: 18, box.Bounds.Width, precision: 3);
+                Assert.Equal(expected: 18, box.Bounds.Height, precision: 3);
+
+                // One device pixel separates the menus' visible edges
+                Border parentRoot = MenuRoot(menu);
+                Border submenuRoot = MenuRoot(submenu);
+                Assert.Equal(
+                    parentRoot.PointToScreen(new Point(parentRoot.Bounds.Width, y: 0)).X + 1,
+                    submenuRoot.PointToScreen(default).X);
+
+                // The pointer over the gap hovers the row level with it
+                double anchorMiddle = anchor.TranslatePoint(new Point(x: 0, anchor.Bounds.Height / 2), submenu)!.Value.Y;
+                submenu.MouseMove(new Point(x: 0.5, anchorMiddle));
+                Assert.Equal(
+                    TestPalettes.Default().Hover,
+                    Assert.IsAssignableFrom<ISolidColorBrush>(anchor.Background).Color);
+            }
+            finally
+            {
+                menu.Close();
+            }
+        }, useFluentTheme: true);
+
     [Fact]
     public void TrailingGlyphMetadataAppliesFontWeightAndTransform() =>
         AvaloniaTestHost.Run(() =>
@@ -697,20 +764,37 @@ public sealed class ContextMenuWindowTests
             ? focused.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault()?.Text
             : null;
 
+    // A text row's label sits directly in the row's highlight
+    private static Border RowHighlight(TopLevel topLevel, string text) =>
+        topLevel.GetVisualDescendants().OfType<TextBlock>().First(label => label.Text == text)
+            .GetVisualAncestors().OfType<Border>().First();
+
+    // The menu's visible frame holds its rows' scroll viewer
+    private static Border MenuRoot(TopLevel topLevel) =>
+        topLevel.GetVisualDescendants().OfType<ScrollViewer>().First()
+            .GetVisualAncestors().OfType<Border>().First();
+
     // A menu tags itself with the ContextMenu template root, which resolves only through an app map that instantiates
     // the template, as every app's tray menu does
-    private static void RunWithMenuMap(Action test) => AvaloniaTestHost.Run(() =>
+    private static void RunWithMenuMap(Action test, bool useFluentTheme = false)
     {
-        ControlMapCatalog.Register(new ContextMenuTestMap());
-        try
+        Action registeredTest = () =>
         {
-            test();
-        }
-        finally
-        {
-            ControlMapCatalog.Unregister(ContextMenuTestMap.TestMapName);
-        }
-    });
+            ControlMapCatalog.Register(new ContextMenuTestMap());
+            try
+            {
+                test();
+            }
+            finally
+            {
+                ControlMapCatalog.Unregister(ContextMenuTestMap.TestMapName);
+            }
+        };
+        if (useFluentTheme)
+            AvaloniaTestHost.RunWithFluentTheme(registeredTest);
+        else
+            AvaloniaTestHost.Run(registeredTest);
+    }
 
     // An app map with one menu surface instantiating the common ContextMenu template
     private sealed class ContextMenuTestMap : UI.ControlMapping.ControlMap

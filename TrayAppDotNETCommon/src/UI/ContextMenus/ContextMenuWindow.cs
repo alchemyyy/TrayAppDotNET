@@ -34,6 +34,21 @@ public sealed record ContextMenuEntry(string Text, Action Click)
     /// <summary>Text shown while the pointer rests on the row.</summary>
     public string? ToolTip { get; init; }
 
+    /// <summary>
+    /// Makes the row a check box holding this state. Clicking it, or Enter or Space on it, toggles the box, raises
+    /// <see cref="CheckedChanged"/> and keeps the menu open; <see cref="ContextMenuEntry.Click"/> is not run.
+    /// </summary>
+    public bool? IsChecked { get; init; }
+
+    /// <summary>Receives the new state of a <see cref="IsChecked"/> row after each toggle.</summary>
+    public Action<bool>? CheckedChanged { get; init; }
+
+    /// <summary>
+    /// In a submenu, places the row above the owner row: the submenu opens with its first unflagged row level with
+    /// its owner, where the first row would otherwise be, so flagged leading rows extend upwards.
+    /// </summary>
+    public bool PrecedesSubmenuAnchor { get; init; }
+
     // The control map leaf this entry's row represents
     public ControlMapNodeID? Node { get; init; }
 
@@ -121,6 +136,10 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
     private const int PixelMinSize = 1;
     private const double RuleHeight = 1;
     private const double RowRuleSpacing = 4;
+    // Device pixels between a submenu and its parent menu; the submenu's hit-testable strip spans them
+    private const int SubmenuGapPixels = 1;
+    // A check row's box is this much smaller than the theme's, across each side
+    private const double CheckRowBoxShrink = 2;
     private const double ShadowOffsetY = 2;
     private const double ShadowBlur = 20;
     private static readonly Thickness RuleMargin = new(horizontal: -2, vertical: 0);
@@ -134,6 +153,8 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
     private StackPanel? _standardEntries;
     private ScrollViewer? _scrollViewer;
     private Border? _menuRoot;
+    private Border? _submenuGapHost;
+    private ContextMenuItemControl? _gapHoveredItem;
     private DispatcherTimer? _submenuHoverTimer;
     private ContextMenuWindow? _childMenu;
     private ContextMenuItemControl? _childMenuOwner;
@@ -354,12 +375,71 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
             });
         }
 
+        // A submenu window also spans the gap to its parent menu, transparent but hit-testable, so the pointer
+        // crossing from the parent row stays over a menu instead of reaching whatever lies beneath. The gap acts as
+        // the row level with the pointer, as if each row reached across it
+        Control contentRoot = root;
+        if (_parentMenu != null)
+        {
+            Border gapHost = new() { Background = Brushes.Transparent, Child = root };
+            gapHost.PointerMoved += OnGapPointerMoved;
+            gapHost.PointerExited += OnGapPointerExited;
+            gapHost.PointerPressed += OnGapPointerPressed;
+            gapHost.PointerReleased += OnGapPointerReleased;
+            _windowResources.Add(() =>
+            {
+                gapHost.PointerMoved -= OnGapPointerMoved;
+                gapHost.PointerExited -= OnGapPointerExited;
+                gapHost.PointerPressed -= OnGapPointerPressed;
+                gapHost.PointerReleased -= OnGapPointerReleased;
+            });
+            _submenuGapHost = gapHost;
+            contentRoot = gapHost;
+        }
+
         _contentGeneration = new UIContentGeneration(
             $"{GetType().Name}.Content",
-            root,
+            contentRoot,
             contentResources);
-        ControlNameScope.For(this).AssignLogicalSubtree(root, this);
+        ControlNameScope.For(this).AssignLogicalSubtree(contentRoot, this);
         Content = _contentGeneration.Root;
+    }
+
+    // The gap host's own events are the pointer over the gap; events bubbling up from the menu are not
+    private ContextMenuItemControl? ResolveGapRow(PointerEventArgs eventArgs)
+    {
+        if (!ReferenceEquals(eventArgs.Source, _submenuGapHost) || _standardEntries == null) return null;
+
+        foreach (Control child in _standardEntries.Children)
+        {
+            if (child is not ContextMenuItemControl row) continue;
+
+            double rowY = eventArgs.GetPosition(row).Y;
+            if (rowY >= 0 && rowY < row.Bounds.Height) return row;
+        }
+
+        return null;
+    }
+
+    private void OnGapPointerMoved(object? sender, PointerEventArgs eventArgs) =>
+        SetGapHoveredItem(ResolveGapRow(eventArgs));
+
+    private void OnGapPointerExited(object? sender, PointerEventArgs eventArgs) => SetGapHoveredItem(null);
+
+    private void OnGapPointerPressed(object? sender, PointerPressedEventArgs eventArgs) =>
+        ResolveGapRow(eventArgs)?.RelayPointerPressed(eventArgs);
+
+    private void OnGapPointerReleased(object? sender, PointerReleasedEventArgs eventArgs) =>
+        ResolveGapRow(eventArgs)?.RelayPointerReleased(eventArgs);
+
+    private void SetGapHoveredItem(ContextMenuItemControl? item)
+    {
+        if (ReferenceEquals(item, _gapHoveredItem)) return;
+
+        _gapHoveredItem?.SetRelayedPointerOver(false);
+        _gapHoveredItem = item;
+        item?.SetRelayedPointerOver(true);
+        if (_submenuGapHost != null) _submenuGapHost.Cursor = item?.Cursor;
     }
 
     public void ShowAt(
@@ -512,6 +592,12 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
             return;
         }
 
+        if (entry.IsChecked.HasValue)
+        {
+            item.ToggleChecked();
+            return;
+        }
+
         InvokeAndClose(entry.Click);
     }
 
@@ -638,7 +724,9 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
             ScrollViewer? scrollViewer = _scrollViewer;
             if (scrollViewer == null) return;
 
+            // Rows that precede the anchor extend above the owner row instead of pushing the anchor down
             PixelRect ownerBounds = ScreenBounds(owner);
+            PixelRect parentBounds = parentMenu._menuRoot is { } parentRoot ? ScreenBounds(parentRoot) : ownerBounds;
             PixelPoint ownerCenter = new(
                 ownerBounds.X + ownerBounds.Width / 2,
                 ownerBounds.Y + ownerBounds.Height / 2);
@@ -647,24 +735,60 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
                 PixelMinSize,
                 (workArea.Height - 2 * EdgePadding) / RenderScaling));
 
+            Border? gapHost = _submenuGapHost;
+            double gapWidth = SubmenuGapPixels / RenderScaling;
+            if (gapHost != null) gapHost.Padding = new Thickness(gapWidth, top: 0, right: 0, bottom: 0);
+
             UpdateLayout();
+            // Placed against the parent menu's visible edge, the window's gap strip fills the space between them
+            PixelRect anchorBounds = new(
+                parentBounds.X,
+                ResolveSubmenuTop(owner),
+                parentBounds.Width,
+                ownerBounds.Height);
             int menuWidth = Math.Max(
                 PixelMinSize,
                 (int)Math.Ceiling(Bounds.Width * RenderScaling));
             int menuHeight = Math.Max(
                 PixelMinSize,
                 (int)Math.Ceiling(Bounds.Height * RenderScaling));
-            Position = ResolveSubmenuPosition(
+            PixelPoint position = ResolveSubmenuPosition(
                 workArea,
-                ownerBounds,
+                anchorBounds,
                 new PixelSize(menuWidth, menuHeight),
                 EdgePadding);
+
+            // A submenu that opens to the parent's left faces it with its right side
+            if (gapHost != null && position.X < anchorBounds.X)
+                gapHost.Padding = new Thickness(left: 0, top: 0, gapWidth, bottom: 0);
+            Position = position;
             Opacity = 1;
             if (!_selectsFirstRowOnShow) return;
 
             _selectsFirstRowOnShow = false;
             EnterFromKeyboard();
         }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// Returns the screen top that puts the first row not flagged to precede the anchor level with the owner row:
+    /// their highlights line up, whatever rows, padding or rule spacing sit above either.
+    /// </summary>
+    private int ResolveSubmenuTop(ContextMenuItemControl owner)
+    {
+        int ownerTop = ScreenBounds(owner.Highlight).Y;
+        if (_standardEntries == null) return ownerTop;
+
+        foreach (Control row in _standardEntries.Children)
+        {
+            if (row is not ContextMenuItemControl { Entry.PrecedesSubmenuAnchor: false } anchor) continue;
+
+            return anchor.Highlight.TranslatePoint(new Point(x: 0, y: 0), this) is { } anchorTop
+                ? ownerTop - (int)Math.Round(anchorTop.Y * RenderScaling)
+                : ownerTop;
+        }
+
+        return ownerTop;
     }
 
     internal static PixelPoint ResolveSubmenuPosition(
@@ -1034,11 +1158,45 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
     private CornerRadius ResolveCornerRadius(CornerRadius roundedRadius) =>
         _options.Rounded ? roundedRadius : new CornerRadius(0);
 
+    /// <summary>
+    /// Lays out a row's content at the height of a sizing control instead of its own, centered vertically; a content
+    /// taller than the sizing control overhangs it instead of growing the row.
+    /// </summary>
+    private sealed class TextRowHeightPanel : Panel
+    {
+        private readonly Control _sizing;
+        private readonly Control _content;
+
+        public TextRowHeightPanel(Control sizing, Control content)
+        {
+            _sizing = sizing;
+            _content = content;
+            Children.Add(sizing);
+            Children.Add(content);
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            _sizing.Measure(availableSize);
+            _content.Measure(availableSize);
+            return new Size(_content.DesiredSize.Width, _sizing.DesiredSize.Height);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            _sizing.Arrange(new Rect(finalSize));
+            double contentHeight = _content.DesiredSize.Height;
+            _content.Arrange(new Rect(x: 0, (finalSize.Height - contentHeight) / 2, finalSize.Width, contentHeight));
+            return finalSize;
+        }
+    }
+
     private sealed class ContextMenuItemControl : Border, IDisposable
     {
         private readonly ContextMenuEntry _entry;
         private readonly ContextMenuWindowOptions _options;
         private readonly Border _itemBorder;
+        private readonly CheckBox? _checkBox;
 
         // Runs the entry; the flag is true for a key press, which also enters a submenu
         private readonly Action<ContextMenuItemControl, ContextMenuEntry, bool> _invoke;
@@ -1067,6 +1225,19 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
             if (!string.IsNullOrEmpty(entry.ToolTip))
                 TrayAppDotNETToolTip.SetTip(this, entry.ToolTip);
 
+            Control content;
+            if (entry.IsChecked is { } isChecked)
+            {
+                _checkBox = BuildCheckBox(entry, options, isChecked);
+                // An unseen text row label sets the height, so the check row is exactly as tall as the text rows
+                Control sizingLabel = BuildContent(entry with { IsChecked = null }, options);
+                sizingLabel.Opacity = 0;
+                sizingLabel.IsHitTestVisible = false;
+                content = new TextRowHeightPanel(sizingLabel, _checkBox);
+            }
+            else
+                content = BuildContent(entry, options);
+
             _itemBorder = new Border
             {
                 Background = Brushes.Transparent,
@@ -1075,7 +1246,7 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
                 Margin = options.ItemMargin,
                 MinHeight = double.IsFinite(options.ItemHeight) ? options.ItemHeight : 0,
                 MinWidth = options.ItemMinWidth,
-                Child = BuildContent(entry, options)
+                Child = content
             };
 
             Grid layout = new();
@@ -1115,6 +1286,75 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
             {
                 if (!_disposed) _invoke(this, _entry, arg3: true);
             });
+        }
+
+        public ContextMenuEntry Entry => _entry;
+
+        /// <summary>Gets the row's visible highlight, which excludes its rule spacing.</summary>
+        public Control Highlight => _itemBorder;
+
+        /// <summary>Flips a check row's box and reports its new state.</summary>
+        public void ToggleChecked()
+        {
+            if (_disposed || _checkBox == null) return;
+
+            bool isChecked = _checkBox.IsChecked != true;
+            _checkBox.IsChecked = isChecked;
+            _entry.CheckedChanged?.Invoke(isChecked);
+        }
+
+        // The row takes the pointer and keys, so the box only shows the state. It starts half as far in as the text of
+        // other rows, measured from the menu's visible edge
+        private static CheckBox BuildCheckBox(ContextMenuEntry entry, ContextMenuWindowOptions options, bool isChecked)
+        {
+            double textInset = options.RootBorderThickness.Left
+                               + options.RootPadding.Left
+                               + options.ItemMargin.Left
+                               + options.ItemPadding.Left;
+            CheckBox checkBox = new()
+            {
+                Content = entry.Text,
+                IsChecked = isChecked,
+                IsHitTestVisible = false,
+                Focusable = false,
+                MinHeight = 0,
+                Margin = new Thickness(-textInset / 2, top: 0, right: 0, bottom: 0),
+                FontSize = options.FontSize,
+                FontWeight = options.FontWeight,
+                Foreground = TrayAppDotNETSettingsUI.Brush(entry.IsEnabled
+                    ? options.Palette.Foreground
+                    : options.Palette.DisabledForeground),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            checkBox.TemplateApplied += OnCheckBoxTemplateApplied;
+            return checkBox;
+        }
+
+        /// <summary>
+        /// Shrinks the Fluent box and its glyph, and lets the box column size to the box: Fluent pins it 32 DIPs tall,
+        /// which would make the check row taller than the text rows.
+        /// </summary>
+        private static void OnCheckBoxTemplateApplied(object? sender, TemplateAppliedEventArgs eventArgs)
+        {
+            if (eventArgs.NameScope.Find<Border>("NormalRectangle") is not { } box
+                || !double.IsFinite(box.Width))
+                return;
+
+            double boxSize = Math.Max(val1: 0, box.Width - CheckRowBoxShrink);
+            box.Width = boxSize;
+            box.Height = boxSize;
+            box.HorizontalAlignment = HorizontalAlignment.Left;
+            if (box.Parent is not Grid boxColumn) return;
+
+            boxColumn.Height = double.NaN;
+            boxColumn.VerticalAlignment = VerticalAlignment.Center;
+            foreach (Control child in boxColumn.Children)
+            {
+                if (child is not Viewbox glyph) continue;
+                glyph.Width = boxSize;
+                glyph.Height = boxSize;
+                glyph.HorizontalAlignment = HorizontalAlignment.Left;
+            }
         }
 
         private static Control BuildContent(ContextMenuEntry entry, ContextMenuWindowOptions options)
@@ -1208,7 +1448,9 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
             _hoverChanged?.Invoke(false);
         }
 
-        private void OnPointerEntered(object? sender, PointerEventArgs e)
+        private void OnPointerEntered(object? sender, PointerEventArgs e) => EnterPointerHover();
+
+        private void EnterPointerHover()
         {
             if (_disposed) return;
             _isPointerOver = true;
@@ -1220,8 +1462,25 @@ public class ContextMenuWindow : Window, ITrayAppDotNETWarmWindow
         // A row the keyboard selection took the highlight from hovers again once the pointer moves
         private void OnPointerMoved(object? sender, PointerEventArgs e)
         {
-            if (!_isPointerOver) OnPointerEntered(sender, e);
+            if (!_isPointerOver) EnterPointerHover();
         }
+
+        /// <summary>Hovers or unhovers the row for the pointer over the gap beside it, as if the row reached it.</summary>
+        public void SetRelayedPointerOver(bool isOver)
+        {
+            if (isOver)
+            {
+                if (!_isPointerOver) EnterPointerHover();
+                return;
+            }
+
+            // The pointer moved from the gap onto the row itself, which keeps its hover
+            if (!IsPointerOver) ClearPointerHover();
+        }
+
+        public void RelayPointerPressed(PointerPressedEventArgs e) => OnPointerPressed(this, e);
+
+        public void RelayPointerReleased(PointerReleasedEventArgs e) => OnPointerReleased(this, e);
 
         private void OnPointerExited(object? sender, PointerEventArgs e) => ClearPointerHover();
 
