@@ -97,13 +97,14 @@ public sealed class PerformanceSnapshotServiceTests
         Assert.True(snapshot.CPU.HasFrequencyData);
         Assert.True(snapshot.CPU.CurrentSpeedHertz > 0);
         Assert.True(snapshot.CPU.BaseSpeedHertz > 0);
-        Assert.True(snapshot.CPU.HighestAllCoreSpeedHertz >= snapshot.CPU.CurrentSpeedHertz);
+        Assert.True(snapshot.CPU.PeakAllCoreSpeedHertz >= snapshot.CPU.CurrentSpeedHertz);
         Assert.True(
-            snapshot.CPU.HighestAllCoreSpeedHertz
-            >= initialSnapshot.CPU.HighestAllCoreSpeedHertz);
+            snapshot.CPU.PeakAllCoreSpeedHertz
+            >= initialSnapshot.CPU.PeakAllCoreSpeedHertz);
+        Assert.True(snapshot.CPU.PeakSingleCoreSpeedHertz >= snapshot.CPU.HighestCoreSpeedHertz);
         Assert.True(
-            snapshot.CPU.HighestSingleCoreSpeedHertz
-            >= initialSnapshot.CPU.HighestSingleCoreSpeedHertz);
+            snapshot.CPU.PeakSingleCoreSpeedHertz
+            >= initialSnapshot.CPU.PeakSingleCoreSpeedHertz);
         Assert.True(snapshot.CPU.HasProcessTotals);
         Assert.True(snapshot.CPU.ProcessCount > 1);
         Assert.True(snapshot.CPU.ThreadCount > snapshot.CPU.ProcessCount);

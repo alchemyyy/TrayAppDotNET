@@ -53,7 +53,7 @@ public sealed class PerformanceHistoryFileTests
 
         Assert.Equal([5.0, 75.0], restored.CPU.LogicalProcessorUtilizationPercents.ToArray());
         Assert.Equal(75, restored.CPU.HighestLogicalProcessorPercent);
-        Assert.Equal(0UL, restored.CPU.HighestAllCoreSpeedHertz);
+        Assert.Equal(0UL, restored.CPU.PeakAllCoreSpeedHertz);
         Assert.Equal(8_000UL, restored.Memory.UsedPhysicalBytes);
         PageFileSnapshot pageFile = Assert.Single(restored.Memory.PageFiles.ToArray());
         Assert.Equal(@"C:\pagefile.sys", pageFile.Path);
@@ -185,7 +185,7 @@ public sealed class PerformanceHistoryFileTests
                 UtilizationPercent = utilizationPercent,
                 HighestLogicalProcessorPercent = 75,
                 LogicalProcessorUtilizationPercents = new[] { 5.0, 75.0 },
-                HighestAllCoreSpeedHertz = 5_000_000_000
+                PeakAllCoreSpeedHertz = 5_000_000_000
             },
             MemoryPerformanceSnapshot.Empty with
             {

@@ -39,7 +39,7 @@ internal sealed record CPUPerformanceSnapshot(
     bool HasFrequencyData,
     ulong CurrentSpeedHertz,
     ulong BaseSpeedHertz,
-    ulong HighestAllCoreSpeedHertz,
+    ulong PeakAllCoreSpeedHertz,
     int SocketCount,
     int CoreCount,
     int LogicalProcessorCount,
@@ -68,10 +68,16 @@ internal sealed record CPUPerformanceSnapshot(
     public double PowerWatts { get; init; }
 
     /// <summary>
+    /// Gets the clock of the fastest logical processor while busy, from the latest collection in which any logical
+    /// processor had enough busy time to measure, or zero before the first one.
+    /// </summary>
+    public ulong HighestCoreSpeedHertz { get; init; }
+
+    /// <summary>
     /// Gets the highest clock any single logical processor ran at while busy since the app started, or zero before
     /// the first one is measured.
     /// </summary>
-    public ulong HighestSingleCoreSpeedHertz { get; init; }
+    public ulong PeakSingleCoreSpeedHertz { get; init; }
 
     public static CPUPerformanceSnapshot Empty { get; } = new(
         StableDeviceID,
@@ -85,7 +91,7 @@ internal sealed record CPUPerformanceSnapshot(
         HasFrequencyData: false,
         CurrentSpeedHertz: 0,
         BaseSpeedHertz: 0,
-        HighestAllCoreSpeedHertz: 0,
+        PeakAllCoreSpeedHertz: 0,
         SocketCount: 0,
         CoreCount: 0,
         LogicalProcessorCount: 0,

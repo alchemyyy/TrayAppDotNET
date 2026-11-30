@@ -2065,7 +2065,7 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
     {
         int requestedCount = deviceKind switch
         {
-            PerformanceDeviceKind.CPU => 10,
+            PerformanceDeviceKind.CPU => 11,
             PerformanceDeviceKind.Memory => 6,
             PerformanceDeviceKind.GPU => 8,
             PerformanceDeviceKind.Network => 2,

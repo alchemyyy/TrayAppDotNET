@@ -1290,6 +1290,12 @@
   <data name="Perf_Label_Speed" xml:space="preserve">
     <value>Speed</value>
   </data>
+  <data name="Perf_Label_AverageSpeed" xml:space="preserve">
+    <value>Average speed</value>
+  </data>
+  <data name="Perf_Label_HighestCoreSpeed" xml:space="preserve">
+    <value>Highest core speed</value>
+  </data>
   <data name="Perf_Label_HighestLogicalProcessor" xml:space="preserve">
     <value>Highest logical processor</value>
   </data>
@@ -1305,11 +1311,11 @@
   <data name="Perf_Label_UpTime" xml:space="preserve">
     <value>Up time</value>
   </data>
-  <data name="Perf_Label_HighestAllCoreSpeed" xml:space="preserve">
-    <value>Highest all core speed</value>
+  <data name="Perf_Label_PeakAllCoreSpeed" xml:space="preserve">
+    <value>Peak all core speed</value>
   </data>
-  <data name="Perf_Label_HighestSingleCoreSpeed" xml:space="preserve">
-    <value>Highest single core speed</value>
+  <data name="Perf_Label_PeakSingleCoreSpeed" xml:space="preserve">
+    <value>Peak single core speed</value>
   </data>
   <data name="Perf_Label_Sockets" xml:space="preserve">
     <value>Sockets</value>

@@ -1,16 +1,16 @@
 # Task Manager CPU frequency
 
-The TMTADN CPU card shows four frequency values. Base speed is read directly
-from Windows. Speed is the value Windows Task Manager shows: Windows' own
-measurement of the clock the logical processors ran at while executing,
-averaged over all of them. Highest all core speed is the highest Speed since
-TMTADN started. Highest single core speed is the highest clock any one logical
-processor ran at while executing since TMTADN started. Windows measures the
-clock from the processor's hardware cycle counters and publishes it as running
-totals; TMTADN divides the change in those totals over a window. Every
-effective clock is obtained this way: a processor counts cycles, and a
-frequency is cycles divided by time. TMTADN does not model, interpolate,
-smooth, or clamp the result.
+The TMTADN CPU card shows five frequency values. Base speed is read directly
+from Windows. Average speed is the value Windows Task
+Manager shows as Speed: Windows' own measurement of the clock the logical
+processors ran at while executing, averaged over all of them. Highest core
+speed is the same measurement for the fastest single logical processor. Peak
+all core speed and Peak single core speed are the highest of those two
+since TMTADN started. Windows measures the clock from the processor's hardware
+cycle counters and publishes it as running totals; TMTADN divides the change
+in those totals over a window. Every effective clock is obtained this way: a
+processor counts cycles, and a frequency is cycles divided by time. TMTADN
+does not model, interpolate, smooth, or clamp the result.
 
 [Counter reader](https://github.com/alchemyyy/TrayAppDotNET/blob/main/TaskManagerTrayAppDotNET/src/Services/SystemPerformanceMetadataReader.cs)
 [Busy-time accumulation](https://github.com/alchemyyy/TrayAppDotNET/blob/main/TaskManagerTrayAppDotNET/src/Services/ProcessorFrequencyAccumulator.cs)
@@ -21,9 +21,10 @@ smooth, or clamp the result.
 | Value | Source |
 | --- | --- |
 | Base speed | Average of the per-processor `MaxMhz` values from `CallNtPowerInformation` |
-| Speed | `\Processor Information(_Total)\Actual Frequency` over the latest window with enough busy time |
-| Highest all core speed | Highest Speed since TMTADN started |
-| Highest single core speed | Highest qualified `\Processor Information(<group>,<processor>)\Actual Frequency` window since TMTADN started |
+| Average speed | `\Processor Information(_Total)\Actual Frequency` over the latest window with enough busy time |
+| Highest core speed | Highest `\Processor Information(<group>,<processor>)\Actual Frequency` among the windows that qualified in the latest collection that had any |
+| Peak all core speed | Largest Average speed since TMTADN started |
+| Peak single core speed | Largest Highest core speed since TMTADN started |
 
 [Power information](https://learn.microsoft.com/en-us/windows/win32/api/powrprof/nf-powrprof-callntpowerinformation)
 [Processor power structure](https://learn.microsoft.com/en-us/windows/win32/power/processor-power-information-str)
@@ -113,7 +114,7 @@ The `_Total` base is the mean of the logical processor bases, and its ratio is
 the ratio of the per-processor sums. Over four one-second windows on the test
 system, the per-processor bases summed to 47.99 to 48.02 times the `_Total`
 base change across 48 logical processors, and the two ratios agreed within
-1.4 MHz. Speed is therefore the busy-time-weighted mean clock of all logical
+1.4 MHz. Average speed is therefore the busy-time-weighted mean clock of all logical
 processors: a processor that was busy longer counts for more, and idle time
 does not lower it.
 
@@ -131,15 +132,17 @@ For each collection:
                        / ((elapsed base now - elapsed base before) mod 2^32)
 
 When pending busy * seconds per unit >= 0.020:
-    Speed in MHz     = pending weighted / pending busy
-    pending weighted = 0
-    pending busy     = 0
+    Average speed in MHz = pending weighted / pending busy
+    pending weighted     = 0
+    pending busy         = 0
 
-Highest all core speed = highest Speed since TMTADN started
+Peak all core speed = largest Average speed since TMTADN started
 
 Each logical processor instance of Actual Frequency runs the same calculation
 in its own window, with its own 20 ms busy-time threshold:
-    Highest single core speed = highest per-processor Speed since TMTADN started
+    Highest core speed     = highest per-processor clock that qualified in
+                             the latest collection where any qualified
+    Peak single core speed = largest Highest core speed since TMTADN started
 ```
 
 The counter units are not assumed. They ran at 625,000 per second on the test
@@ -181,9 +184,9 @@ window holds only microseconds of busy time.
 - A lightly loaded processor accumulates busy time across collections until
   the window reaches 20 ms, so its reading is the average over that longer
   window.
-- When no window qualifies in a collection, Speed keeps the previous measured
+- When no window qualifies in a collection, Average speed keeps the previous measured
   value. It can be stale, but it is never invented.
-- Until the first window qualifies, after startup or a sampling reset, Speed
+- Until the first window qualifies, after startup or a sampling reset, Average speed
   falls back to the mean `CurrentMhz` from `CallNtPowerInformation`, the value
   Task Manager's other code path shows. Windows defines that field as "the
   maximum specified processor clock frequency multiplied by the current
@@ -209,13 +212,13 @@ same cores measured about 5.5 GHz.
 
 ## Interpretation and limitations
 
-- Speed is the effective clock while executing, averaged over busy time and
+- Average speed is the effective clock while executing, averaged over busy time and
   over all logical processors. Idle time does not lower it, and it is not an
   instantaneous clock reading.
 - One fast core is diluted by the others, so individual cores can run well
-  above Speed. Highest single core speed records them; it reads the logical
-  processor windows that qualified in each collection, so a processor whose
-  busy time stays below 20 ms keeps accumulating instead of reporting.
+  above Average speed. Highest core speed shows them; it reads the logical processor
+  windows that qualified in each collection, so a processor whose busy time
+  stays below 20 ms keeps accumulating instead of reporting.
 - Readings above base speed are reported as measured and are not clamped to a
   rated maximum.
 

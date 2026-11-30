@@ -78,8 +78,9 @@ public sealed class PerformanceDevicePresentationTests
             HasFrequencyData = true,
             CurrentSpeedHertz = 5_400_000_000,
             BaseSpeedHertz = 4_200_000_000,
-            HighestAllCoreSpeedHertz = 5_700_000_000,
-            HighestSingleCoreSpeedHertz = 5_950_000_000,
+            PeakAllCoreSpeedHertz = 5_700_000_000,
+            HighestCoreSpeedHertz = 5_800_000_000,
+            PeakSingleCoreSpeedHertz = 5_950_000_000,
             CoreCount = 16,
             LogicalProcessorCount = 32,
             HasPowerData = true,
@@ -97,9 +98,10 @@ public sealed class PerformanceDevicePresentationTests
         PerformanceDeviceCardText card = DefaultCard(device);
         Assert.Equal(expected: "42%  5.40 GHz", card.FirstLine);
         Assert.Equal(expected: string.Empty, card.SecondLine);
-        Assert.Equal(expected: "5.40 GHz", valuesByLabel[L(nameof(AppStrings.Perf_Label_Speed))]);
-        Assert.Equal(expected: "5.70 GHz", valuesByLabel[L(nameof(AppStrings.Perf_Label_HighestAllCoreSpeed))]);
-        Assert.Equal(expected: "5.95 GHz", valuesByLabel[L(nameof(AppStrings.Perf_Label_HighestSingleCoreSpeed))]);
+        Assert.Equal(expected: "5.40 GHz", valuesByLabel[L(nameof(AppStrings.Perf_Label_AverageSpeed))]);
+        Assert.Equal(expected: "5.80 GHz", valuesByLabel[L(nameof(AppStrings.Perf_Label_HighestCoreSpeed))]);
+        Assert.Equal(expected: "5.70 GHz", valuesByLabel[L(nameof(AppStrings.Perf_Label_PeakAllCoreSpeed))]);
+        Assert.Equal(expected: "5.95 GHz", valuesByLabel[L(nameof(AppStrings.Perf_Label_PeakSingleCoreSpeed))]);
         Assert.Equal(expected: "4.20 GHz", valuesByLabel[L(nameof(AppStrings.Perf_Label_BaseSpeed))]);
         Assert.Equal(expected: "73%", valuesByLabel[L(nameof(AppStrings.Perf_Label_HighestLogicalProcessor))]);
         Assert.Equal(expected: "16", valuesByLabel[L(nameof(AppStrings.Perf_Label_PhysicalCores))]);
@@ -108,17 +110,18 @@ public sealed class PerformanceDevicePresentationTests
         Assert.Equal(
             [
                 L(nameof(AppStrings.Perf_Label_Utilization)),
-                L(nameof(AppStrings.Perf_Label_Speed)),
+                L(nameof(AppStrings.Perf_Label_AverageSpeed)),
+                L(nameof(AppStrings.Perf_Label_HighestCoreSpeed)),
                 L(nameof(AppStrings.Perf_Label_Power)),
                 L(nameof(AppStrings.Perf_Label_HighestLogicalProcessor)),
                 L(nameof(AppStrings.Perf_Label_Processes)),
                 L(nameof(AppStrings.Perf_Label_Threads)),
                 L(nameof(AppStrings.Perf_Label_Handles)),
                 L(nameof(AppStrings.Perf_Label_UpTime)),
-                L(nameof(AppStrings.Perf_Label_HighestAllCoreSpeed)),
-                L(nameof(AppStrings.Perf_Label_HighestSingleCoreSpeed))
+                L(nameof(AppStrings.Perf_Label_PeakAllCoreSpeed)),
+                L(nameof(AppStrings.Perf_Label_PeakSingleCoreSpeed))
             ],
-            statistics.Take(10).Select(static statistic => statistic.Label));
+            statistics.Take(11).Select(static statistic => statistic.Label));
         Assert.DoesNotContain(statistics, static statistic => statistic.Label is
             "Maximum speed" or "Cores" or "Logical cores" or "Highest logical core");
     }

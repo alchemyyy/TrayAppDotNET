@@ -268,7 +268,12 @@ internal static class PerformanceDevicePresentationFactory
         PerformanceStatistic[] statistics =
         [
             new(Label: L(nameof(AppStrings.Perf_Label_Utilization)), utilization ?? Unavailable),
-            new(Label: L(nameof(AppStrings.Perf_Label_Speed)), speed ?? Unavailable),
+            new(Label: L(nameof(AppStrings.Perf_Label_AverageSpeed)), speed ?? Unavailable),
+            new(
+                Label: L(nameof(AppStrings.Perf_Label_HighestCoreSpeed)),
+                sample.HighestCoreSpeedHertz > 0
+                    ? FormatHertz(sample.HighestCoreSpeedHertz)
+                    : Unavailable),
             new(Label: L(nameof(AppStrings.Perf_Label_Power)), power ?? Unavailable),
             new(Label: L(nameof(AppStrings.Perf_Label_HighestLogicalProcessor)), highestLogicalProcessor ?? Unavailable),
             new(Label: L(nameof(AppStrings.Perf_Label_Processes)), processes ?? Unavailable),
@@ -276,14 +281,14 @@ internal static class PerformanceDevicePresentationFactory
             new(Label: L(nameof(AppStrings.Perf_Label_Handles)), handles ?? Unavailable),
             new(Label: L(nameof(AppStrings.Perf_Label_UpTime)), uptime),
             new(
-                Label: L(nameof(AppStrings.Perf_Label_HighestAllCoreSpeed)),
-                sample.HighestAllCoreSpeedHertz > 0
-                    ? FormatHertz(sample.HighestAllCoreSpeedHertz)
+                Label: L(nameof(AppStrings.Perf_Label_PeakAllCoreSpeed)),
+                sample.PeakAllCoreSpeedHertz > 0
+                    ? FormatHertz(sample.PeakAllCoreSpeedHertz)
                     : Unavailable),
             new(
-                Label: L(nameof(AppStrings.Perf_Label_HighestSingleCoreSpeed)),
-                sample.HighestSingleCoreSpeedHertz > 0
-                    ? FormatHertz(sample.HighestSingleCoreSpeedHertz)
+                Label: L(nameof(AppStrings.Perf_Label_PeakSingleCoreSpeed)),
+                sample.PeakSingleCoreSpeedHertz > 0
+                    ? FormatHertz(sample.PeakSingleCoreSpeedHertz)
                     : Unavailable),
             new(Label: L(nameof(AppStrings.Perf_Label_Sockets)), FormatCount(sample.SocketCount)),
             new(Label: L(nameof(AppStrings.Perf_Label_PhysicalCores)), FormatCount(sample.CoreCount)),

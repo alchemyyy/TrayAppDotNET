@@ -60,6 +60,7 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
     private uint _instanceBufferSize;
     private string[] _processorInstanceNames = [];
     private ProcessorFrequencyAccumulator[] _processorFrequencyAccumulators = [];
+    private double _highestCoreMegahertz;
     private bool _disposed;
 
     public SystemPerformanceMetadataReader() =>
@@ -91,7 +92,7 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
         bool hasFrequencyData = TryReadProcessorFrequency(
             out ulong currentSpeedHertz,
             out ulong baseSpeedHertz);
-        if (TryReadActualFrequency(out ulong actualFrequencyHertz, out ulong highestSingleCoreSpeedHertz))
+        if (TryReadActualFrequency(out ulong actualFrequencyHertz, out ulong highestCoreSpeedHertz))
         {
             currentSpeedHertz = actualFrequencyHertz;
             hasFrequencyData = true;
@@ -107,7 +108,7 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
             _processorName,
             hasFrequencyData,
             currentSpeedHertz,
-            highestSingleCoreSpeedHertz,
+            highestCoreSpeedHertz,
             baseSpeedHertz,
             _topology.SocketCount,
             _topology.CoreCount,
@@ -278,13 +279,14 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
 
     /// <summary>Reads the busy-time-weighted mean clock of all logical processors, held until a newer one qualifies.</summary>
     /// <param name="currentSpeedHertz">The held _Total clock, or zero before the first qualified window.</param>
-    /// <param name="highestSingleCoreSpeedHertz">
-    /// The highest clock among logical processors whose window qualified in this collection, or zero when none did.
+    /// <param name="highestCoreSpeedHertz">
+    /// The highest clock among the logical processors whose windows qualified in the latest collection that had any,
+    /// or zero before the first one.
     /// </param>
-    private bool TryReadActualFrequency(out ulong currentSpeedHertz, out ulong highestSingleCoreSpeedHertz)
+    private bool TryReadActualFrequency(out ulong currentSpeedHertz, out ulong highestCoreSpeedHertz)
     {
         currentSpeedHertz = 0;
-        highestSingleCoreSpeedHertz = 0;
+        highestCoreSpeedHertz = 0;
         if (_disposed || !_frequencyQuery.TryCollect())
             return false;
 
@@ -294,8 +296,11 @@ internal sealed class SystemPerformanceMetadataReader : IDisposable
 
         // NOTE: both bases are 32-bit counters, so only the low bits carry time
         uint elapsedTime = unchecked((uint)elapsedValue.SecondValue);
-        highestSingleCoreSpeedHertz = ConvertMegahertzToHertz(
-            ReadHighestProcessorFrequency(elapsedTime, collectedTimestamp));
+        double highestCoreMegahertz = ReadHighestProcessorFrequency(elapsedTime, collectedTimestamp);
+        // Like Speed, a collection where no processor qualified keeps the previous measured value
+        if (highestCoreMegahertz > 0)
+            _highestCoreMegahertz = highestCoreMegahertz;
+        highestCoreSpeedHertz = ConvertMegahertzToHertz(_highestCoreMegahertz);
         if (!TryReadRawCounter(_actualFrequencyTotalCounter, out PDH_RAW_COUNTER frequencyValue))
             return false;
 
@@ -614,7 +619,7 @@ internal readonly record struct SystemPerformanceMetadataSample(
     string ProcessorName,
     bool HasFrequencyData,
     ulong CurrentSpeedHertz,
-    ulong HighestSingleCoreSpeedHertz,
+    ulong HighestCoreSpeedHertz,
     ulong BaseSpeedHertz,
     int SocketCount,
     int CoreCount,

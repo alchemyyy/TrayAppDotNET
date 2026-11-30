@@ -62,8 +62,8 @@ internal sealed class PerformanceSnapshotService : IDisposable
     private int _resourcesDisposed;
     private long _nextDiskMetadataRefreshTimestamp;
     private long _nextSlowCaptureLogTimestamp;
-    private ulong _highestAllCoreCPUSpeedHertz;
-    private ulong _highestSingleCoreCPUSpeedHertz;
+    private ulong _peakAllCoreCPUSpeedHertz;
+    private ulong _peakSingleCoreCPUSpeedHertz;
     private bool _systemFailureLogged;
     private bool _metadataFailureLogged;
     private bool _memoryCompositionFailureLogged;
@@ -596,14 +596,14 @@ internal sealed class PerformanceSnapshotService : IDisposable
         SystemProcessTotals processTotals = metadata.ProcessTotals;
         if (metadata.HasFrequencyData)
         {
-            _highestAllCoreCPUSpeedHertz = Math.Max(
-                _highestAllCoreCPUSpeedHertz,
+            _peakAllCoreCPUSpeedHertz = Math.Max(
+                _peakAllCoreCPUSpeedHertz,
                 metadata.CurrentSpeedHertz);
         }
 
-        _highestSingleCoreCPUSpeedHertz = Math.Max(
-            _highestSingleCoreCPUSpeedHertz,
-            metadata.HighestSingleCoreSpeedHertz);
+        _peakSingleCoreCPUSpeedHertz = Math.Max(
+            _peakSingleCoreCPUSpeedHertz,
+            metadata.HighestCoreSpeedHertz);
 
         // A gap of several intervals means sleep or a stalled sampler; averaging over it would understate power
         TimeSpan maximumPowerSpan = TimeSpan.FromMilliseconds(
@@ -622,7 +622,7 @@ internal sealed class PerformanceSnapshotService : IDisposable
             metadata.HasFrequencyData,
             metadata.CurrentSpeedHertz,
             metadata.BaseSpeedHertz,
-            _highestAllCoreCPUSpeedHertz,
+            _peakAllCoreCPUSpeedHertz,
             metadata.SocketCount,
             metadata.CoreCount,
             logicalProcessorCount,
@@ -640,7 +640,8 @@ internal sealed class PerformanceSnapshotService : IDisposable
             CoreClassTopology = _cpuCoreClassTopology,
             HasPowerData = hasPowerData,
             PowerWatts = powerWatts,
-            HighestSingleCoreSpeedHertz = _highestSingleCoreCPUSpeedHertz
+            HighestCoreSpeedHertz = metadata.HighestCoreSpeedHertz,
+            PeakSingleCoreSpeedHertz = _peakSingleCoreCPUSpeedHertz
         };
     }
 
