@@ -27,7 +27,6 @@ internal static class ProcessLiveTotalFunctions
         return column switch
         {
             ProcessTableColumnKind.CPU
-                or ProcessTableColumnKind.CPUSingle
                 or ProcessTableColumnKind.Disk
                 or ProcessTableColumnKind.DiskRead
                 or ProcessTableColumnKind.DiskWrite
@@ -35,6 +34,8 @@ internal static class ProcessLiveTotalFunctions
                 or ProcessTableColumnKind.GPU
                 or ProcessTableColumnKind.NPU
                 or ProcessTableColumnKind.CPUUtility => CalculateDouble(snapshot, includedRows, column),
+            // The busiest thread of any listed process is the system's busiest thread; a sum could pass 100 %
+            ProcessTableColumnKind.CPUSingle => CalculateDoubleMaximum(snapshot, includedRows, column),
             ProcessTableColumnKind.Cycle
                 or ProcessTableColumnKind.IOReads
                 or ProcessTableColumnKind.IOWrites
@@ -54,7 +55,6 @@ internal static class ProcessLiveTotalFunctions
         double total = 0;
         bool hasValue = false;
         bool excludesIdleProcess = column is ProcessTableColumnKind.CPU
-            or ProcessTableColumnKind.CPUSingle
             or ProcessTableColumnKind.CPUUtility;
         for (int rowIndex = 0; rowIndex < includedRows.Length; rowIndex++)
         {
@@ -73,6 +73,31 @@ internal static class ProcessLiveTotalFunctions
         return new ProcessLiveTotalValue(
             hasValue,
             BitConverter.DoubleToInt64Bits(total));
+    }
+
+    /// <summary>Returns the highest valid value of the included rows, leaving out the Idle process.</summary>
+    private static ProcessLiveTotalValue CalculateDoubleMaximum(
+        ProcessSnapshotBuffer snapshot,
+        ReadOnlySpan<bool> includedRows,
+        ProcessTableColumnKind column)
+    {
+        double maximum = 0;
+        bool hasValue = false;
+        for (int rowIndex = 0; rowIndex < includedRows.Length; rowIndex++)
+        {
+            if (!includedRows[rowIndex]) continue;
+
+            double value = BitConverter.Int64BitsToDouble(snapshot.GetDynamicNumeric(rowIndex, column));
+            if (!double.IsFinite(value) || value < 0) continue;
+
+            hasValue = true;
+            if (snapshot.StaticRows[rowIndex]?.ProcessID == 0) continue;
+            if (value > maximum) maximum = value;
+        }
+
+        return new ProcessLiveTotalValue(
+            hasValue,
+            BitConverter.DoubleToInt64Bits(maximum));
     }
 
     private static ProcessLiveTotalValue CalculateUnsigned(

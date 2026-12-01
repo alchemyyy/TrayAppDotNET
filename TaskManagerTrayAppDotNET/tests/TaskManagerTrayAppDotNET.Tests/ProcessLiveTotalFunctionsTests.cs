@@ -26,6 +26,26 @@ public sealed class ProcessLiveTotalFunctionsTests
         Assert.Equal(expected: 17.75, BitConverter.Int64BitsToDouble(total.EncodedValue), precision: 10);
     }
 
+    [Fact]
+    public void CPUSingleAggregateUsesTheBusiestProcessExcludingIdle()
+    {
+        ProcessSnapshotBuffer snapshot = CreateSnapshot(
+            ProcessTableColumnKind.CPUSingle,
+            (ProcessID: 0, EncodeDouble(99)),
+            (ProcessID: 10, EncodeDouble(60)),
+            (ProcessID: 11, EncodeDouble(85.5)),
+            (ProcessID: 12, EncodeDouble(-1)),
+            (ProcessID: 13, EncodeDouble(double.NaN)));
+
+        ProcessLiveTotalValue total = ProcessLiveTotalFunctions.Calculate(
+            snapshot,
+            AllRows(snapshot),
+            ProcessTableColumnKind.CPUSingle);
+
+        Assert.True(total.HasValue);
+        Assert.Equal(expected: 85.5, BitConverter.Int64BitsToDouble(total.EncodedValue), precision: 10);
+    }
+
     [Theory]
     [InlineData(ProcessTableColumnKind.Disk)]
     [InlineData(ProcessTableColumnKind.DiskRead)]

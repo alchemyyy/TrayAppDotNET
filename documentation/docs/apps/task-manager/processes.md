@@ -332,7 +332,7 @@ The "dynamic sum totals". Any column marked in the list above can show a live to
 
 - The total adds up the processes the table lists. Without a search that is every process; with one, only the processes that match it. Rows shown only to place a match in its tree don't count, and neither do group rows. Grouping, collapsed trees and the selection don't change it.
 - CPU totals leave out the System Idle Process.
-- **CPU (single)** totals are a plain sum of each process's value, so they can go past 100 %.
+- **CPU (single)** shows the busiest process's value instead of a sum, so it stays within 100 %.
 - Totals use the column's own format (unit, suffix, decimals).
 - While any visible column has its total on, every process is sampled on every refresh, not only the rows on screen. That costs a bit more CPU.
 
