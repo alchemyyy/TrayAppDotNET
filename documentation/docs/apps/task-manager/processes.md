@@ -107,7 +107,7 @@ Click a column header to sort by it, click it again to reverse. Number columns s
 | ++shift++ + click | Selects the range from the last clicked row to this one. On an expandable row, with nothing else selected (or only that row), it instead expands the whole tree and selects the row and every row under it |
 | ++ctrl+shift++ + click | Adds that range to the selection |
 | Click empty space in the table | Clears the selection |
-| Double-click a **Command line** cell | Widens the command line leftwards over its row, up to the left edge of the second column, so more of it fits. Scrolling keeps it open, and right-clicking it opens the row's menu (where **Copy** copies the command line) without closing it; clicking anywhere else (except the table's scrollbars) or switching away closes it. Nothing happens when **Command line** is the first or second column, or when **Expand command lines on double-click** is off |
+| Double-click a **Command line** cell | Expands the command line to fill its row, from the left edge of the second column to the right edge of the last one, so more of it fits. When **Command line** is the first column it fills from its own left edge instead. Scrolling keeps it open, and right-clicking it opens the row's menu (where **Copy** copies the command line) without closing it. Left-clicking it only closes it, without selecting anything beneath it; clicking anywhere else (except the table's scrollbars) or switching away also closes it. Nothing happens when the cell already fills that space, such as when **Command line** is the only column, or when **Expand command lines on double-click** is off |
 | Click anywhere else in the window | Clears the selection, except on **End task** |
 
 The selection follows the process, not the row position: it survives refreshes and re-sorting, and a process drops out of it when it exits. Collapsing a tree deselects the rows it hides.
@@ -472,7 +472,7 @@ The number cards have a **Reset** button. **Zoom** and **Stretch** reset to thei
 | --- | --- | --- |
 | **Live column resizing** | On | Reflow the table while dragging a divider. Off shows a guide line and applies on release. |
 | **Left-align search bar** | Off | Puts the search box at the left edge of the page area instead of centered in the window. This applies to the search box on every page. |
-| **Expand command lines on double-click** | On | Double-clicking a **Command line** cell widens it over its row, see [Selecting Processes](#selecting-processes). |
+| **Expand command lines on double-click** | On | Double-clicking a **Command line** cell expands it to fill its row, see [Selecting Processes](#selecting-processes). |
 | **Command line clicks keep groups as they are** | On | A click on a grouped row's **Command line** cell only selects the row instead of expanding or collapsing its tree. |
 
 ### Actions

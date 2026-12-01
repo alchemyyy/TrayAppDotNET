@@ -10,14 +10,18 @@ using TrayAppDotNETCommon.UI.Controls;
 namespace TaskManagerTrayAppDotNET.UI.ProcessesPage;
 
 /// <summary>
-/// Double-clicking a Command line cell widens that row's command line leftwards over the row so it starts at the
-/// second column's left edge. Scrolling keeps it; any focus loss, or a press anywhere but the table's scrollbars,
-/// restores the row at once.
+/// Double-clicking a Command line cell expands that row's command line over the row to fill the table: from the
+/// second column's left edge to the last column's right edge, or from the first column's left edge when Command line
+/// is the first column. Scrolling keeps it; a left press on it only restores the row, and any focus loss, or a press
+/// anywhere else but the table's scrollbars, restores the row at once.
 /// </summary>
 internal sealed partial class ProcessTableCanvas
 {
-    // The column the expansion reaches is the second one, so the Command line column must lie beyond it
-    private const int CommandLineExpansionTargetColumnIndex = 1;
+    // The first column stays in view beside the expansion unless Command line is that column
+    private const int CommandLineExpansionFirstColumnIndex = 1;
+
+    // Expanding must widen the cell by more than this, so a cell that already fills the table does nothing
+    private const double CommandLineExpansionMinimumGrowth = 0.5;
 
     // Settings > Processes: whether a double-click expands a Command line cell, and whether a click on one skips
     // the tree toggle a click on a grouped row otherwise does
@@ -33,6 +37,8 @@ internal sealed partial class ProcessTableCanvas
     private string? _commandLineExpansionTextValue;
     private double _commandLineExpansionTextWidth;
     private int _commandLineExpansionTextGeneration;
+    // Set by a left press that restored the row, so the rest of its click sequence also stays off the cells beneath
+    private bool _swallowsCommandLineCollapseClicks;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs eventArgs)
     {
@@ -81,8 +87,9 @@ internal sealed partial class ProcessTableCanvas
 
         ProcessTableColumn[] columns = DisplayColumns;
         int columnIndex = ProcessTableLayout.HitTestColumn(positionX, columns);
-        if (columnIndex <= CommandLineExpansionTargetColumnIndex
-            || columns[columnIndex].Kind != ProcessTableColumnKind.CommandLine)
+        if (columnIndex < 0
+            || columns[columnIndex].Kind != ProcessTableColumnKind.CommandLine
+            || !TryGetCommandLineExpansionSpan(columns, columnIndex, out _, out _))
             return false;
 
         int rowIndex = _visibleRowIndexes[visibleIndex];
@@ -124,12 +131,25 @@ internal sealed partial class ProcessTableCanvas
     private void OnTopLevelPointerPressed(object? sender, PointerPressedEventArgs eventArgs)
     {
         _keepsCommandLineExpansionForRowMenu = false;
+        PointerPointProperties properties = eventArgs.GetCurrentPoint(this).Properties;
+        if (_swallowsCommandLineCollapseClicks)
+        {
+            // A double-click on the expanded cell restores it once rather than re-expanding or acting on the row
+            if (properties.IsLeftButtonPressed && eventArgs.ClickCount > 1)
+            {
+                eventArgs.Handled = true;
+                return;
+            }
+
+            _swallowsCommandLineCollapseClicks = false;
+        }
+
         if (_expandedCommandLineProcess == null) return;
         if (eventArgs.Source is Visual source && IsTableScrollChrome(source)) return;
 
+        bool hitsExpansion = TryHitCommandLineExpansion(eventArgs.GetPosition(this), out _, out int rowIndex);
         // A right-press on the expanded cell opens its row's menu and keeps the cell open
-        if (eventArgs.GetCurrentPoint(this).Properties.IsRightButtonPressed
-            && TryHitCommandLineExpansion(eventArgs.GetPosition(this), out _, out int rowIndex))
+        if (properties.IsRightButtonPressed && hitsExpansion)
         {
             _keepsCommandLineExpansionForRowMenu = !IsSemanticGroupRootLine(rowIndex);
             return;
@@ -137,6 +157,11 @@ internal sealed partial class ProcessTableCanvas
 
         // A double-click on another Command line cell expands that one after this restores the row
         CollapseCommandLineExpansion();
+        if (!properties.IsLeftButtonPressed || !hitsExpansion) return;
+
+        // A left press on the expanded cell only restores the row; the cells it covered never see the press
+        _swallowsCommandLineCollapseClicks = true;
+        eventArgs.Handled = true;
     }
 
     private void OnTopLevelDeactivated(object? sender, EventArgs eventArgs)
@@ -157,15 +182,19 @@ internal sealed partial class ProcessTableCanvas
         rowIndex = -1;
         if (_expandedCommandLineProcess is not { } instanceKey
             || IsHeaderPosition(position.Y)
-            || !TryResolveCommandLineExpansion(instanceKey, out int visibleIndex, out int commandLineColumnIndex))
+            || !TryResolveCommandLineExpansion(
+                instanceKey,
+                out int visibleIndex,
+                out int commandLineColumnIndex,
+                out double left,
+                out double right))
             return false;
 
-        ProcessTableColumn[] columns = DisplayColumns;
         double top = RowsTop + visibleIndex * _metrics.RowHeight;
         if (position.Y < top
             || position.Y >= top + _metrics.RowHeight
-            || position.X < columns[CommandLineExpansionTargetColumnIndex].Left
-            || position.X >= columns[commandLineColumnIndex].Right)
+            || position.X < left
+            || position.X >= right)
             return false;
 
         columnIndex = commandLineColumnIndex;
@@ -184,15 +213,38 @@ internal sealed partial class ProcessTableCanvas
         return !ReferenceEquals(tableSurface, source) && !tableSurface.IsVisualAncestorOf(source);
     }
 
-    /// <summary>Finds the expanded row's display position, or fails once its row or the column left the table.</summary>
+    /// <summary>
+    /// Returns the horizontal span the Command line column at this index expands to, or fails when that span is no
+    /// wider than the column itself, such as when Command line is the only column.
+    /// </summary>
+    private static bool TryGetCommandLineExpansionSpan(
+        ProcessTableColumn[] columns,
+        int commandLineColumnIndex,
+        out double left,
+        out double right)
+    {
+        int firstColumnIndex = commandLineColumnIndex == 0 ? 0 : CommandLineExpansionFirstColumnIndex;
+        left = columns[firstColumnIndex].Left;
+        right = columns[^1].Right;
+        ProcessTableColumn column = columns[commandLineColumnIndex];
+        return column.Left - left + (right - column.Right) > CommandLineExpansionMinimumGrowth;
+    }
+
+    /// <summary>Finds the expanded row's display position and span, or fails once its row or the column left the table.</summary>
     private bool TryResolveCommandLineExpansion(
         ProcessInstanceKey instanceKey,
         out int visibleIndex,
-        out int columnIndex)
+        out int columnIndex,
+        out double left,
+        out double right)
     {
         visibleIndex = -1;
-        columnIndex = FindColumn(DisplayColumns, ProcessTableColumnKind.CommandLine);
-        if (columnIndex <= CommandLineExpansionTargetColumnIndex
+        left = 0;
+        right = 0;
+        ProcessTableColumn[] columns = DisplayColumns;
+        columnIndex = FindColumn(columns, ProcessTableColumnKind.CommandLine);
+        if (columnIndex < 0
+            || !TryGetCommandLineExpansionSpan(columns, columnIndex, out left, out right)
             || !_rowIndexByInstance.TryGetValue(instanceKey, out int rowIndex))
             return false;
 
@@ -210,17 +262,19 @@ internal sealed partial class ProcessTableCanvas
     private void DrawCommandLineExpansion(DrawingContext context)
     {
         if (_expandedCommandLineProcess is not { } instanceKey) return;
-        if (!TryResolveCommandLineExpansion(instanceKey, out int visibleIndex, out int columnIndex))
+        if (!TryResolveCommandLineExpansion(
+                instanceKey,
+                out int visibleIndex,
+                out _,
+                out double left,
+                out double right))
         {
             _expandedCommandLineProcess = null;
             return;
         }
 
-        ProcessTableColumn[] columns = DisplayColumns;
-        ProcessTableColumn column = columns[columnIndex];
-        double left = columns[CommandLineExpansionTargetColumnIndex].Left;
         double top = RowsTop + visibleIndex * _metrics.RowHeight;
-        Rect bounds = new(left, top, Math.Max(val1: 0, column.Right - left), _metrics.RowHeight);
+        Rect bounds = new(left, top, right - left, _metrics.RowHeight);
 
         // Rows pass beneath the sticky header, so the expansion must too
         Rect viewport = ResolveViewport();
@@ -349,6 +403,7 @@ internal sealed partial class ProcessTableCanvas
     private void DisposeCommandLineExpansion()
     {
         _expandedCommandLineProcess = null;
+        _swallowsCommandLineCollapseClicks = false;
         DetachCommandLineExpansionInput();
         _commandLineExpansionText?.Dispose();
         _commandLineExpansionText = null;

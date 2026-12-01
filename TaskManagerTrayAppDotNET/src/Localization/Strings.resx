@@ -322,7 +322,7 @@
     <value>Expand command lines on double-click</value>
   </data>
   <data name="Settings_Processes_CommandLineExpansion_Description" xml:space="preserve">
-    <value>Double-click a Command line cell to widen it over its row, so more of the command line fits.</value>
+    <value>Double-click a Command line cell to expand it to fill its row, so more of the command line fits.</value>
   </data>
   <data name="Settings_Processes_CommandLineExpansion_SearchKeywords" xml:space="preserve">
     <value>command line double click expand widen wide full</value>
