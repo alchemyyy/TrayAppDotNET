@@ -114,6 +114,9 @@ I kept running into DDC failures with [Twinkle Tray](https://github.com/xanderfr
 * Mouse wheel tray icon
 	* Works with touchpad
 	* No global mouse hook
+* Hold-to-adjust hotkey
+	* Hold Win+Alt+C and scroll or use the arrow keys
+	* The flyout marks the selected slider, or stays hidden
 * Dynamic tray icon
 	* Solar eclipse visual shows current brightness level
 </details>
@@ -206,6 +209,9 @@ EarTrumpet users will find this familiar. I took inspiration from it in this des
 	* The visual indicator of the current volume level
 * Touchpad scroll tray icon
 	* No global mouse hook
+* Hold-to-adjust hotkey
+	* Hold Win+Alt+V and scroll or use the arrow keys
+	* Left/Right picks the device
 </details>
 
 </td>

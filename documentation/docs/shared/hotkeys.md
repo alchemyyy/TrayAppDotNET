@@ -29,12 +29,29 @@ Windows hands out each key combination to one program at a time, first come firs
 | App | Bound by default |
 | --- | --- |
 | Battery | Nothing |
-| Brightness | **Full bright**: ++ctrl+alt+win+f++ |
+| Brightness | **Full bright**: ++ctrl+alt+win+f++, **Brightness control**: ++win+alt+c++ |
 | Fan Control | Nothing |
 | Network | Nothing |
-| Volume | Nothing |
+| Volume | **Volume control**: ++win+alt+v++ |
 
 **Note**: older Fan Control and Network builds bound **Open settings** to ++ctrl+alt+win+s++. Updating removes that binding once. If you want it back, bind it again on the Hotkeys page and it stays.
+
+### Held Hotkeys
+
+Volume's **Volume control** and Brightness's **Brightness control** are hotkeys you hold rather than press. While the combination is held:
+
+- The flyout shows in its usual place, and the window you're working in keeps focus. The selected slider has the keyboard focus outline. Turn off **Show the flyout** on the app's Hotkeys page to adjust without it.
+- The mouse wheel moves the selected slider by the app's mouse wheel step, wherever the pointer is. The window under the pointer doesn't scroll.
+- ++up++ / ++down++ move it by the same step, ++page-up++ / ++page-down++ by the coarse step.
+- Hold ++shift++ for the fine step and ++ctrl++ for the coarse step, with the wheel or the arrows. A modifier that is part of the combination itself doesn't count.
+- ++left++ / ++right++ select the previous or next slider, wrapping around at the ends.
+- Every other key works as usual.
+
+Letting go of the key or one of the modifiers ends it, and the flyout goes away again. A flyout that was already open stays open, and so does one you click into while holding the combination: it turns into the regular flyout. ++shift++ can go down before or after the key, because the app also takes the combination with ++shift++ added, unless something else already has it. The app watches the keyboard and the wheel only while the combination is held.
+
+Which sliders the selection goes through, in what order, and whether the flyout shows is set under the action's card on the app's Hotkeys page; see [Volume](../apps/volume/index.md) and [Brightness](../apps/brightness/index.md).
+
+**Note**: Windows keeps keys and the wheel away from apps while a window running as administrator has focus. The wheel and the arrows then reach that window, and the hold ends a moment after you let go.
 
 ### Removing and Resetting
 
