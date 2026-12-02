@@ -14,12 +14,23 @@ public sealed partial class BrightnessSettingsWindow
         _settings,
         static () => AppServices.HotkeyService,
         HotkeyRows(),
-        AddMonitorOffBindingButton);
+        (stack, section) =>
+        {
+            AddMonitorOffBindingButton(stack, section);
+            AddBrightnessControlSelectionCards(stack);
+        });
 
     private List<TrayAppDotNETHotkeyRow<BrightnessHotkeyAction>> HotkeyRows()
     {
         List<TrayAppDotNETHotkeyRow<BrightnessHotkeyAction>> rows =
         [
+            new()
+            {
+                Action = BrightnessHotkeyAction.BrightnessControl,
+                Title = L(nameof(AppStrings.Settings_Hotkeys_BrightnessControl_Title)),
+                Description = L(nameof(AppStrings.Settings_Hotkeys_BrightnessControl_Description)),
+                SearchKeywords = [L(nameof(AppStrings.Settings_Hotkeys_BrightnessControl_SearchKeywords))]
+            },
             Row(BrightnessHotkeyAction.OpenFlyout,
                 nameof(CommonStrings.Settings_Hotkeys_OpenFlyout_Title),
                 nameof(AppStrings.Settings_Hotkeys_OpenFlyout_Description)),
@@ -165,6 +176,100 @@ public sealed partial class BrightnessSettingsWindow
             RebuildShell(BrightnessSettingsPage.Hotkeys);
         };
         stack.Children.Add(add);
+    }
+
+    private void AddBrightnessControlSelectionCards(StackPanel stack)
+    {
+        SettingsPalette p = Palette;
+        stack.Children.Add(TrayAppDotNETSettingsUI.SubsectionHeader(
+            L(nameof(AppStrings.Settings_Hotkeys_BrightnessControlSelection_Header)), p));
+
+        stack.Children.Add(BoolCard(
+            L(nameof(CommonStrings.Settings_Hotkeys_HoldShowsFlyout_Title)),
+            L(nameof(CommonStrings.Settings_Hotkeys_HoldShowsFlyout_Description)),
+            _settings.HotkeyHoldShowsFlyout,
+            v => _settings.HotkeyHoldShowsFlyout = v,
+            p,
+            searchKeywords: [L(nameof(CommonStrings.Settings_Hotkeys_HoldShowsFlyout_SearchKeywords))],
+            node: ControlMap.Settings.HotkeysPage.Hotkeys.HoldShowsFlyout));
+
+        stack.Children.Add(ToggleListCard(
+            L(nameof(AppStrings.Settings_Hotkeys_BrightnessControlOrder_Title)),
+            L(nameof(AppStrings.Settings_Hotkeys_BrightnessControlOrder_Description)),
+            [
+                .. _settings.HotkeyTargetGroups.Select(static setting => new TrayAppDotNETToggleListItem(
+                    setting.Group.ToString(),
+                    L(setting.Group switch
+                    {
+                        BrightnessHotkeyTargetGroup.Master =>
+                            nameof(AppStrings.Settings_Hotkeys_BrightnessControlGroup_Master),
+                        BrightnessHotkeyTargetGroup.Displays =>
+                            nameof(AppStrings.Settings_Hotkeys_BrightnessControlGroup_Displays),
+                        _ => nameof(AppStrings.Settings_Hotkeys_BrightnessControlGroup_NightLight)
+                    }),
+                    setting.IsIncluded))
+            ],
+            (key, isIncluded) =>
+            {
+                foreach (BrightnessHotkeyTargetGroupSetting setting in _settings.HotkeyTargetGroups)
+                {
+                    if (setting.Group.ToString() == key) setting.IsIncluded = isIncluded;
+                }
+            },
+            (oldIndex, newIndex) =>
+            {
+                List<BrightnessHotkeyTargetGroupSetting> groups = _settings.HotkeyTargetGroups;
+                BrightnessHotkeyTargetGroupSetting moved = groups[oldIndex];
+                groups.RemoveAt(oldIndex);
+                groups.Insert(newIndex, moved);
+            },
+            p,
+            [L(nameof(AppStrings.Settings_Hotkeys_BrightnessControlOrder_SearchKeywords))],
+            ControlMap.Settings.HotkeysPage.Hotkeys.HoldTargetOrder.ID));
+
+        stack.Children.Add(ToggleListCard(
+            L(nameof(AppStrings.Settings_Hotkeys_BrightnessControlDisplays_Title)),
+            L(nameof(AppStrings.Settings_Hotkeys_BrightnessControlDisplays_Description)),
+            BuildBrightnessControlDisplayItems(),
+            (EDIDKey, isIncluded) =>
+            {
+                _settings.HotkeyExcludedDisplays.RemoveAll(key =>
+                    string.Equals(key, EDIDKey, StringComparison.Ordinal));
+                if (!isIncluded) _settings.HotkeyExcludedDisplays.Add(EDIDKey);
+            },
+            moved: null,
+            p,
+            [L(nameof(AppStrings.Settings_Hotkeys_BrightnessControlDisplays_SearchKeywords))],
+            ControlMap.Settings.HotkeysPage.Hotkeys.HoldTargetDisplays.ID));
+    }
+
+    // Every display the Monitors page lists, plus excluded ones it no longer knows, so they can be included again
+    private List<TrayAppDotNETToggleListItem> BuildBrightnessControlDisplayItems()
+    {
+        HashSet<string> connected = new(
+            (_monitorService?.Monitors ?? []).Where(static m => !m.IsMaster).Select(static m => m.EDIDKey),
+            StringComparer.Ordinal);
+        List<TrayAppDotNETToggleListItem> items = [];
+        foreach (MonitorSettingsRow row in BuildMonitorRows())
+        {
+            string text = connected.Contains(row.EDIDKey)
+                ? row.DisplayName + row.Detail
+                : string.Format(CultureInfo.CurrentCulture,
+                    L(nameof(AppStrings.Settings_Hotkeys_BrightnessControlDisconnectedDisplay_Format)),
+                    row.DisplayName);
+            items.Add(new TrayAppDotNETToggleListItem(row.EDIDKey, text, !IsExcluded(row.EDIDKey)));
+        }
+
+        foreach (string EDIDKey in _settings.HotkeyExcludedDisplays.Distinct(StringComparer.Ordinal))
+        {
+            if (items.Any(item => string.Equals(item.Key, EDIDKey, StringComparison.Ordinal))) continue;
+
+            items.Add(new TrayAppDotNETToggleListItem(EDIDKey, EDIDKey, IsIncluded: false));
+        }
+
+        return items;
+
+        bool IsExcluded(string EDIDKey) => _settings.HotkeyExcludedDisplays.Contains(EDIDKey, StringComparer.Ordinal);
     }
 
     private IEnumerable<string> ExistingMonitorOffParameters() =>

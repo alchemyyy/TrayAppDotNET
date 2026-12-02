@@ -1335,7 +1335,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
             ProgressOverrideColor = curveDrivenWithTarget ? palette.SliderProgress : null,
             HitTestVerticalPadding = Layout.SliderHitTestVerticalPadding,
             WheelStep = _settings?.FlyoutScrollWheelStep ?? 2,
-            CoarseWheelStep = 10,
+            CoarseWheelStep = _settings?.FlyoutScrollWheelCoarseStep ?? 10,
             KeyboardStep = 1,
             LargeKeyboardStep = 10,
             IsEnabled = CanEditSlider(monitor),
@@ -3437,6 +3437,44 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
         if (monitor.IsReadDegraded && _settings?.AllowBlindDDCWritesDuringDegradedState != true) return false;
         return monitor.IsHardwareFunctional && monitor.SliderState != SliderState.Disabled;
     }
+
+    protected override IReadOnlyList<FlyoutHotkeyTarget> ResolveHotkeyTargets()
+    {
+        if (_settings == null || _profilePreviewRows.Count == 0) return [];
+
+        return BrightnessHotkeyTargetOrder.Resolve(
+            TrayAppDotNETCommon.Models.HotkeyTargetGroups
+                .IncludedInOrder<BrightnessHotkeyTargetGroupSetting, BrightnessHotkeyTargetGroup>(
+                    _settings.HotkeyTargetGroups),
+            MasterMonitor,
+            Monitors,
+            NightLightMonitor,
+            static monitor => monitor.EDIDKey,
+            _settings.HotkeyExcludedDisplays,
+            ResolveHotkeyTarget);
+    }
+
+    // A row the current content does not show, or whose slider is disabled, cannot be selected
+    private FlyoutHotkeyTarget? ResolveHotkeyTarget(MonitorInfo monitor)
+    {
+        if (!_profilePreviewRows.TryGetValue(monitor, out ProfilePreviewRowVisuals? visuals)
+            || !visuals.Slider.IsEnabled)
+            return null;
+
+        string key = monitor.IsMaster
+            ? "master"
+            : monitor.IsNightLight
+                ? "nightlight"
+                : "display:" + (monitor.EDIDKey.Length > 0 ? monitor.EDIDKey : monitor.ID);
+        return new FlyoutHotkeyTarget(key, visuals.Slider);
+    }
+
+    protected override double ResolveHotkeyStepSize(FlyoutHotkeyTarget target, HotkeyHoldStep step) => step switch
+    {
+        HotkeyHoldStep.Fine => _settings?.FlyoutScrollWheelFineStep ?? 1,
+        HotkeyHoldStep.Coarse => _settings?.FlyoutScrollWheelCoarseStep ?? 10,
+        _ => _settings?.FlyoutScrollWheelStep ?? 2
+    };
 
     private double RowOpacity(MonitorInfo monitor)
     {

@@ -49,6 +49,18 @@ public enum PowerOffMode
 }
 
 /// <summary>
+/// A group of sliders the brightness control hotkey selects between. Declaration order is the default order.
+/// </summary>
+public enum BrightnessHotkeyTargetGroup
+{
+    Master,
+    Displays,
+    NightLight
+}
+
+public sealed class BrightnessHotkeyTargetGroupSetting : HotkeyTargetGroupSettingBase<BrightnessHotkeyTargetGroup>;
+
+/// <summary>
 /// How the app drives Night Light.
 /// <c>SettingsHandler</c> is the default
 /// - drives the Settings UI's own setting handler in SettingsHandlers_Display.dll,
@@ -327,6 +339,37 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, BrightnessHotkeyActi
         get;
         set => field = Math.Clamp(value, FlyoutScrollWheelStepMin, FlyoutScrollWheelStepMax);
     } = 2;
+
+    /// <summary>Fine step of the brightness control hotkey (with Shift).</summary>
+    public int FlyoutScrollWheelFineStep
+    {
+        get;
+        set => field = Math.Clamp(value, FlyoutScrollWheelStepMin, FlyoutScrollWheelStepMax);
+    } = 1;
+
+    /// <summary>Coarse step of Ctrl+wheel on flyout sliders and of the brightness control hotkey's Page keys.</summary>
+    public int FlyoutScrollWheelCoarseStep
+    {
+        get;
+        set => field = Math.Clamp(value, FlyoutScrollWheelStepMin, FlyoutScrollWheelStepMax);
+    } = 10;
+
+    /// <summary>
+    /// The order Left and Right move through while the brightness control hotkey is held, and which groups take part.
+    /// Repaired on load, which also adds groups a newer build introduced.
+    /// </summary>
+    [XmlArray("HotkeyTargetGroups")]
+    [XmlArrayItem("Group")]
+    public List<BrightnessHotkeyTargetGroupSetting> HotkeyTargetGroups { get; set; } =
+        TrayAppDotNETCommon.Models.HotkeyTargetGroups
+            .CreateDefault<BrightnessHotkeyTargetGroupSetting, BrightnessHotkeyTargetGroup>();
+
+    /// <summary>Displays, by <see cref="MonitorInfo.EDIDKey"/>, the brightness control hotkey never selects.</summary>
+    [XmlArrayItem("Display")]
+    public List<string> HotkeyExcludedDisplays { get; set; } = [];
+
+    /// <summary>Whether the brightness control hotkey shows the flyout while it is held.</summary>
+    public bool HotkeyHoldShowsFlyout { get; set; } = true;
 
     // Master switch for the undock feature.
     // When false, the undock button is hidden, and any persisted undocked state is force-redocked
@@ -644,6 +687,15 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, BrightnessHotkeyActi
     [
         new()
         {
+            Action = BrightnessHotkeyAction.BrightnessControl,
+            Parameter = string.Empty,
+            Modifiers = HotkeyModifiers.Win | HotkeyModifiers.Alt,
+            VirtualKey = 0x43, // VK_C
+            Enabled = true,
+            BindingID = 0
+        },
+        new()
+        {
             Action = BrightnessHotkeyAction.FullBright,
             Parameter = string.Empty,
             Modifiers = HotkeyModifiers.Control | HotkeyModifiers.Win | HotkeyModifiers.Alt,
@@ -652,6 +704,11 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, BrightnessHotkeyActi
             BindingID = 0
         }
     ];
+
+    protected override bool NormalizeLoadedSettings() =>
+        base.NormalizeLoadedSettings()
+        | TrayAppDotNETCommon.Models.HotkeyTargetGroups
+            .Normalize<BrightnessHotkeyTargetGroupSetting, BrightnessHotkeyTargetGroup>(HotkeyTargetGroups);
 
     /// <summary>
     /// Seeds <see cref="SliderThumbOptions"/> from the built-in catalog, and, if a user-selected option was

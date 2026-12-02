@@ -26,6 +26,7 @@ using BrightnessHotkeyFiredEventArgs =
 using BrightnessHotkeyService =
     TrayAppDotNETCommon.Services.GlobalHotkeyService<BrightnessTrayAppDotNET.Models.BrightnessHotkeyAction,
         BrightnessTrayAppDotNET.Models.HotkeyBinding>;
+using HotkeyHoldSession = TrayAppDotNETCommon.Services.HotkeyHoldSession;
 using BrightnessInstallScope = TrayAppDotNETCommon.Models.InstallScope;
 using TrayAppDotNETCommon.Models;
 
@@ -239,7 +240,9 @@ internal sealed class BrightnessAvaloniaApp : Application
         }
 
         _hotkeyService = _host?.StartHotkeyService(
-            static prefix => new BrightnessHotkeyService(prefix),
+            static prefix => new BrightnessHotkeyService(
+                prefix,
+                static action => action == BrightnessHotkeyAction.BrightnessControl),
             service =>
             {
                 service.Initialize();
@@ -398,14 +401,17 @@ internal sealed class BrightnessAvaloniaApp : Application
 
     private void OnHotkeyFired(object? sender, BrightnessHotkeyFiredEventArgs e)
     {
-        try { HandleHotkey(e.Action, e.Parameter); }
+        try { HandleHotkey(e.Action, e.Parameter, e.HoldSession); }
         catch (Exception ex) { TADNLog.Log($"BrightnessAvaloniaApp.OnHotkeyFired: {ex}"); }
     }
 
-    private void HandleHotkey(BrightnessHotkeyAction action, string parameter)
+    private void HandleHotkey(BrightnessHotkeyAction action, string parameter, HotkeyHoldSession? holdSession)
     {
         switch (action)
         {
+            case BrightnessHotkeyAction.BrightnessControl:
+                if (holdSession != null) BeginBrightnessHotkeyHold(holdSession);
+                break;
             case BrightnessHotkeyAction.OpenSettings:
                 OpenSettings();
                 break;
@@ -450,6 +456,22 @@ internal sealed class BrightnessAvaloniaApp : Application
                 if (target != null) PowerOffMonitor(target);
                 break;
         }
+    }
+
+    private void BeginBrightnessHotkeyHold(HotkeyHoldSession session)
+    {
+        if (_settings == null || _monitorService == null || _trayIcon == null)
+        {
+            session.End();
+            return;
+        }
+
+        _brightnessFlyout ??= BrightnessFlyoutWarmSlot.TakeOrCreate(CreateManagedBrightnessFlyout);
+        bool showFlyout = _settings.HotkeyHoldShowsFlyout;
+
+        // A visible flyout, docked or not, stays where it is; one the hold shows opens docked like a normal show
+        if (showFlyout && !_brightnessFlyout.IsVisible) _brightnessFlyout.Redock();
+        _brightnessFlyout.BeginHotkeyHold(session, _trayIcon, showFlyout);
     }
 
     private void OnMonitorsRefreshed()

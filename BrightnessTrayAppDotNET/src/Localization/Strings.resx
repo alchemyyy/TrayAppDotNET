@@ -292,7 +292,7 @@
     <value>Master slider tracking</value>
   </data>
   <data name="Settings_Flyout_MouseWheelStep_Description" xml:space="preserve">
-    <value>How many percent each mouse wheel notch adjusts a brightness slider in the flyout.</value>
+    <value>How many percent each mouse wheel notch adjusts a brightness slider in the flyout, and each step of the brightness control hotkey.</value>
   </data>
   <data name="Settings_Flyout_MouseWheelStep_Title" xml:space="preserve">
     <value>Mouse wheel step</value>
@@ -1190,5 +1190,66 @@
   </data>
   <data name="Flyout_NightLightLeak_FailedDescription" xml:space="preserve">
     <value>The fix could not be saved. Check the log for details.</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControl_Title" xml:space="preserve">
+    <value>Brightness control</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControl_Description" xml:space="preserve">
+    <value>Hold the key combination, then use the mouse wheel or Up and Down to change the selected slider. Page Up and Page Down move it by the coarse step; add Shift for the fine step or Ctrl for the coarse step. Left and Right select another slider among master brightness, the displays and night light. Unless Show the flyout below is off, the flyout shows while you hold it, with the selected slider outlined.</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControl_SearchKeywords" xml:space="preserve">
+    <value>hold hotkey scroll wheel arrow keys page up down adjust select slider overlay Win + Alt + C</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControlSelection_Header" xml:space="preserve">
+    <value>Brightness control</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControlOrder_Title" xml:space="preserve">
+    <value>Slider order</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControlOrder_Description" xml:space="preserve">
+    <value>The sliders Left and Right move through while you hold brightness control, in this order. The first one is selected when you press the hotkey. Sliders the flyout hides or can't change are skipped.</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControlOrder_SearchKeywords" xml:space="preserve">
+    <value>hold hotkey selection order arrow keys left right include exclude</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControlGroup_Master" xml:space="preserve">
+    <value>Master brightness</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControlGroup_Displays" xml:space="preserve">
+    <value>Displays</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControlGroup_NightLight" xml:space="preserve">
+    <value>Night light</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControlDisplays_Title" xml:space="preserve">
+    <value>Displays to select</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControlDisplays_Description" xml:space="preserve">
+    <value>The displays brightness control can select. They come in their flyout order.</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControlDisplays_SearchKeywords" xml:space="preserve">
+    <value>hold hotkey monitor include exclude filter</value>
+  </data>
+  <data name="Settings_Hotkeys_BrightnessControlDisconnectedDisplay_Format" xml:space="preserve">
+    <value>{0} (disconnected)</value>
+    <comment>{0} is the display name.</comment>
+  </data>
+  <data name="Settings_Flyout_MouseWheelFineStep_Title" xml:space="preserve">
+    <value>Fine step</value>
+  </data>
+  <data name="Settings_Flyout_MouseWheelFineStep_Description" xml:space="preserve">
+    <value>How many percent each step of the brightness control hotkey adjusts a slider while you hold Shift.</value>
+  </data>
+  <data name="Settings_Flyout_MouseWheelFineStep_SearchKeywords" xml:space="preserve">
+    <value>scroll small increment shift hotkey</value>
+  </data>
+  <data name="Settings_Flyout_MouseWheelCoarseStep_Title" xml:space="preserve">
+    <value>Coarse step</value>
+  </data>
+  <data name="Settings_Flyout_MouseWheelCoarseStep_Description" xml:space="preserve">
+    <value>How many percent Ctrl + mouse wheel adjusts a brightness slider in the flyout, and each Page Up or Page Down of the brightness control hotkey.</value>
+  </data>
+  <data name="Settings_Flyout_MouseWheelCoarseStep_SearchKeywords" xml:space="preserve">
+    <value>scroll large increment ctrl page up down hotkey</value>
   </data>
 </root>

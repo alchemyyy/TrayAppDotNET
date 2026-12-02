@@ -202,6 +202,34 @@ public sealed partial class BrightnessSettingsWindow
             ],
             node: ControlMap.Settings.FlyoutPage.MouseWheelStep));
 
+        stack.Children.Add(IntCard(
+            L(nameof(AppStrings.Settings_Flyout_MouseWheelFineStep_Title)),
+            L(nameof(AppStrings.Settings_Flyout_MouseWheelFineStep_Description)),
+            _settings.FlyoutScrollWheelFineStep,
+            AppSettings.FlyoutScrollWheelStepMin,
+            AppSettings.FlyoutScrollWheelStepMax,
+            v => _settings.FlyoutScrollWheelFineStep = v,
+            p,
+            suffix: "%",
+            [
+                L(nameof(AppStrings.Settings_Flyout_MouseWheelFineStep_SearchKeywords))
+            ],
+            node: ControlMap.Settings.FlyoutPage.MouseWheelFineStep));
+
+        stack.Children.Add(IntCard(
+            L(nameof(AppStrings.Settings_Flyout_MouseWheelCoarseStep_Title)),
+            L(nameof(AppStrings.Settings_Flyout_MouseWheelCoarseStep_Description)),
+            _settings.FlyoutScrollWheelCoarseStep,
+            AppSettings.FlyoutScrollWheelStepMin,
+            AppSettings.FlyoutScrollWheelStepMax,
+            v => _settings.FlyoutScrollWheelCoarseStep = v,
+            p,
+            suffix: "%",
+            [
+                L(nameof(AppStrings.Settings_Flyout_MouseWheelCoarseStep_SearchKeywords))
+            ],
+            node: ControlMap.Settings.FlyoutPage.MouseWheelCoarseStep));
+
         return stack;
     }
 }

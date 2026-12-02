@@ -242,6 +242,12 @@
                   Source="BrightnessSettingsWindow.BuildFlyoutPage" />
             <Leaf ID="MouseWheelStep" Kind="Number" Event="Callback"
                   Source="BrightnessSettingsWindow.BuildFlyoutPage" />
+            <Leaf ID="MouseWheelFineStep" Kind="Number" Event="Callback"
+                  Source="BrightnessSettingsWindow.BuildFlyoutPage"
+                  Description="Shift step of the brightness control hotkey" />
+            <Leaf ID="MouseWheelCoarseStep" Kind="Number" Event="Callback"
+                  Source="BrightnessSettingsWindow.BuildFlyoutPage"
+                  Description="Ctrl+wheel step on flyout sliders and the brightness control hotkey's Page keys" />
         </Scope>
         <Scope ID="TrayIconPage" Source="BrightnessSettingsWindow.BuildTrayIconPage">
             <Leaf ID="MouseWheel" Kind="Toggle" Event="Callback"
@@ -326,7 +332,8 @@
         </Scope>
         <Scope ID="HotkeysPage" Source="BrightnessSettingsWindow.BuildHotkeysPage">
             <Scope ID="Hotkeys" Template="HotkeysSection" Source="SettingsWindowCommon.BuildHotkeysPage"
-                   Description="Fixed actions, one card per profile slot, then one card per display power-off target">
+                   Description="Brightness control first, then fixed actions, one card per profile slot, one card per
+                                display power-off target, and the brightness control cards">
                 <Leaf ID="MonitorTarget" Kind="Select" Event="SelectionChanged" Slot="RowLeading"
                       Source="BrightnessSettingsWindow.BuildMonitorTargetExtras"
                       Description="Power-off cards only; display number or EDID target; a target already in use
@@ -337,6 +344,16 @@
                 <Leaf ID="AddMonitorOffBinding" Kind="Button" Event="Click"
                       Source="BrightnessSettingsWindow.AddMonitorOffBindingButton"
                       Description="Adds a power-off card for the first unused target" />
+                <Leaf ID="HoldShowsFlyout" Kind="Toggle" Event="Callback"
+                      Source="BrightnessSettingsWindow.AddBrightnessControlSelectionCards"
+                      Description="Whether the brightness control hold shows the flyout" />
+                <Scope ID="HoldTargetOrder" Template="ToggleList"
+                       Source="BrightnessSettingsWindow.AddBrightnessControlSelectionCards"
+                       Description="Brightness control groups Left and Right move through, in order" />
+                <Scope ID="HoldTargetDisplays" Template="ToggleList"
+                       Source="BrightnessSettingsWindow.AddBrightnessControlSelectionCards"
+                       Description="Displays brightness control can select; not reorderable, displays keep flyout
+                                    order" />
             </Scope>
         </Scope>
         <Scope ID="EnvironmentalPage" Source="BrightnessSettingsWindow.BuildEnvironmentalPageCandidate">
@@ -555,6 +572,9 @@
 
     <Surface ID="Global" Kind="Global" Source="BrightnessAvaloniaApp.HandleHotkey"
              Description="RegisterHotKey actions in Hotkeys page order; every binding is user configured">
+        <Leaf ID="BrightnessControl" Kind="Command" Event="Hotkey" Source="BrightnessAvaloniaApp.HandleHotkey"
+              Description="Held: wheel and arrows adjust or select a slider of the flyout, shown without activation
+                           or off screen per HotkeyHoldShowsFlyout; default Win+Alt+C" />
         <Leaf ID="OpenFlyout" Kind="Command" Event="Hotkey" Source="BrightnessAvaloniaApp.HandleHotkey" />
         <Leaf ID="OpenSettings" Kind="Command" Event="Hotkey" Source="BrightnessAvaloniaApp.HandleHotkey" />
         <Leaf ID="FullBright" Kind="Command" Event="Hotkey" Source="BrightnessAvaloniaApp.HandleHotkey"

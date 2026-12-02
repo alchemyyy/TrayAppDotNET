@@ -19,7 +19,7 @@ If the app finds nothing it can control, the list just says **No DDC/CI displays
 
 ### Display Rows
 
-Drag a slider to set that display's brightness. You can also scroll over it: one notch is 2% by default (**Mouse wheel step**), and ++ctrl++ + scroll moves 10% per notch. With a slider focused, the arrow keys step 1%, ++page-up++ / ++page-down++ step 10%, and ++home++ / ++end++ jump to 0 / 100.
+Drag a slider to set that display's brightness. You can also scroll over it: one notch is 2% by default (**Mouse wheel step**), and ++ctrl++ + scroll moves 10% per notch (**Coarse step**). With a slider focused, the arrow keys step 1%, ++page-up++ / ++page-down++ step 10%, and ++home++ / ++end++ jump to 0 / 100.
 
 Click a display's monitor icon to exclude it from the master slider (the tooltip says **Exclude from master** / **Include in master**). An excluded display is parked: its slider is greyed out, and the master slider, sync, **Full bright** / **Full dim**, the tray wheel and the brightness hotkeys all leave it alone. Click the icon again to bring it back.
 
@@ -191,7 +191,9 @@ Language, run on startup and rendering are shared, see [Settings Window](../../s
 | **Number keys switch profile in flyout** | On | ++1++ to ++4++ apply profiles while the flyout has focus. |
 | **Master slider tracking** | Average | What the master slider shows when you're not dragging it. |
 | **Preserve slider offsets (prevent slider offset degeneration)** | Off | See [All Displays](#all-displays). |
-| **Mouse wheel step** | 2% | Percent per wheel notch on the flyout sliders and the tray icon (1 to 50). |
+| **Mouse wheel step** | 2% | Percent per wheel notch on the flyout sliders and the tray icon, and per step of the **Brightness control** hotkey (1 to 50). |
+| **Fine step** | 1% | Percent per step of the **Brightness control** hotkey while ++shift++ is held (1 to 50). |
+| **Coarse step** | 10% | Percent per ++ctrl++ + scroll notch on the flyout sliders, and per ++page-up++ / ++page-down++ or ++ctrl++ step of the **Brightness control** hotkey (1 to 50). |
 
 **Restore undock state on startup**, **Show undock button** and **Keep undocked flyout on screen** are the shared undock settings, see [Tray and Flyouts](../../shared/tray-and-flyouts.md). The slider thumb shape (**Slider indicator**) and the footer color are on **Theme**, see [Themes](../../shared/themes.md).
 
@@ -201,6 +203,7 @@ Rebinding works like in every TADN app, see [Hotkeys](../../shared/hotkeys.md). 
 
 | Action | Default | What it does |
 | --- | --- | --- |
+| **Brightness control** | ++win+alt+c++ | Hold it to adjust the flyout's sliders, see [Brightness Control](#brightness-control). |
 | **Open flyout** | Unbound | Shows the flyout. |
 | **Open settings** | Unbound | Opens the settings window. |
 | **Full bright** | ++ctrl+alt+win+f++ | Every included display to 100%. Press again to go back. |
@@ -215,9 +218,9 @@ Rebinding works like in every TADN app, see [Hotkeys](../../shared/hotkeys.md). 
 | **Select profile: <name>** | Unbound | One row per profile slot. |
 | **Power off specific monitor** | Unbound | One row per target, see below. |
 
-**Full bright** is the only action bound by default. Remove that binding and it stays removed, the app doesn't put it back on the next start.
+**Brightness control** and **Full bright** are bound by default. Remove a default binding and it stays removed, the app doesn't put it back on the next start.
 
-**Note**: the hotkey steps are a fixed 2%, they don't follow **Mouse wheel step**.
+**Note**: the increment and decrement hotkeys step a fixed 2%, they don't follow **Mouse wheel step**.
 
 For **Power off specific monitor**, click **Add monitor-off binding** to get a row, then pick the target in its dropdown:
 
@@ -225,6 +228,27 @@ For **Power off specific monitor**, click **Add monitor-off binding** to get a r
 - A specific display by name (with **(currently #N)** when it's connected): that physical display, wherever it's plugged in.
 
 **Remove** on the row deletes the target with all of its bindings.
+
+### Brightness Control
+
+Hold ++win+alt+c++ and the flyout pops up at its usual place with the selected slider outlined. A flyout that's already open stays where it is. With **Show the flyout** turned off, nothing pops up and the keys below still work. While you keep the combination held:
+
+| Input | What it does |
+| --- | --- |
+| Mouse wheel, ++up++ / ++down++ | Moves the selected slider by **Mouse wheel step** (2%). |
+| ++page-up++ / ++page-down++ | Moves it by **Coarse step** (10%). |
+| ++shift++ with the wheel or arrows | Moves it by **Fine step** (1%). ++ctrl++ uses **Coarse step**. |
+| ++left++ / ++right++ | Selects the previous or next slider, wrapping around at the ends. |
+
+The wheel goes to the selected slider wherever the pointer is, and the keys don't reach other apps. The slider moves exactly as if you scrolled over it, so curve release, the master slider and Night Light behave the same. Let go of the combination and the flyout hides again; click it while it's showing to keep it open as a normal flyout. The selection starts on the first slider every time.
+
+Under **Brightness control** on the **Hotkeys** page:
+
+- **Show the flyout**: on by default. Turned off, the hotkey adjusts and selects the same way without showing the flyout.
+- **Slider order**: **Master brightness**, **Displays** and **Night light**, in the order ++left++ / ++right++ move through them, each with a switch to leave the group out. The first one is selected when you press the hotkey. Default: all three, in that order.
+- **Displays to select**: one switch per display the app knows (disconnected ones included), to leave a display out. In the selection, displays come in their flyout order.
+
+Sliders the flyout doesn't show (see **Show master slider**, **Show individual sliders** and, on **General**, **Enable Night Light control**) or can't change right now, such as a greyed-out display or Night Light while it's off, are skipped.
 
 ## Known Issues
 
