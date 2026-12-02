@@ -19,4 +19,11 @@
 
     <!-- Sub-option stacked under a card description -->
     <Thickness x:Key="SettingsCards.SubOptionMargin">0,6,0,0</Thickness>
+
+    <!-- Toggle list card: the rows under the description, and the Move up and Move down buttons of ordered lists -->
+    <Thickness x:Key="SettingsCards.ToggleListRowsMargin">0,8,0,0</Thickness>
+    <Thickness x:Key="SettingsCards.ToggleListRowMargin">0,2</Thickness>
+    <sys:Double x:Key="SettingsCards.ToggleListMoveButtonWidth">32</sys:Double>
+    <Thickness x:Key="SettingsCards.ToggleListMoveButtonPadding">0</Thickness>
+    <sys:Double x:Key="SettingsCards.ToggleListMoveButtonSpacing">4</sys:Double>
 </ResourceDictionary>

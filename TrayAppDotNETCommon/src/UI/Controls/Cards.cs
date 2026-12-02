@@ -1,6 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Media;
+using TrayAppDotNETCommon.Localization;
 using TrayAppDotNETCommon.UI.ControlMapping;
 using TrayAppDotNETCommon.UI.Debugging;
 using TrayAppDotNETCommon.UI.Settings;
@@ -22,7 +25,18 @@ internal static class SettingsCardsLayout
     public static Thickness ProgressRowMargin => AXAMLResources.AxamlSettingsCards.ProgressRowMargin;
     public static Thickness ProgressStatusMargin => AXAMLResources.AxamlSettingsCards.ProgressStatusMargin;
     public static Thickness SubOptionMargin => AXAMLResources.AxamlSettingsCards.SubOptionMargin;
+    public static Thickness ToggleListRowsMargin => AXAMLResources.AxamlSettingsCards.ToggleListRowsMargin;
+    public static Thickness ToggleListRowMargin => AXAMLResources.AxamlSettingsCards.ToggleListRowMargin;
+    public static double ToggleListMoveButtonWidth => AXAMLResources.AxamlSettingsCards.ToggleListMoveButtonWidth;
+    public static Thickness ToggleListMoveButtonPadding =>
+        AXAMLResources.AxamlSettingsCards.ToggleListMoveButtonPadding;
+    public static double ToggleListMoveButtonSpacing => AXAMLResources.AxamlSettingsCards.ToggleListMoveButtonSpacing;
 }
+
+/// <summary>
+/// A row of <see cref="TrayAppDotNETSettingsCards.ToggleListCard"/>: an item the user includes or not.
+/// </summary>
+public sealed record TrayAppDotNETToggleListItem(string Key, string Text, bool IsIncluded);
 
 public static class TrayAppDotNETSettingsCards
 {
@@ -354,6 +368,153 @@ public static class TrayAppDotNETSettingsCards
 
         Border card = RawCard(grid, palette, cardRadius);
         return SettingsSearchMetadata.MarkCard(card, title, searchKeywords);
+    }
+
+    /// <summary>
+    /// A card listing items under its description, each with a toggle that includes it, such as the targets a held
+    /// hotkey selects between. With <paramref name="moved"/> every row also gets Move up and Move down buttons, and the
+    /// rows keep the order the user gives them. A change goes through <paramref name="included"/> (key, included) or
+    /// <paramref name="moved"/> (old index, new index) and is saved at once. The item texts are search keywords too.
+    /// </summary>
+    public static Border ToggleListCard(
+        string title,
+        string description,
+        IReadOnlyList<TrayAppDotNETToggleListItem> items,
+        Action<string, bool> included,
+        Action<int, int>? moved,
+        SettingsPalette palette,
+        CornerRadius cardRadius,
+        CornerRadius buttonRadius,
+        Action save,
+        IReadOnlyList<string>? searchKeywords = null,
+        ControlMapNodeID? node = null)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(included);
+        ArgumentNullException.ThrowIfNull(save);
+
+        List<TrayAppDotNETToggleListItem> rows = [.. items];
+        StackPanel rowPanel = new() { Margin = SettingsCardsLayout.ToggleListRowsMargin };
+        BuildRows(focusIndex: -1, focusMovesUp: false, focusMethod: null);
+
+        StackPanel content = new();
+        content.Children.Add(TrayAppDotNETSettingsUI.TitleText(title, palette));
+        if (!string.IsNullOrEmpty(description))
+            content.Children.Add(TrayAppDotNETSettingsUI.DescriptionText(description, palette));
+        content.Children.Add(rowPanel);
+        DebugUIProvenance.RecordBuilder(content);
+
+        // A ToggleList instance; the caller's id tells its instances apart
+        Border card = RawCard(content, palette, cardRadius).MapTo(node);
+        List<string> keywords = [.. searchKeywords ?? [], .. items.Select(static item => item.Text)];
+        return SettingsSearchMetadata.MarkCard(card, title, keywords);
+
+        void BuildRows(int focusIndex, bool focusMovesUp, NavigationMethod? focusMethod)
+        {
+            rowPanel.Children.Clear();
+            for (int index = 0; index < rows.Count; index++)
+            {
+                (Grid row, SettingsButton? up, SettingsButton? down) = BuildRow(index);
+                rowPanel.Children.Add(row);
+                if (index != focusIndex || focusMethod is not { } method) continue;
+
+                // Focus follows the moved row, onto the other button once the row reached an end
+                SettingsButton? preferred = focusMovesUp ? up : down;
+                SettingsButton? fallback = focusMovesUp ? down : up;
+                if (preferred is { IsEnabled: true }) preferred.Focus(method);
+                else fallback?.Focus(method);
+            }
+        }
+
+        (Grid Row, SettingsButton? Up, SettingsButton? Down) BuildRow(int index)
+        {
+            TrayAppDotNETToggleListItem item = rows[index];
+            Grid row = new Grid { Margin = SettingsCardsLayout.ToggleListRowMargin }
+                .MapTo(ControlMap.ToggleList.Row.ID);
+            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star) { MinWidth = 0 });
+            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+
+            TextBlock text = TrayAppDotNETSettingsUI.Text(item.Text, palette);
+            text.VerticalAlignment = VerticalAlignment.Center;
+            text.TextTrimming = TextTrimming.CharacterEllipsis;
+            row.Children.Add(text);
+
+            SettingsButton? up = null;
+            SettingsButton? down = null;
+            if (moved != null)
+            {
+                up = MoveButton(
+                    GlyphCatalog.CHEVRON_UP,
+                    nameof(CommonStrings.Settings_ToggleList_MoveUp_ToolTip),
+                    ControlMap.ToggleList.Row.MoveUp);
+                down = MoveButton(
+                    GlyphCatalog.CHEVRON_DOWN,
+                    nameof(CommonStrings.Settings_ToggleList_MoveDown_ToolTip),
+                    ControlMap.ToggleList.Row.MoveDown);
+                up.IsEnabled = index > 0;
+                down.IsEnabled = index < rows.Count - 1;
+                SettingsButton upButton = up;
+                SettingsButton downButton = down;
+                up.Click += (_, _) => Move(index, delta: -1, upButton);
+                down.Click += (_, _) => Move(index, delta: 1, downButton);
+
+                StackPanel buttons = new()
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = SettingsCardsLayout.ToggleListMoveButtonSpacing,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = SettingsCardsLayout.RightControlMargin,
+                    Children = { up, down }
+                };
+                Grid.SetColumn(buttons, value: 1);
+                row.Children.Add(buttons);
+            }
+
+            SettingsToggle toggle = TrayAppDotNETSettingsUI.Toggle(palette, item.IsIncluded, (_, isIncluded) =>
+            {
+                // A move since this row was built changed its index, never its key
+                int current = rows.FindIndex(entry => string.Equals(entry.Key, item.Key, StringComparison.Ordinal));
+                if (current >= 0) rows[current] = rows[current] with { IsIncluded = isIncluded };
+                included(item.Key, isIncluded);
+                save();
+            }).MapTo(ControlMap.ToggleList.Row.Included);
+            toggle.VerticalAlignment = VerticalAlignment.Center;
+            toggle.Margin = SettingsCardsLayout.RightControlMargin;
+            Grid.SetColumn(toggle, value: 2);
+            row.Children.Add(toggle);
+            DebugUIProvenance.RecordBuilder(row);
+            return (row, up, down);
+        }
+
+        SettingsButton MoveButton(Glyph glyph, string toolTipKey, ControlMapNodeID buttonNode)
+        {
+            SettingsButton button = Button(glyph, palette, buttonRadius).MapTo(buttonNode);
+            button.Width = SettingsCardsLayout.ToggleListMoveButtonWidth;
+            button.Padding = SettingsCardsLayout.ToggleListMoveButtonPadding;
+            TrayAppDotNETToolTip.SetTip(button, LocalizationManager.Instance[toolTipKey]);
+            return button;
+        }
+
+        void Move(int index, int delta, SettingsButton source)
+        {
+            int target = index + delta;
+            if (moved == null || target < 0 || target >= rows.Count) return;
+
+            NavigationMethod? focusMethod = FocusMethodOf(source);
+            (rows[index], rows[target]) = (rows[target], rows[index]);
+            moved(index, target);
+            save();
+            BuildRows(target, focusMovesUp: delta < 0, focusMethod);
+        }
+    }
+
+    // A focus ring shows only for keyboard focus, so focus moved to a rebuilt button keeps the way it was taken
+    private static NavigationMethod? FocusMethodOf(Control control)
+    {
+        if (!control.IsFocused) return null;
+
+        return control.Classes.Contains(":focus-visible") ? NavigationMethod.Tab : NavigationMethod.Pointer;
     }
 }
 

@@ -7,9 +7,11 @@ namespace TrayAppDotNETCommon.Tests;
 
 public sealed class GlobalHotkeyServiceTests
 {
-    // Combinations no app or Windows binds: Ctrl+Alt+Shift+Win with F22 and F23
+    // Combinations no app or Windows binds: Ctrl+Alt+Shift+Win with F22 and F23, and Ctrl+Alt+Win with them
     private const uint AllModifiers =
         HotkeyModifiers.Control | HotkeyModifiers.Alt | HotkeyModifiers.Shift | HotkeyModifiers.Win;
+
+    private const uint AllModifiersButShift = AllModifiers & ~HotkeyModifiers.Shift;
 
     private const uint VirtualKeyF22 = 0x85;
     private const uint VirtualKeyF23 = 0x86;
@@ -78,6 +80,62 @@ public sealed class GlobalHotkeyServiceTests
         Assert.Equal(HotkeyRegistrationError.ReservedKey, result.Failed[reserved].Error);
     });
 
+    [Fact]
+    public void HeldBindingAlsoRegistersItsCombinationWithShift() => AvaloniaTestHost.Run(() =>
+    {
+        using GlobalHotkeyService<HotkeyAction, HotkeyBinding> service = CreateWithHeldFlyout();
+        HotkeyBinding held = Binding(HotkeyAction.OpenFlyout, VirtualKeyF22, AllModifiersButShift);
+        HotkeyBinding pressed = Binding(HotkeyAction.OpenSettings, VirtualKeyF23, AllModifiersButShift);
+
+        HotkeyApplyResult<HotkeyBinding> result = service.Apply([held, pressed]);
+
+        Assert.Equal([held, pressed], result.Registered);
+        Assert.Empty(result.Failed);
+        Assert.Same(held, service.RegisteredBindingOf(AllModifiers, VirtualKeyF22));
+        Assert.Null(service.RegisteredBindingOf(AllModifiers, VirtualKeyF23));
+    });
+
+    [Fact]
+    public void ShiftVariantOfAHeldBindingYieldsToABindingOfItsOwn() => AvaloniaTestHost.Run(() =>
+    {
+        using GlobalHotkeyService<HotkeyAction, HotkeyBinding> service = CreateWithHeldFlyout();
+        HotkeyBinding held = Binding(HotkeyAction.OpenFlyout, VirtualKeyF22, AllModifiersButShift);
+        HotkeyBinding withShift = Binding(HotkeyAction.OpenSettings, VirtualKeyF22);
+
+        HotkeyApplyResult<HotkeyBinding> result = service.Apply([held, withShift]);
+
+        Assert.Equal([held, withShift], result.Registered);
+        Assert.Same(withShift, service.RegisteredBindingOf(AllModifiers, VirtualKeyF22));
+    });
+
+    [Fact]
+    public void ShiftVariantGoesAwayWithItsBinding() => AvaloniaTestHost.Run(() =>
+    {
+        using GlobalHotkeyService<HotkeyAction, HotkeyBinding> service = CreateWithHeldFlyout();
+        HotkeyBinding held = Binding(HotkeyAction.OpenFlyout, VirtualKeyF22, AllModifiersButShift);
+        service.Apply([held]);
+
+        held.Enabled = false;
+        service.Apply([held]);
+
+        Assert.Null(service.RegisteredBindingOf(AllModifiersButShift, VirtualKeyF22));
+        Assert.Null(service.RegisteredBindingOf(AllModifiers, VirtualKeyF22));
+    });
+
+    [Fact]
+    public void HeldBindingAnotherOwnerHoldsGetsNoShiftVariant() => AvaloniaTestHost.Run(() =>
+    {
+        using GlobalHotkeyService<HotkeyAction, HotkeyBinding> owner = Create();
+        using GlobalHotkeyService<HotkeyAction, HotkeyBinding> service = CreateWithHeldFlyout();
+        owner.Apply([Binding(HotkeyAction.OpenSettings, VirtualKeyF22, AllModifiersButShift)]);
+        HotkeyBinding held = Binding(HotkeyAction.OpenFlyout, VirtualKeyF22, AllModifiersButShift);
+
+        HotkeyApplyResult<HotkeyBinding> result = service.Apply([held]);
+
+        Assert.Equal(HotkeyRegistrationError.InUseByAnotherApp, result.Failed[held].Error);
+        Assert.Null(service.RegisteredBindingOf(AllModifiers, VirtualKeyF22));
+    });
+
     private static GlobalHotkeyService<HotkeyAction, HotkeyBinding> Create()
     {
         GlobalHotkeyService<HotkeyAction, HotkeyBinding> service = new("TrayAppDotNETCommon.Tests.Hotkeys");
@@ -85,10 +143,19 @@ public sealed class GlobalHotkeyServiceTests
         return service;
     }
 
-    private static HotkeyBinding Binding(HotkeyAction action, uint virtualKey) => new()
+    private static GlobalHotkeyService<HotkeyAction, HotkeyBinding> CreateWithHeldFlyout()
+    {
+        GlobalHotkeyService<HotkeyAction, HotkeyBinding> service = new(
+            "TrayAppDotNETCommon.Tests.Hotkeys",
+            static action => action == HotkeyAction.OpenFlyout);
+        service.Initialize();
+        return service;
+    }
+
+    private static HotkeyBinding Binding(HotkeyAction action, uint virtualKey, uint modifiers = AllModifiers) => new()
     {
         Action = action,
-        Modifiers = AllModifiers,
+        Modifiers = modifiers,
         VirtualKey = virtualKey
     };
 }

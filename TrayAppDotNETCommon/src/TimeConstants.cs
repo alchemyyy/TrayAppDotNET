@@ -52,6 +52,11 @@ public abstract class TimeConstants
     // Warm windows / resource purge
     protected internal const int WarmWindowIdleEvictionDelayMs = 10_000;
 
+    // Held hotkeys: besides the key releases its input hooks see, a session ends once Windows no longer reports every
+    // modifier of its combination down. This is how often the hook thread checks, which bounds how long a release the
+    // hooks never see (an elevated foreground window, a secure desktop, a hook Windows removed) keeps the session
+    protected internal const int HotkeyHoldReleasePollIntervalMs = 100;
+
     // Logging
     // 7 days in ms = 7 * 24 * 60 * 60 * 1000 = 604_800_000.
     protected internal const int LogMaxAgeMs = 604_800_000;

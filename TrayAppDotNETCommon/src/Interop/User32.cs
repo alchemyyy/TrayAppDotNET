@@ -68,11 +68,26 @@ public static class User32
     public const uint PT_MOUSE = 4;
     public const uint PT_TOUCHPAD = 5;
 
-    // Virtual key codes for modifier detection
+    // Virtual key codes for modifier detection and held hotkeys
     public const int VK_LBUTTON = 0x01;
     public const int VK_RBUTTON = 0x02;
+    public const int VK_SHIFT = 0x10;
     public const int VK_CONTROL = 0x11;
     public const int VK_MENU = 0x12;
+    public const int VK_PRIOR = 0x21;
+    public const int VK_NEXT = 0x22;
+    public const int VK_LEFT = 0x25;
+    public const int VK_UP = 0x26;
+    public const int VK_RIGHT = 0x27;
+    public const int VK_DOWN = 0x28;
+    public const int VK_LWIN = 0x5B;
+    public const int VK_RWIN = 0x5C;
+    public const int VK_LSHIFT = 0xA0;
+    public const int VK_RSHIFT = 0xA1;
+    public const int VK_LCONTROL = 0xA2;
+    public const int VK_RCONTROL = 0xA3;
+    public const int VK_LMENU = 0xA4;
+    public const int VK_RMENU = 0xA5;
 
     // System metrics and DPI
     public const int SM_CXSMICON = 49;
@@ -101,6 +116,62 @@ public static class User32
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool UnregisterHotKey(IntPtr hWnd, int hotKeyID);
+
+    // Low-level input hooks (SetWindowsHookEx): Windows calls them on the installing thread's message loop and holds
+    // the input until the callback returns, so they belong on a thread that only pumps messages
+    public const int WH_KEYBOARD_LL = 13;
+    public const int WH_MOUSE_LL = 14;
+    public const int HC_ACTION = 0;
+    public const int WM_KEYDOWN = 0x0100;
+    public const int WM_KEYUP = 0x0101;
+    public const int WM_SYSKEYDOWN = 0x0104;
+    public const int WM_SYSKEYUP = 0x0105;
+    public const int WM_TIMER = 0x0113;
+
+    // One notch of a standard mouse wheel; finer wheels and touchpads report fractions of it
+    public const int WHEEL_DELTA = 120;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KBDLLHOOKSTRUCT
+    {
+        public uint vkCode;
+        public uint scanCode;
+        public uint flags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSLLHOOKSTRUCT
+    {
+        public POINT pt;
+        public uint mouseData;
+        public uint flags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW", SetLastError = true)]
+    public static extern unsafe IntPtr SetWindowsHookEx(
+        int hookID,
+        delegate* unmanaged[Stdcall]<int, IntPtr, IntPtr, IntPtr> hookProcedure,
+        IntPtr moduleHandle,
+        uint threadID);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UnhookWindowsHookEx(IntPtr hookHandle);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr CallNextHookEx(IntPtr hookHandle, int code, IntPtr message, IntPtr eventData);
+
+    /// <summary>With a null window and no callback, posts WM_TIMER to the calling thread's queue.</summary>
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr nIDEvent, uint uElapse, IntPtr lpTimerFunc);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool KillTimer(IntPtr hWnd, UIntPtr uIDEvent);
 
     // Translates a virtual key into the unshifted character of the current keyboard layout (hotkey key names)
     public const uint MAPVK_VK_TO_CHAR = 2;
@@ -175,8 +246,11 @@ public static class User32
     public const long WS_EX_TRANSPARENT = 0x00000020L;
     public const long WS_EX_TOOLWINDOW = 0x00000080L;
     public const long WS_EX_NOACTIVATE = 0x08000000L;
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
+    public static readonly IntPtr HWND_TOP = IntPtr.Zero;
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
     public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
@@ -234,6 +308,7 @@ public static class User32
 
     // Message pump
     public const int WM_QUIT = 0x0012;
+    public const uint PM_NOREMOVE = 0x0000;
     public const uint PM_REMOVE = 0x0001;
     public const uint QS_ALLINPUT = 0x04FF;
     public const uint MWMO_INPUTAVAILABLE = 0x0004;

@@ -39,4 +39,34 @@ public sealed class FlyoutSliderTests
 
         Assert.Equal(expected, width);
     }
+
+    [Fact]
+    public void AdjustByUserIsOneUserAdjustmentLikeAWheelNotch() => AvaloniaTestHost.Run(() =>
+    {
+        FlyoutSlider slider = new() { Value = 50 };
+        List<string> events = [];
+        slider.UserAdjustmentStarted += (_, _) => events.Add("started");
+        slider.ValueChanged += (_, value) => events.Add($"value {value}");
+        slider.UserAdjustmentCompleted += (_, _) => events.Add("completed");
+
+        slider.AdjustByUser(5);
+        slider.AdjustByUser(60);
+
+        Assert.Equal(["started", "value 55", "completed", "started", "value 100", "completed"], events);
+        Assert.False(slider.IsUserAdjusting);
+    });
+
+    [Fact]
+    public void ADisabledSliderIgnoresAdjustByUser() => AvaloniaTestHost.Run(() =>
+    {
+        FlyoutSlider slider = new() { Value = 50, IsEnabled = false };
+        bool raised = false;
+        slider.UserAdjustmentStarted += (_, _) => raised = true;
+        slider.ValueChanged += (_, _) => raised = true;
+
+        slider.AdjustByUser(-5);
+
+        Assert.False(raised);
+        Assert.Equal(expected: 50d, slider.Value);
+    });
 }

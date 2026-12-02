@@ -20,21 +20,7 @@ internal enum WindowsTaskManagerHotkeyDecision
 /// </remarks>
 internal sealed class WindowsTaskManagerHotkeyOverride : IDisposable
 {
-    private const int LowLevelKeyboardHookID = 13;
-    private const int HookActionCode = 0;
-    private const int WindowsMessageKeyDown = 0x0100;
-    private const int WindowsMessageKeyUp = 0x0101;
-    private const int WindowsMessageSystemKeyDown = 0x0104;
-    private const int WindowsMessageSystemKeyUp = 0x0105;
-    private const uint WindowsMessageQuit = 0x0012;
-    private const uint WindowsMessageUser = 0x0400;
-    private const uint PeekMessageNoRemove = 0x0000;
     private const int VirtualKeyEscape = 0x1B;
-    private const int VirtualKeyControl = 0x11;
-    private const int VirtualKeyShift = 0x10;
-    private const int VirtualKeyAlt = 0x12;
-    private const int VirtualKeyLeftWindows = 0x5B;
-    private const int VirtualKeyRightWindows = 0x5C;
     private const short KeyDownMask = unchecked((short)0x8000);
     private const int HookThreadStartTimeoutMilliseconds = 5_000;
     private const int HookThreadStopTimeoutMilliseconds = 5_000;
@@ -120,7 +106,8 @@ internal sealed class WindowsTaskManagerHotkeyOverride : IDisposable
     private void StopHookThread(Thread hookThread)
     {
         uint hookThreadID = Volatile.Read(ref _hookThreadID);
-        if (hookThreadID != 0 && !User32.PostThreadMessage(hookThreadID, WindowsMessageQuit, IntPtr.Zero, IntPtr.Zero))
+        if (hookThreadID != 0
+            && !User32.PostThreadMessage(hookThreadID, User32.WM_QUIT, IntPtr.Zero, IntPtr.Zero))
             LogWin32Failure("stop the keyboard hook thread", Marshal.GetLastWin32Error());
 
         if (!hookThread.Join(HookThreadStopTimeoutMilliseconds))
@@ -131,7 +118,7 @@ internal sealed class WindowsTaskManagerHotkeyOverride : IDisposable
     private unsafe void RunHookThread(TaskCompletionSource<bool> hookInstalled)
     {
         // Creates the thread message queue before the thread ID is published for PostThreadMessage
-        _ = User32.PeekMessage(out _, IntPtr.Zero, WindowsMessageUser, WindowsMessageUser, PeekMessageNoRemove);
+        _ = User32.PeekMessage(out _, IntPtr.Zero, User32.WM_USER, User32.WM_USER, User32.PM_NOREMOVE);
         Volatile.Write(ref _hookThreadID, Kernel32.GetCurrentThreadId());
 
         IntPtr hookHandle = IntPtr.Zero;
@@ -145,8 +132,8 @@ internal sealed class WindowsTaskManagerHotkeyOverride : IDisposable
                 return;
             }
 
-            hookHandle = SetWindowsHookExW(
-                LowLevelKeyboardHookID,
+            hookHandle = User32.SetWindowsHookEx(
+                User32.WH_KEYBOARD_LL,
                 &LowLevelKeyboardProcedure,
                 moduleHandle,
                 threadID: 0);
@@ -170,7 +157,7 @@ internal sealed class WindowsTaskManagerHotkeyOverride : IDisposable
         }
         finally
         {
-            if (hookHandle != IntPtr.Zero && !UnhookWindowsHookEx(hookHandle))
+            if (hookHandle != IntPtr.Zero && !User32.UnhookWindowsHookEx(hookHandle))
                 LogWin32Failure("remove the keyboard hook", Marshal.GetLastWin32Error());
 
             Volatile.Write(ref _hookHandle, IntPtr.Zero);
@@ -188,14 +175,14 @@ internal sealed class WindowsTaskManagerHotkeyOverride : IDisposable
         WindowsTaskManagerHotkeyOverride? hotkeyOverride = Volatile.Read(ref _activeOverride);
         try
         {
-            if (code != HookActionCode || hotkeyOverride == null || eventData == IntPtr.Zero)
-                return CallNextHookEx(IntPtr.Zero, code, message, eventData);
+            if (code != User32.HC_ACTION || hotkeyOverride == null || eventData == IntPtr.Zero)
+                return User32.CallNextHookEx(IntPtr.Zero, code, message, eventData);
 
             long messageValue = message.ToInt64();
-            bool isKeyDown = messageValue is WindowsMessageKeyDown or WindowsMessageSystemKeyDown;
-            bool isKeyUp = messageValue is WindowsMessageKeyUp or WindowsMessageSystemKeyUp;
+            bool isKeyDown = messageValue is User32.WM_KEYDOWN or User32.WM_SYSKEYDOWN;
+            bool isKeyUp = messageValue is User32.WM_KEYUP or User32.WM_SYSKEYUP;
             if (!isKeyDown && !isKeyUp)
-                return CallNextHookEx(hotkeyOverride._hookHandle, code, message, eventData);
+                return User32.CallNextHookEx(hotkeyOverride._hookHandle, code, message, eventData);
 
             uint virtualKey = unchecked((uint)Marshal.ReadInt32(eventData));
             bool isControlDown = false;
@@ -204,11 +191,10 @@ internal sealed class WindowsTaskManagerHotkeyOverride : IDisposable
             bool isWindowsKeyDown = false;
             if (virtualKey == VirtualKeyEscape && isKeyDown)
             {
-                isControlDown = IsKeyDown(VirtualKeyControl);
-                isShiftDown = IsKeyDown(VirtualKeyShift);
-                isAltDown = IsKeyDown(VirtualKeyAlt);
-                isWindowsKeyDown =
-                    IsKeyDown(VirtualKeyLeftWindows) || IsKeyDown(VirtualKeyRightWindows);
+                isControlDown = IsKeyDown(User32.VK_CONTROL);
+                isShiftDown = IsKeyDown(User32.VK_SHIFT);
+                isAltDown = IsKeyDown(User32.VK_MENU);
+                isWindowsKeyDown = IsKeyDown(User32.VK_LWIN) || IsKeyDown(User32.VK_RWIN);
             }
 
             WindowsTaskManagerHotkeyDecision decision = hotkeyOverride.ProcessKeyboardEvent(
@@ -226,20 +212,20 @@ internal sealed class WindowsTaskManagerHotkeyOverride : IDisposable
                     if (!hotkeyOverride.TryRequestActivation())
                     {
                         hotkeyOverride.ResetEscapeState();
-                        return CallNextHookEx(hotkeyOverride._hookHandle, code, message, eventData);
+                        return User32.CallNextHookEx(hotkeyOverride._hookHandle, code, message, eventData);
                     }
                     return new IntPtr(1);
                 case WindowsTaskManagerHotkeyDecision.Suppress:
                     return new IntPtr(1);
                 default:
-                    return CallNextHookEx(hotkeyOverride._hookHandle, code, message, eventData);
+                    return User32.CallNextHookEx(hotkeyOverride._hookHandle, code, message, eventData);
             }
         }
         catch (Exception exception)
         {
             hotkeyOverride?.ResetEscapeState();
             hotkeyOverride?.LogCallbackFailure(exception);
-            return CallNextHookEx(IntPtr.Zero, code, message, eventData);
+            return User32.CallNextHookEx(IntPtr.Zero, code, message, eventData);
         }
     }
 
@@ -331,22 +317,4 @@ internal sealed class WindowsTaskManagerHotkeyOverride : IDisposable
         Disable();
         _disposed = true;
     }
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW", SetLastError = true)]
-    private static extern unsafe IntPtr SetWindowsHookExW(
-        int hookID,
-        delegate* unmanaged[Stdcall]<int, IntPtr, IntPtr, IntPtr> hookProcedure,
-        IntPtr moduleHandle,
-        uint threadID);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool UnhookWindowsHookEx(IntPtr hookHandle);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(
-        IntPtr hookHandle,
-        int code,
-        IntPtr message,
-        IntPtr eventData);
 }

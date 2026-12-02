@@ -288,7 +288,8 @@ internal sealed class ControlMapNavigator
         control.FocusAdorner = new FuncTemplate<Control>(() => CreateFocusAdorner(control));
     }
 
-    private static Border CreateFocusAdorner(Control adorned)
+    /// <summary>The two-tone keyboard focus ring; <see cref="ControlMapFocusRing"/> draws it as well.</summary>
+    internal static Border CreateFocusAdorner(Control adorned)
     {
         ControlMapFocusVisualResources resources = ControlMapFocusVisualResources.Current;
         double outset = resources.AxamlFocusVisual.Outset;

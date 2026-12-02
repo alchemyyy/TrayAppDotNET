@@ -256,6 +256,17 @@
               Description="Right column, Recording in Volume" />
     </Template>
 
+    <Template ID="ToggleList" Source="TrayAppDotNETSettingsCards.ToggleListCard"
+              Description="One row per item with a toggle that includes it; an ordered list adds Move up and Move down">
+        <Scope ID="Row" IsRepeated="True" Source="TrayAppDotNETSettingsCards.ToggleListCard">
+            <Leaf ID="MoveUp" Kind="Button" Event="Click" Source="TrayAppDotNETSettingsCards.ToggleListCard"
+                  Description="Ordered lists only; disabled on the first row; focus follows the moved row" />
+            <Leaf ID="MoveDown" Kind="Button" Event="Click" Source="TrayAppDotNETSettingsCards.ToggleListCard"
+                  Description="Ordered lists only; disabled on the last row; focus follows the moved row" />
+            <Leaf ID="Included" Kind="Toggle" Event="Callback" Source="TrayAppDotNETSettingsCards.ToggleListCard" />
+        </Scope>
+    </Template>
+
     <Template ID="SingleColorCard" Source="SettingsWindowCommon.SingleColorCard">
         <Leaf ID="PickColor" Kind="Button" Event="Click" Source="SettingsWindowCommon.SingleColorCard"
               Description="Swatch; opens a ColorPicker window" />

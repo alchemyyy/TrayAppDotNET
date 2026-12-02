@@ -911,6 +911,21 @@
   <data name="Settings_Hotkeys_DeleteHotkey_ToolTip" xml:space="preserve">
     <value>Delete this hotkey</value>
   </data>
+  <data name="Settings_ToggleList_MoveUp_ToolTip" xml:space="preserve">
+    <value>Move up</value>
+  </data>
+  <data name="Settings_ToggleList_MoveDown_ToolTip" xml:space="preserve">
+    <value>Move down</value>
+  </data>
+  <data name="Settings_Hotkeys_HoldShowsFlyout_Title" xml:space="preserve">
+    <value>Show the flyout</value>
+  </data>
+  <data name="Settings_Hotkeys_HoldShowsFlyout_Description" xml:space="preserve">
+    <value>While the combination is held, the flyout shows with the selected slider outlined. Turned off, the combination works the same without it.</value>
+  </data>
+  <data name="Settings_Hotkeys_HoldShowsFlyout_SearchKeywords" xml:space="preserve">
+    <value>hold hotkey flyout show hide popup visible</value>
+  </data>
   <data name="Settings_Hotkeys_Status_HotkeyServiceUnavailable" xml:space="preserve">
     <value>Hotkey service not available.</value>
   </data>

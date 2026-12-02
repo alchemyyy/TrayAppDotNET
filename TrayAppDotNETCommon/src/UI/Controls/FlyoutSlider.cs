@@ -636,6 +636,19 @@ public sealed class FlyoutSlider : Control, IDisposable
         }
     }
 
+    /// <summary>
+    /// Moves the value by <paramref name="delta"/> as one user adjustment, the way a wheel notch or arrow key does, for
+    /// input the slider does not receive itself, such as a held global hotkey. A disabled slider ignores it.
+    /// </summary>
+    public void AdjustByUser(double delta)
+    {
+        if (!IsEnabled || delta == 0 || !double.IsFinite(delta)) return;
+
+        BeginUserAdjustment();
+        ApplyValueDelta(delta);
+        EndUserAdjustment();
+    }
+
     private void SetValueFromPoint(double x, bool notify)
     {
         double width = Math.Max(val1: 1, Bounds.Width);

@@ -1,7 +1,10 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using TrayAppDotNETCommon.Interop;
+using TrayAppDotNETCommon.Services;
 using TrayAppDotNETCommon.UI.ControlMapping;
 using TrayAppDotNETCommon.UI.Controls;
 using TrayAppDotNETCommon.UI.Tray;
@@ -12,9 +15,10 @@ namespace TrayAppDotNETCommon.UI;
 
 /// <summary>
 /// Base of every tray flyout. It owns the show and hide sequence, tray placement and docking, the chrome drag of an
-/// undocked flyout, coalesced content rebuilds, modal dialogs shown over the flyout, and auto-hide on deactivation.
-/// Derived flyouts build their content in <see cref="RebuildContent"/> and hook the lifecycle through
-/// <see cref="OnShowing"/>, <see cref="OnShown"/>, <see cref="OnRevealing"/> and <see cref="OnHiding"/>.
+/// undocked flyout, coalesced content rebuilds, modal dialogs shown over the flyout, auto-hide on deactivation, and the
+/// slider selection of a held hotkey (<see cref="BeginHotkeyHold"/>). Derived flyouts build their content in
+/// <see cref="RebuildContent"/> and hook the lifecycle through <see cref="OnShowing"/>, <see cref="OnShown"/>,
+/// <see cref="OnRevealing"/> and <see cref="OnHiding"/>.
 /// </summary>
 public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
 {
@@ -32,6 +36,7 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
     private readonly HashSet<Window> _ownedDialogs = [];
     private readonly FlyoutWindowDragHelper _dragHelper = new();
     private readonly FlyoutRebuildScheduler _rebuilds;
+    private readonly ControlMapFocusRing _hotkeyTargetRing = new();
     private FlyoutDockingController? _docking;
     private FlyoutChromeDragController? _chromeDrag;
     private UIContentGeneration? _activeContentGeneration;
@@ -46,6 +51,9 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
     private bool _deactivatedSinceSuppressionArmed;
     private long _suppressionArmVersion;
     private Window? _watchedOwnedWindow;
+    private HotkeyHoldSession? _hotkeyHold;
+    private string? _hotkeyTargetKey;
+    private HoldShow _holdShow;
 
     public bool KeepOpenForSettingsWindow { get; set; }
     public bool IsWarmPriming { get; set; }
@@ -66,7 +74,7 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
             RebuildContent,
             () => !_isClosed && (IsVisible || IsWarmPriming || _activeContentGeneration == null),
             () => IsWindowDragActive || IsContentInteractionActive,
-            QueuePositionNearTray);
+            OnContentCommitted);
         _windowResources.Own(_rebuilds);
         WindowDecorations = WindowDecorations.None;
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
@@ -82,6 +90,8 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
         this.MapCommand(dismissCommand, Hide);
         Deactivated += OnDeactivated;
         _windowResources.Add(() => Deactivated -= OnDeactivated);
+        Activated += OnActivated;
+        _windowResources.Add(() => Activated -= OnActivated);
         ScalingChanged += OnScalingChanged;
         _windowResources.Add(() => ScalingChanged -= OnScalingChanged);
     }
@@ -97,6 +107,16 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
 
     /// <summary>Gets whether a new chrome drag may start; the flyout must also be undocked.</summary>
     protected virtual bool CanStartWindowDrag => true;
+
+    /// <summary>
+    /// Gets the sliders a held hotkey selects between, in the app's selection order, from the current content. The
+    /// first one is selected when a hold begins; empty when the flyout has none.
+    /// </summary>
+    protected virtual IReadOnlyList<FlyoutHotkeyTarget> ResolveHotkeyTargets() => [];
+
+    /// <summary>Gets how far one <paramref name="step"/> of a held hotkey moves <paramref name="target"/>.</summary>
+    protected virtual double ResolveHotkeyStepSize(FlyoutHotkeyTarget target, HotkeyHoldStep step) =>
+        target.Slider.WheelStep;
 
     /// <summary>Gets the resources owned for the complete flyout-window lifetime.</summary>
     protected UIResourceScope WindowResources => _windowResources;
@@ -220,13 +240,20 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
     /// <summary>
     /// Shows the flyout over its tray icon, or at its saved position while undocked. The retained frame of the last
     /// reveal shows at once; a fresh generation is built, laid out and positioned before the next render, and the
-    /// flyout is revealed and activated once the dispatcher settled.
+    /// flyout is revealed and activated once the dispatcher settled. A flyout a held hotkey showed becomes a regular
+    /// one that stays when the hold ends.
     /// </summary>
     public void ShowAt(TrayAppDotNETShellTrayIcon trayIcon, bool activate = true)
     {
         ArgumentNullException.ThrowIfNull(trayIcon);
         if (_isClosed) return;
 
+        _holdShow = HoldShow.None;
+        ShowAtCore(trayIcon, activate);
+    }
+
+    private void ShowAtCore(TrayAppDotNETShellTrayIcon trayIcon, bool activate)
+    {
         long visibilityGeneration = ++_visibilityGeneration;
         Placement.TrayIcon = trayIcon;
         ClearNextAutoHideSuppression();
@@ -236,7 +263,9 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
         ApplyWorkAreaMaxHeight();
 
         // Present the retained frame at once. The fresh generation built below replaces it on the next render.
-        ShowWithRetainedFrame(_docking?.ResolvePosition() ?? Placement.ResolveDockedPosition());
+        ShowWithRetainedFrame(_holdShow == HoldShow.OffScreen
+            ? HiddenPosition
+            : _docking?.ResolvePosition() ?? Placement.ResolveDockedPosition());
         _rebuilds.RebuildNow();
 
         // Settle size and position before the dispatcher can render the fresh generation
@@ -277,6 +306,8 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
         // Keep opacity and the current generation so the next show presents this frame immediately
         _visibilityGeneration++;
         _suppressNextAutoHide = false;
+        _holdShow = HoldShow.None;
+        EndHotkeyHold();
         _chromeDrag?.Cancel();
         try
         {
@@ -302,9 +333,160 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
         _docking?.Redock();
     }
 
-    /// <summary>Moves the flyout to its docked or saved position.</summary>
+    /// <summary>
+    /// Lets a held hotkey drive the flyout until its session ends: the first of <see cref="ResolveHotkeyTargets"/> is
+    /// selected and drawn with the keyboard focus ring, the session's steps adjust the selected slider like its own
+    /// wheel, and Left and Right move the selection, wrapping at the ends. A rebuild keeps the selection; a selected
+    /// target that went away falls back to the first one. A hidden flyout shows without activation: at its normal
+    /// place with <paramref name="showFlyout"/>, otherwise off screen, so its sliders stay as current as on screen. It
+    /// hides again when the session ends, unless a click into it or a regular <see cref="ShowAt"/> made it a regular
+    /// flyout. A flyout already open stays as it is.
+    /// </summary>
+    public void BeginHotkeyHold(HotkeyHoldSession session, TrayAppDotNETShellTrayIcon trayIcon, bool showFlyout)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(trayIcon);
+        if (_isClosed || !session.IsActive) return;
+
+        EndHotkeyHold();
+        if (!IsVisible) ShowForHotkeyHold(trayIcon, showFlyout);
+        _hotkeyHold = session;
+        session.Adjusted += OnHotkeyHoldAdjusted;
+        session.SelectionMoved += OnHotkeyHoldSelectionMoved;
+        session.Ended += OnHotkeyHoldEnded;
+        IReadOnlyList<FlyoutHotkeyTarget> targets = ResolveHotkeyTargets();
+        SelectHotkeyTarget(targets.Count > 0 ? targets[0] : null);
+    }
+
+    /// <summary>The selection index Left or Right moves to, wrapping at the ends; -1 for an empty list.</summary>
+    internal static int MoveHotkeyTargetIndex(int index, int direction, int count)
+    {
+        if (count <= 0) return -1;
+        if (index < 0 || index >= count) return 0;
+
+        return ((index + direction) % count + count) % count;
+    }
+
+    private IntPtr NativeHandle => TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+
+    private void ShowForHotkeyHold(TrayAppDotNETShellTrayIcon trayIcon, bool showFlyout)
+    {
+        _holdShow = showFlyout ? HoldShow.OnScreen : HoldShow.OffScreen;
+        ShowAtCore(trayIcon, activate: false);
+        if (!showFlyout) return;
+
+        // Shown without activation, the flyout keeps its old place among the topmost windows: raise it like an
+        // activation would
+        const uint keepPlacement = User32.SWP_NOMOVE | User32.SWP_NOSIZE | User32.SWP_NOACTIVATE;
+        if (!User32.SetWindowPos(NativeHandle, User32.HWND_TOP, x: 0, y: 0, cx: 0, cy: 0, keepPlacement))
+            TADNLog.Log($"{GetType().Name}.ShowForHotkeyHold: raising failed: {Marshal.GetLastPInvokeError()}");
+    }
+
+    private void OnActivated(object? sender, EventArgs e)
+    {
+        // A click into a flyout a held hotkey showed means the user wants the flyout itself. An off-screen one is
+        // never clicked, and must not stay off screen once the hold ends
+        if (_holdShow == HoldShow.OnScreen) _holdShow = HoldShow.None;
+    }
+
+    private void OnHotkeyHoldAdjusted(int steps, HotkeyHoldStep step)
+    {
+        if (_isClosed || _hotkeyHold == null) return;
+
+        IReadOnlyList<FlyoutHotkeyTarget> targets = ResolveHotkeyTargets();
+        FlyoutHotkeyTarget? target = FindHotkeyTarget(targets, _hotkeyTargetKey)
+                                     ?? (targets.Count > 0 ? targets[0] : null);
+        SelectHotkeyTarget(target);
+        target?.Slider.AdjustByUser(steps * ResolveHotkeyStepSize(target, step));
+    }
+
+    private void OnHotkeyHoldSelectionMoved(int direction)
+    {
+        if (_isClosed || _hotkeyHold == null) return;
+
+        IReadOnlyList<FlyoutHotkeyTarget> targets = ResolveHotkeyTargets();
+        int index = MoveHotkeyTargetIndex(IndexOfHotkeyTarget(targets, _hotkeyTargetKey), direction, targets.Count);
+        SelectHotkeyTarget(index < 0 ? null : targets[index]);
+    }
+
+    private void OnHotkeyHoldEnded()
+    {
+        EndHotkeyHold();
+        if (_holdShow != HoldShow.None) Hide();
+    }
+
+    private void EndHotkeyHold()
+    {
+        HotkeyHoldSession? session = _hotkeyHold;
+        _hotkeyHold = null;
+        _hotkeyTargetKey = null;
+        _hotkeyTargetRing.Hide();
+        if (session == null) return;
+
+        session.Adjusted -= OnHotkeyHoldAdjusted;
+        session.SelectionMoved -= OnHotkeyHoldSelectionMoved;
+        session.Ended -= OnHotkeyHoldEnded;
+    }
+
+    // A rebuild replaced the sliders: the ring follows the selection to the new one
+    private void RefreshHotkeyTarget()
+    {
+        if (_hotkeyHold == null) return;
+
+        IReadOnlyList<FlyoutHotkeyTarget> targets = ResolveHotkeyTargets();
+        SelectHotkeyTarget(FindHotkeyTarget(targets, _hotkeyTargetKey) ?? (targets.Count > 0 ? targets[0] : null));
+    }
+
+    private void SelectHotkeyTarget(FlyoutHotkeyTarget? target)
+    {
+        _hotkeyTargetKey = target?.Key;
+        if (target == null)
+        {
+            _hotkeyTargetRing.Hide();
+            return;
+        }
+
+        if (ReferenceEquals(_hotkeyTargetRing.Target, target.Slider)) return;
+
+        _hotkeyTargetRing.Show(target.Slider);
+        target.Slider.BringIntoView();
+    }
+
+    private static FlyoutHotkeyTarget? FindHotkeyTarget(IReadOnlyList<FlyoutHotkeyTarget> targets, string? key)
+    {
+        int index = IndexOfHotkeyTarget(targets, key);
+        return index < 0 ? null : targets[index];
+    }
+
+    private static int IndexOfHotkeyTarget(IReadOnlyList<FlyoutHotkeyTarget> targets, string? key)
+    {
+        if (key == null) return -1;
+
+        for (int index = 0; index < targets.Count; index++)
+        {
+            if (string.Equals(targets[index].Key, key, StringComparison.Ordinal)) return index;
+        }
+
+        return -1;
+    }
+
+    private void OnContentCommitted()
+    {
+        QueuePositionNearTray();
+        RefreshHotkeyTarget();
+    }
+
+    /// <summary>
+    /// Moves the flyout to its docked or saved position; a flyout a held hotkey shows off screen stays there.
+    /// </summary>
     public void PositionNearTray()
     {
+        if (_holdShow == HoldShow.OffScreen)
+        {
+            Position = HiddenPosition;
+            return;
+        }
+
         if (_docking == null) return;
         Position = _docking.ResolvePosition();
         OnPositionedNearTray();
@@ -836,6 +1018,7 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
         }
 
         _isClosed = true;
+        EndHotkeyHold();
         try
         {
             OnFlyoutClosed();
@@ -861,5 +1044,13 @@ public abstract class FlyoutWindowCommon : Window, ITrayAppDotNETWarmWindow
             Placement.TrayIcon = null;
             base.OnClosed(e);
         }
+    }
+
+    /// <summary>How a held hotkey showed the flyout, which hides again when the hold ends.</summary>
+    private enum HoldShow
+    {
+        None,
+        OnScreen,
+        OffScreen
     }
 }

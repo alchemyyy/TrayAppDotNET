@@ -166,7 +166,9 @@ Common map (`TrayAppDotNETCommon/src/UI/ControlMap.axaml`) templates, by owner:
 - `HotkeysSection` (`TrayAppDotNETHotkeysSection`, built by `BuildHotkeysPage`): one row per binding plus the add
   row. `RowLeading` and `RowTrailing` take the controls an app adds to each row, such as Brightness's monitor
   target; the unnamed slot takes the app's cards after the rows
-- Cards: `ResettableNumberCard`, `PairToggleCard`, `SingleColorCard`, `VariantColorCard`
+- Cards: `ResettableNumberCard`, `PairToggleCard`, `SingleColorCard`, `VariantColorCard`, `ToggleList`
+  (`TrayAppDotNETSettingsCards.ToggleListCard`: a repeated `Row` with `Included` and, on ordered lists, `MoveUp` and
+  `MoveDown`; the held hotkey selection cards of Volume and Brightness)
 - Scrolling: `ScrollBar`, `ScrollViewport`, `VerticalScrollViewport` (the viewports slot their content). The scroll
   bar's right-click menu is the common-map surface `ScrollBarMenu`, not a template
 - Dialogs: `Confirmation` (`TrayAppDotNETConfirmationWindow`: update, skip and backdate prompts plus app prompts such

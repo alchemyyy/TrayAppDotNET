@@ -211,11 +211,17 @@
   - Hotkeys: `TrayAppDotNETCommon/src/Models/Hotkey.cs` (`HotkeyBindingBase<TAction>`),
     `TrayAppDotNETCommon/src/Services/GlobalHotkeyService.cs`, key names and capture in
     `TrayAppDotNETCommon/src/UI/Hotkeys/HotkeyKeys.cs`
+  - Held hotkeys (Volume control, Brightness control): the service's `isHoldAction` actions start a
+    `TrayAppDotNETCommon/src/Services/HotkeyHoldSession.cs` (low-level keyboard and mouse hooks on their own thread,
+    only while the chord is held; key meanings in `HotkeyHoldInput.cs`) carried by `HotkeyFiredEventArgs.HoldSession`;
+    `FlyoutWindowCommon.BeginHotkeyHold` turns it into the slider selection, on the flyout shown without activation or,
+    with the app's `HotkeyHoldShowsFlyout` off, kept off screen. Selection order settings:
+    `Models/HotkeyTargetGroups.cs`; settings card: `TrayAppDotNETSettingsCards.ToggleListCard`
   - App settings windows: `<App>/src/UI/Settings/<App>SettingsWindow.cs` (page list) plus one `<Name>Page.cs`
     partial per page
   - `TrayAppDotNETCommon/src/UI/Controls`
-  - `TrayAppDotNETCommon/src/UI/Controls/FlyoutSlider.cs`, `WheelStepAccumulator.cs` (whole steps from fine or
-    notched wheels; horizontal input yields none)
+  - `TrayAppDotNETCommon/src/UI/Controls/FlyoutSlider.cs` (`AdjustByUser` steps it like its own wheel),
+    `WheelStepAccumulator.cs` (whole steps from fine or notched wheels; horizontal input yields none)
   - `TrayAppDotNETCommon/src/UI/Controls/SearchableListBox.cs` (`ReplaceItems` rebuilds rows once)
   - `TrayAppDotNETCommon/src/UI/Controls/TrayAppDotNETDialogChrome.cs`: shared borderless-dialog title bar on the
     caption close button
@@ -226,8 +232,9 @@
   - `TrayAppDotNETCommon/src/UI/FlyoutWindowCommon.cs`: `ShowAt`, sealed `Hide`, the `OnShowing`/`OnShown`/
     `OnRevealing`/`OnHiding`/`OnFlyoutClosed` hooks, `RebuildContent` through `FlyoutRebuildScheduler.cs`
     (`QueueRebuild`, `RebuildNow`, `FlushPendingRebuild`, held while `IsContentInteractionActive`), the Escape dismiss
-    command, owned modal dialogs (`ShowOwnedDialogAsync`, closed on hide), `OpensWindow` auto-hide suppression and
-    `ShowInstallUpdatePrompt`
+    command, owned modal dialogs (`ShowOwnedDialogAsync`, closed on hide), `OpensWindow` auto-hide suppression,
+    `ShowInstallUpdatePrompt`, and the held hotkey selection (`BeginHotkeyHold`; targets from `ResolveHotkeyTargets`,
+    ring from `UI/ControlMapping/ControlMapFocusRing.cs`)
   - `TrayAppDotNETCommon/src/UI/FlyoutTrayPlacement.cs` (+ `.axaml`): docked and saved positions, work-area max height,
     companion windows beside the flyout; `FlyoutChromeDragController.cs`: undocked frame drag
   - `TrayAppDotNETCommon/src/UI/Controls/ConfirmOverlay.cs`: `TrayAppDotNETConfirmOverlay`, the flyout confirm overlay

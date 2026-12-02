@@ -983,6 +983,29 @@ public abstract partial class SettingsWindowCommon<TPageKey> : Window
             searchKeywords,
             node);
 
+    /// <summary>A <see cref="TrayAppDotNETSettingsCards.ToggleListCard"/> with this window's radii and save.</summary>
+    protected Border ToggleListCard(
+        string title,
+        string description,
+        IReadOnlyList<TrayAppDotNETToggleListItem> items,
+        Action<string, bool> included,
+        Action<int, int>? moved,
+        SettingsPalette palette,
+        IReadOnlyList<string>? searchKeywords = null,
+        ControlMapNodeID? node = null) =>
+        TrayAppDotNETSettingsCards.ToggleListCard(
+            title,
+            description,
+            items,
+            included,
+            moved,
+            palette,
+            RadiusLarge,
+            RadiusMedium,
+            Save,
+            searchKeywords,
+            node);
+
     protected Border Card(
         string title,
         string description,
