@@ -1105,4 +1105,50 @@
   <data name="Settings_TrayIcon_RecordingDeviceName_SearchKeywords" xml:space="preserve">
     <value>microphone input capture endpoint label model context menu</value>
   </data>
+  <data name="Settings_Hotkeys_VolumeControl_Title" xml:space="preserve">
+    <value>Volume control</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeControl_Description" xml:space="preserve">
+    <value>Hold the combination to change volume from anywhere. While it is held, the mouse wheel, Up and Down change the selected device's volume by the scroll step, Page Up and Page Down by the coarse step. Hold Shift as well for the fine step, or Ctrl for the coarse step. Left and Right select another device. Unless Show the flyout below is off, the flyout shows with the selected slider outlined.</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeControl_SearchKeywords" xml:space="preserve">
+    <value>hold scroll wheel arrow keys page up down overlay adjust level global shortcut accelerator</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeControlSelection_Header" xml:space="preserve">
+    <value>Volume control</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeControlOrder_Title" xml:space="preserve">
+    <value>Selection order</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeControlOrder_Description" xml:space="preserve">
+    <value>The device groups Left and Right move through while Volume control is held, starting with the first. Within a group, devices keep the flyout's order. Turn a group off to skip it.</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeControlOrder_SearchKeywords" xml:space="preserve">
+    <value>hold hotkey selection order priority groups default playback recording reorder</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeGroup_DefaultPlayback" xml:space="preserve">
+    <value>Default playback device</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeGroup_Playback" xml:space="preserve">
+    <value>Other playback devices</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeGroup_DefaultRecording" xml:space="preserve">
+    <value>Default recording device</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeGroup_Recording" xml:space="preserve">
+    <value>Other recording devices</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeControlDevices_Title" xml:space="preserve">
+    <value>Included devices</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeControlDevices_Description" xml:space="preserve">
+    <value>Turn a device off to leave it out of Volume control. Only active devices are listed; a device you turned off stays out while it is away.</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeControlDevices_SearchKeywords" xml:space="preserve">
+    <value>hold hotkey exclude skip filter endpoint speaker microphone</value>
+  </data>
+  <data name="Settings_Hotkeys_VolumeControlDevice_Format" xml:space="preserve">
+    <value>{0} ({1})</value>
+    <comment>{0} is the device name the flyout shows; {1} is Playback or Recording.</comment>
+  </data>
 </root>

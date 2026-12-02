@@ -15,12 +15,11 @@ using VolumeTrayAppDotNET.Audio;
 using VolumeTrayAppDotNET.UI.Flyout;
 using VolumeTrayAppDotNET.UI.Settings;
 using VolumeTrayAppDotNET.UI.Tray;
-using VolumeHotkeyAction = TrayAppDotNETCommon.Models.HotkeyAction;
 using VolumeHotkeyFiredEventArgs =
-    TrayAppDotNETCommon.Services.HotkeyFiredEventArgs<TrayAppDotNETCommon.Models.HotkeyAction>;
+    TrayAppDotNETCommon.Services.HotkeyFiredEventArgs<VolumeTrayAppDotNET.Models.VolumeHotkeyAction>;
 using VolumeHotkeyService =
-    TrayAppDotNETCommon.Services.GlobalHotkeyService<TrayAppDotNETCommon.Models.HotkeyAction,
-        TrayAppDotNETCommon.Models.HotkeyBinding>;
+    TrayAppDotNETCommon.Services.GlobalHotkeyService<VolumeTrayAppDotNET.Models.VolumeHotkeyAction,
+        VolumeTrayAppDotNET.Models.HotkeyBinding>;
 using VolumeInstallScope = TrayAppDotNETCommon.Models.InstallScope;
 
 namespace VolumeTrayAppDotNET;
@@ -173,7 +172,9 @@ internal sealed class VolumeAvaloniaApp : Application
         }
 
         _hotkeyService = _host?.StartHotkeyService(
-            static prefix => new VolumeHotkeyService(prefix),
+            static prefix => new VolumeHotkeyService(
+                prefix,
+                static action => action == VolumeHotkeyAction.VolumeControl),
             service =>
             {
                 service.Initialize();
@@ -181,6 +182,7 @@ internal sealed class VolumeAvaloniaApp : Application
                 service.Apply(_settings?.Hotkeys ?? []);
             });
         AppServices.HotkeyService = _hotkeyService;
+        AppServices.AudioManager = _audioManager;
     }
 
     private void CreateTrayIcon()
@@ -307,11 +309,11 @@ internal sealed class VolumeAvaloniaApp : Application
 
     private void OnHotkeyFired(object? sender, VolumeHotkeyFiredEventArgs e)
     {
-        try { HandleHotkey(e.Action); }
+        try { HandleHotkey(e.Action, e.HoldSession); }
         catch (Exception ex) { TADNLog.Log($"VolumeAvaloniaApp.OnHotkeyFired: {ex}"); }
     }
 
-    private void HandleHotkey(VolumeHotkeyAction action)
+    private void HandleHotkey(VolumeHotkeyAction action, HotkeyHoldSession? holdSession)
     {
         switch (action)
         {
@@ -321,7 +323,26 @@ internal sealed class VolumeAvaloniaApp : Application
             case VolumeHotkeyAction.OpenFlyout:
                 ShowVolumeFlyout();
                 break;
+            case VolumeHotkeyAction.VolumeControl when holdSession != null:
+                BeginVolumeControlHold(holdSession);
+                break;
         }
+    }
+
+    private void BeginVolumeControlHold(HotkeyHoldSession session)
+    {
+        if (_audioManager == null || _settings == null || _trayIcon == null)
+        {
+            session.End();
+            return;
+        }
+
+        _volumeFlyout ??= VolumeFlyoutWarmSlot.TakeOrCreate(CreateManagedVolumeFlyout);
+        bool showFlyout = _settings.HotkeyHoldShowsFlyout;
+
+        // A visible undocked flyout stays where the user put it; one the hold shows opens docked like a normal show
+        if (showFlyout && !_volumeFlyout.IsVisible) _volumeFlyout.Redock();
+        _volumeFlyout.BeginHotkeyHold(session, _trayIcon, showFlyout);
     }
 
     private void OnThemeChanged(bool isLightTheme) =>
@@ -692,6 +713,7 @@ internal sealed class VolumeAvaloniaApp : Application
         {
             _hotkeyService = null;
             AppServices.HotkeyService = null;
+            AppServices.AudioManager = null;
             AppServices.UpdateCheckService = null;
 
             if (_settings != null) _settings.Changed -= OnSettingsChanged;

@@ -4,8 +4,8 @@ using TrayAppDotNETCommon.Serialization;
 namespace TrayAppDotNETCommon.Models;
 
 /// <summary>
-/// Hotkey actions of the apps that only bind their flyout and settings window (Battery, Fan, Volume). Apps with more
-/// actions keep their own enum and binding type.
+/// Hotkey actions of the apps that only bind their flyout and settings window (Battery, Fan, Task Manager). Apps with
+/// more actions keep their own enum and binding type.
 /// </summary>
 public enum HotkeyAction
 {

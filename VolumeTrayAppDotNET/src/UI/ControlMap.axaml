@@ -329,7 +329,17 @@
         </Scope>
         <Scope ID="HotkeysPage" Source="VolumeSettingsWindow.BuildHotkeysPage">
             <Scope ID="Hotkeys" Template="HotkeysSection" Source="SettingsWindowCommon.BuildHotkeysPage"
-                   Description="OpenFlyout, then OpenSettings" />
+                   Description="VolumeControl, OpenFlyout, then OpenSettings; then the Volume control cards">
+                <Leaf ID="HoldShowsFlyout" Kind="Toggle" Event="Callback"
+                      Source="VolumeSettingsWindow.AddVolumeControlSelectionCards"
+                      Description="Whether the Volume control hold shows the flyout" />
+                <Scope ID="HoldTargetOrder" Template="ToggleList"
+                       Source="VolumeSettingsWindow.AddVolumeControlSelectionCards"
+                       Description="Device groups the Volume control hold selects between, reorderable" />
+                <Scope ID="HoldTargetDevices" Template="ToggleList"
+                       Source="VolumeSettingsWindow.AddVolumeControlSelectionCards"
+                       Description="One row per active device; absent without an audio manager" />
+            </Scope>
         </Scope>
         <Scope ID="ThemePage" Source="VolumeSettingsWindow.BuildThemePage">
             <Scope ID="Appearance" Template="AppearanceSection" Source="VolumeSettingsWindow.BuildThemePage" />
@@ -354,9 +364,13 @@
              Description="Installer mode window" />
 
     <Surface ID="Global" Kind="Global" Source="VolumeAvaloniaApp.StartServices">
+        <Leaf ID="VolumeControl" Kind="Command" Event="Hotkey" Source="VolumeAvaloniaApp.HandleHotkey"
+              Description="Held RegisterHotKey for VolumeHotkeyAction.VolumeControl; default Win + Alt + V. While held,
+                           wheel, Up, Down, PageUp, PageDown adjust and Left, Right select a device slider of the
+                           flyout, shown without activation or off screen per HotkeyHoldShowsFlyout" />
         <Leaf ID="OpenFlyout" Kind="Command" Event="Hotkey" Source="VolumeAvaloniaApp.HandleHotkey"
-              Description="RegisterHotKey for HotkeyAction.OpenFlyout; user configured, no default binding" />
+              Description="RegisterHotKey for VolumeHotkeyAction.OpenFlyout; user configured, no default binding" />
         <Leaf ID="OpenSettings" Kind="Command" Event="Hotkey" Source="VolumeAvaloniaApp.HandleHotkey"
-              Description="RegisterHotKey for HotkeyAction.OpenSettings; user configured, no default binding" />
+              Description="RegisterHotKey for VolumeHotkeyAction.OpenSettings; user configured, no default binding" />
     </Surface>
 </ControlMap>

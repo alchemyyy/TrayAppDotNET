@@ -291,12 +291,29 @@ The rest of the tray menu customization is shared, see [Tray Icon and Flyouts](.
 
 ## Key Bindings
 
-Global hotkeys, both unbound until you set them under **Settings** > **Hotkeys**. Rebinding works like in every TADN app, see [Hotkeys](../../shared/hotkeys.md).
+Global hotkeys, set under **Settings** > **Hotkeys**. Only **Volume control** has a default. Rebinding works like in every TADN app, see [Hotkeys](../../shared/hotkeys.md).
 
-| Action | What it does |
+| Action | Default | What it does |
+| --- | --- | --- |
+| **Volume control** | ++win+alt+v++ | Hold to change a device's volume from anywhere, see below |
+| **Open flyout** | Unbound | Shows the flyout |
+| **Open settings** | Unbound | Opens the settings window |
+
+### Volume Control Hotkey
+
+Hold the combination down and the flyout pops up in its usual spot with the selected device's slider outlined. It doesn't take focus, so the window you're in keeps it. With **Show the flyout** turned off, nothing pops up and the keys below still work. While the combination is held, these keys and the mouse wheel go to Volume instead of the window under them:
+
+| Input | Action |
 | --- | --- |
-| **Open flyout** | Shows the flyout |
-| **Open settings** | Opens the settings window |
+| Mouse wheel, ++up++ / ++down++ | Selected device's volume up / down by **Wheel volume step (%)** |
+| ++page-up++ / ++page-down++ | Up / down by **Wheel volume step (%) - Coarse** |
+| ++shift++ held as well (e.g. ++win+alt+shift+v++) | The wheel and ++up++ / ++down++ use **Wheel volume step (%) - Fine** |
+| ++ctrl++ held as well | The wheel and ++up++ / ++down++ use the coarse step |
+| ++left++ / ++right++ | Select the previous / next device (wraps around) |
+
+Let go and the flyout disappears again. A flyout that was already open is used as it is and stays open; a floating one stays where you put it.
+
+With the default order, the first device selected is the default playback device. **Settings** > **Hotkeys** > **Volume control** has **Show the flyout**, and sets the order ++left++ and ++right++ move through: four groups, **Default playback device**, **Other playback devices**, **Default recording device**, **Other recording devices**, which you can reorder or turn off, and a list of the active devices where you can leave single devices out. Within a group, devices keep the flyout's order, starting from the one nearest the taskbar with the default sort. Only active devices the flyout lists can be selected, and app drawer sliders never are.
 
 In the flyout:
 

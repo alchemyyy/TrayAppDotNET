@@ -171,7 +171,15 @@ The three wheel entries are greyed out while **Mouse wheel** is off.
 
 ## Hotkeys
 
-**Open flyout** and **Open settings**, both unbound. See [Hotkeys](../../shared/hotkeys.md).
+**Volume control** (default ++win+alt+v++), **Open flyout** and **Open settings** (both unbound). See [Hotkeys](../../shared/hotkeys.md), and [Volume Control Hotkey](index.md#volume-control-hotkey) for what the held hotkey does.
+
+### Volume Control
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| **Show the flyout** | On | Shows the flyout while **Volume control** is held, with the selected slider outlined. Off, the hotkey works the same without it. |
+| **Selection order** | Default playback device, Other playback devices, Default recording device, Other recording devices; all on | The groups ++left++ and ++right++ move through while **Volume control** is held, first group first. **Move up** and **Move down** reorder them; turning a group off skips its devices. |
+| **Included devices** | All on | One row per active device, named as in the flyout, with Playback or Recording. Turn one off to skip it. A device you turned off stays skipped while it's unplugged or disabled. |
 
 ## Theme
 

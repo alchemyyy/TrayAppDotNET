@@ -1,5 +1,6 @@
 using System.Xml.Serialization;
 using Color = Avalonia.Media.Color;
+using TargetGroups = TrayAppDotNETCommon.Models.HotkeyTargetGroups;
 
 namespace VolumeTrayAppDotNET.Models;
 
@@ -26,7 +27,7 @@ namespace VolumeTrayAppDotNET.Models;
 ///   Changed event still fires for non-binding consumers.
 /// </summary>
 [XmlRoot("AppSettings")]
-public class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>, IFlyoutDockSettings
+public class AppSettings : AppSettingsCommon<HotkeyBinding, VolumeHotkeyAction>, IFlyoutDockSettings
 {
     // When the user promotes a device to default through this app (ctrl+click on the device icon
     // or via the tray menu), also promote it to the communications-role default. Strictly a
@@ -1113,6 +1114,33 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>, IFlyo
         }
     } = AppDrawerIconsMaxRowsDefault;
 
+    // The order and inclusion of the device groups the Volume control hold selects between. The XML reader replaces
+    // the list wholesale, so NormalizeLoadedSettings appends groups a newer build adds.
+    [XmlArray("HotkeyTargetGroups")]
+    [XmlArrayItem("Group")]
+    public List<VolumeHotkeyTargetGroupSetting> HotkeyTargetGroups
+    {
+        get;
+        set => SetField(ref field, value);
+    } = TargetGroups.CreateDefault<VolumeHotkeyTargetGroupSetting, VolumeHotkeyTargetGroup>();
+
+    // Endpoint IDs the Volume control hold skips. IDs of absent devices stay, so a device that comes back is still
+    // skipped.
+    [XmlArray("HotkeyExcludedDevices")]
+    [XmlArrayItem("Device")]
+    public List<string> HotkeyExcludedDeviceIDs
+    {
+        get;
+        set => SetField(ref field, value);
+    } = [];
+
+    // Whether the Volume control hold shows the flyout; otherwise the flyout it drives stays off screen
+    public bool HotkeyHoldShowsFlyout
+    {
+        get;
+        set => SetField(ref field, value);
+    } = true;
+
     public AppSettings()
     {
         // A new instance is not an edit. Seeding the slider thumb catalog goes through SetField, which
@@ -1128,6 +1156,23 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>, IFlyo
         InitializeSliderThumbCatalog();
         base.OnTrayXmlDeserialized();
     }
+
+    protected override IReadOnlyList<HotkeyBinding> CreateDefaultHotkeys() =>
+    [
+        new()
+        {
+            Action = VolumeHotkeyAction.VolumeControl,
+            Parameter = string.Empty,
+            Modifiers = HotkeyModifiers.Win | HotkeyModifiers.Alt,
+            VirtualKey = 0x56, // VK_V
+            Enabled = true,
+            BindingID = 0
+        }
+    ];
+
+    protected override bool NormalizeLoadedSettings() =>
+        base.NormalizeLoadedSettings()
+        | TargetGroups.Normalize<VolumeHotkeyTargetGroupSetting, VolumeHotkeyTargetGroup>(HotkeyTargetGroups);
 
     /// <summary>
     /// Seeds <see cref="SliderThumbOptions"/> from the built-in catalog, and, if a user-selected option was

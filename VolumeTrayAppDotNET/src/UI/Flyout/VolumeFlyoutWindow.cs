@@ -313,6 +313,7 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
                 isLight);
 
             List<AudioDevice> devices = ResolveFlyoutDevices();
+            candidate.Devices = devices;
             Dictionary<AudioDevice, List<AudioAppGroup>> visibleGroupsByDevice =
                 ResolveVisibleGroupsByDevice(devices);
             candidate.AppDrawerLayout = ResolveAppDrawerLayout(devices, visibleGroupsByDevice);
@@ -1069,6 +1070,7 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
             p,
             v => device.Volume = (float)(v / 100.0),
             immediate => _feedback?.PlayForDevice(device, immediate)).MapTo(ControlMap.Flyout.Devices.Device.Volume);
+        BuildingContent.DeviceSliders[device] = slider;
         Grid.SetColumn(slider, value: 1);
         row.Children.Add(slider);
 
@@ -2481,6 +2483,43 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
             _settings,
             _bluetoothRadioController?.State == BluetoothRadioPowerState.On);
 
+    /// <summary>
+    /// The main device sliders the Volume control hold selects between, in the order the user set; app drawer sliders
+    /// never take part.
+    /// </summary>
+    protected override IReadOnlyList<FlyoutHotkeyTarget> ResolveHotkeyTargets()
+    {
+        VolumeFlyoutContentGeneration? content = _activeContent;
+        if (content == null || content.Devices.Count == 0) return [];
+
+        List<AudioDevice> ordered = VolumeHotkeyTargetOrdering.Order(
+            content.Devices,
+            HotkeyTargetGroups.IncludedInOrder<VolumeHotkeyTargetGroupSetting, VolumeHotkeyTargetGroup>(
+                _settings.HotkeyTargetGroups),
+            _settings.FlyoutDeviceSort,
+            _settings.HotkeyExcludedDeviceIDs,
+            static device => device.Id,
+            static device => device.IsActive,
+            static device => device.DataFlow,
+            static device => device.IsDefault);
+        List<FlyoutHotkeyTarget> targets = new(ordered.Count);
+        foreach (AudioDevice device in ordered)
+        {
+            if (content.DeviceSliders.TryGetValue(device, out FlyoutSlider? slider) && slider.IsEnabled)
+                targets.Add(new FlyoutHotkeyTarget(device.Id, slider));
+        }
+
+        return targets;
+    }
+
+    // Device sliders run in percent, like the wheel steps
+    protected override double ResolveHotkeyStepSize(FlyoutHotkeyTarget target, HotkeyHoldStep step) => step switch
+    {
+        HotkeyHoldStep.Fine => _settings.WheelVolumeStepFinePercent,
+        HotkeyHoldStep.Coarse => _settings.WheelVolumeStepCoarsePercent,
+        _ => _settings.WheelVolumeStepPercent
+    };
+
     private Dictionary<AudioDevice, List<AudioAppGroup>> ResolveVisibleGroupsByDevice(
         IReadOnlyList<AudioDevice> devices)
     {
@@ -2952,6 +2991,8 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
         public readonly Dictionary<AudioAppGroup, Action> AppStateRefreshers = [];
         public int HoveredDeviceStateButtonCount;
         public int ActiveVolumeSliderDragCount;
+        public List<AudioDevice> Devices = [];
+        public readonly Dictionary<AudioDevice, FlyoutSlider> DeviceSliders = [];
         private bool _disposed;
 
         public void Dispose()
@@ -2968,6 +3009,8 @@ public sealed partial class VolumeFlyoutWindow : FlyoutWindowCommon
             HoveredDeviceStateButtonCount = 0;
             AppDrawerLayout = null;
             AppStateRefreshers.Clear();
+            Devices = [];
+            DeviceSliders.Clear();
         }
     }
 

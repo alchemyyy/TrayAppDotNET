@@ -1,4 +1,6 @@
 using Avalonia.Threading;
+using VolumeTrayAppDotNET.Audio;
+using VolumeHotkeyBinding = VolumeTrayAppDotNET.Models.HotkeyBinding;
 
 namespace VolumeTrayAppDotNET;
 
@@ -23,6 +25,7 @@ internal static class AppServices
     public static AppTheme? Theme { get; set; }
     public static AppSettings? Settings { get; set; }
     public static DeviceSettings? DeviceSettings { get; set; }
-    public static GlobalHotkeyService<HotkeyAction, HotkeyBinding>? HotkeyService { get; set; }
+    public static GlobalHotkeyService<VolumeHotkeyAction, VolumeHotkeyBinding>? HotkeyService { get; set; }
+    public static AudioDeviceManager? AudioManager { get; set; }
     public static UpdateCheckService? UpdateCheckService { get; set; }
 }
