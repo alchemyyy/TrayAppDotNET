@@ -69,4 +69,51 @@ public sealed class FlyoutSliderTests
         Assert.False(raised);
         Assert.Equal(expected: 50d, slider.Value);
     });
+
+    [Fact]
+    public void AStepThatWouldCrossTheOriginStopsOnIt() => AvaloniaTestHost.Run(() =>
+    {
+        FlyoutSlider slider = new() { Minimum = -85, Maximum = 100, Origin = 0, StopAtOrigin = true, Value = 1 };
+
+        slider.AdjustByUser(-2);
+        double stoppedFromAbove = slider.Value;
+        slider.AdjustByUser(-2);
+        double belowOrigin = slider.Value;
+        slider.AdjustByUser(5);
+        double stoppedFromBelow = slider.Value;
+
+        Assert.Equal(expected: 0d, stoppedFromAbove);
+        Assert.Equal(expected: -2d, belowOrigin);
+        Assert.Equal(expected: 0d, stoppedFromBelow);
+    });
+
+    [Fact]
+    public void ALowerLimitHoldsTheValueWhileTheTrackStillStartsAtTheMinimum() => AvaloniaTestHost.Run(() =>
+    {
+        FlyoutSlider slider = new() { Minimum = -85, Maximum = 100, Origin = 0, OriginFraction = 0.3, LowerLimit = 0 };
+        bool raised = false;
+        slider.ValueChanged += (_, _) => raised = true;
+
+        slider.Value = -40;
+        slider.AdjustByUser(-5);
+
+        Assert.Equal(expected: 0d, slider.Value);
+        Assert.False(raised);
+        Assert.Equal(expected: 0.3, slider.Normalize(0), precision: 10);
+    });
+
+    [Theory]
+    [InlineData(-85.0, 0.0)]
+    [InlineData(-42.5, 0.15)]
+    [InlineData(0.0, 0.3)]
+    [InlineData(50.0, 0.65)]
+    [InlineData(100.0, 1.0)]
+    public void AnOriginFractionMapsEachSideOfTheOriginLinearly(double value, double share) =>
+        AvaloniaTestHost.Run(() =>
+        {
+            FlyoutSlider slider = new() { Minimum = -85, Maximum = 100, Origin = 0, OriginFraction = 0.3 };
+
+            Assert.Equal(share, slider.Normalize(value), precision: 10);
+            Assert.Equal(value, slider.Denormalize(share), precision: 10);
+        });
 }

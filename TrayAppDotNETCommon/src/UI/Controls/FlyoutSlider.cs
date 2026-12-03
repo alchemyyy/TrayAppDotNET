@@ -108,6 +108,84 @@ public sealed class FlyoutSlider : Control, IDisposable
         }
     }
 
+    /// <summary>
+    /// Optional value the fill grows from, toward the value on either side, instead of from <see cref="Minimum"/>.
+    /// Applies only strictly inside the range; below it the track and fill use <see cref="BelowOriginTrackColor"/>
+    /// and <see cref="BelowOriginProgressColor"/>.
+    /// </summary>
+    public double? Origin
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>
+    /// Optional share of the track, 0..1, that the range below <see cref="Origin"/> takes. Value and position then
+    /// map linearly on each side of the origin; without it the whole range maps linearly.
+    /// </summary>
+    public double? OriginFraction
+    {
+        get;
+        set
+        {
+            double? next = value is { } fraction && double.IsFinite(fraction)
+                ? Math.Clamp(fraction, min: 0.05, max: 0.95)
+                : null;
+            if (field == next) return;
+            field = next;
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>
+    /// Whether a wheel notch, arrow or page key, or <see cref="AdjustByUser"/> step that would cross
+    /// <see cref="Origin"/> stops on it, and Home goes to the origin before <see cref="Minimum"/>. Drags pass freely.
+    /// </summary>
+    public bool StopAtOrigin { get; set; }
+
+    /// <summary>
+    /// Optional lowest value the user can set, above <see cref="Minimum"/>. The range below it keeps its place on the
+    /// track, drawn faded, so sliders with different limits stay aligned.
+    /// </summary>
+    public double? LowerLimit
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            Value = _value;
+            InvalidateVisual();
+        }
+    }
+
+    public Color? BelowOriginTrackColor
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            InvalidateVisual();
+        }
+    }
+
+    public Color? BelowOriginProgressColor
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            InvalidateVisual();
+        }
+    }
+
     public FlyoutSliderPeakValues PeakValues
     {
         get;
@@ -410,30 +488,26 @@ public sealed class FlyoutSlider : Control, IDisposable
         double thumbWidth = Math.Max(val1: 1, Thumb.Width);
         double thumbHeight = Math.Max(val1: 1, Thumb.Height);
         double trackY = CalculateCenteredTop(height, FlyoutSliderLayout.TrackHeight);
-        double progressWidth = ProgressValueOverride.HasValue
-            ? ValuePosition(width, ProgressValueOverride.Value)
-            : ValuePosition(width, Value);
+        double progressValue = ProgressValueOverride ?? Value;
         Color progressColor = ProgressValueOverride.HasValue
             ? ProgressOverrideColor ?? ProgressColor
             : ProgressColor;
 
         Rect track = new(x: 0, trackY, width, FlyoutSliderLayout.TrackHeight);
-        DrawRoundedRect(context, track, TrackColor);
+        DrawTrack(context, track, width, trackY);
         if (SecondaryValue.HasValue && SecondaryOpacity > 0)
         {
             Color secondaryProgressColor = SecondaryProgressColor ?? ProgressColor;
-            double secondaryProgressWidth = ValuePosition(width, SecondaryValue.Value);
-            DrawProgress(
+            DrawValueProgress(
                 context,
                 trackY,
                 width,
-                secondaryProgressWidth,
+                SecondaryValue.Value,
                 secondaryProgressColor,
                 SecondaryOpacity);
         }
 
-        if (progressWidth > 0)
-            DrawProgress(context, trackY, width, progressWidth, progressColor, opacity: 1);
+        DrawValueProgress(context, trackY, width, progressValue, progressColor, opacity: 1);
 
         double peakExtent = ValuePosition(width, Value);
         double peakRadius = FlyoutSliderLayout.TrackHeight / 2.0;
@@ -491,7 +565,7 @@ public sealed class FlyoutSlider : Control, IDisposable
         }
 
         if (IsVisibleTranslucent(ThumbOpacity))
-            DrawThumbFillCutout(context, track, thumb, Thumb);
+            DrawThumbFillCutout(context, track, thumb, Thumb, TrackColorAt(Value));
 
         if (PreviewValue.HasValue && PreviewOpacity > 0)
         {
@@ -623,7 +697,7 @@ public sealed class FlyoutSlider : Control, IDisposable
                 break;
             case Key.Home:
                 BeginUserAdjustment();
-                SetValueAndNotify(Minimum);
+                SetValueAndNotify(HomeTarget());
                 EndUserAdjustment();
                 e.Handled = true;
                 break;
@@ -656,10 +730,23 @@ public sealed class FlyoutSlider : Control, IDisposable
         double trackStart = thumbWidth / 2.0;
         double trackEnd = width - thumbWidth / 2.0;
         double trackLength = Math.Max(val1: 1, trackEnd - trackStart);
-        SetValueAndNotify(Minimum + Math.Clamp((x - trackStart) / trackLength, min: 0, max: 1) * Range, notify);
+        SetValueAndNotify(Denormalize(Math.Clamp((x - trackStart) / trackLength, min: 0, max: 1)), notify);
     }
 
-    private void ApplyValueDelta(double delta) => SetValueAndNotify(Value + delta);
+    private void ApplyValueDelta(double delta)
+    {
+        double current = Value;
+        double target = current + delta;
+        if (StopAtOrigin && TryGetOrigin(out double origin)
+            && ((current > origin && target < origin) || (current < origin && target > origin)))
+            target = origin;
+        SetValueAndNotify(target);
+    }
+
+    private double HomeTarget() =>
+        StopAtOrigin && TryGetOrigin(out double origin) && Value > origin && LowestValue < origin
+            ? origin
+            : LowestValue;
 
     private void SetValueAndNotify(double value, bool notify = true)
     {
@@ -729,9 +816,41 @@ public sealed class FlyoutSlider : Control, IDisposable
 
     private double Range => Math.Max(val1: 0.001, Maximum - Minimum);
 
-    private double ClampValue(double value) => Math.Clamp(value, Minimum, Maximum);
+    private double LowestValue => LowerLimit is { } limit ? Math.Clamp(limit, Minimum, Maximum) : Minimum;
 
-    private double Normalize(double value) => Math.Clamp((ClampValue(value) - Minimum) / Range, min: 0, max: 1);
+    private double ClampValue(double value) => Math.Clamp(value, LowestValue, Maximum);
+
+    private bool TryGetOrigin(out double origin)
+    {
+        origin = Origin ?? double.NaN;
+        return double.IsFinite(origin) && origin > Minimum && origin < Maximum;
+    }
+
+    /// <summary>Track share, 0..1, of a value; piecewise around the origin when <see cref="OriginFraction"/> is set.</summary>
+    internal double Normalize(double value)
+    {
+        double clamped = Math.Clamp(value, Minimum, Maximum);
+        if (OriginFraction is { } fraction && TryGetOrigin(out double origin))
+        {
+            return clamped < origin
+                ? fraction * (clamped - Minimum) / (origin - Minimum)
+                : fraction + (1.0 - fraction) * (clamped - origin) / (Maximum - origin);
+        }
+
+        return Math.Clamp((clamped - Minimum) / Range, min: 0, max: 1);
+    }
+
+    internal double Denormalize(double share)
+    {
+        if (OriginFraction is { } fraction && TryGetOrigin(out double origin))
+        {
+            return share < fraction
+                ? Minimum + share / fraction * (origin - Minimum)
+                : origin + (share - fraction) / (1.0 - fraction) * (Maximum - origin);
+        }
+
+        return Minimum + share * Range;
+    }
 
     private double ThumbLeft(double width, double thumbWidth, double value)
     {
@@ -740,6 +859,67 @@ public sealed class FlyoutSlider : Control, IDisposable
     }
 
     private double ValuePosition(double width, double value) => Math.Max(val1: 0, width) * Normalize(value);
+
+    private Color TrackColorAt(double value) =>
+        TryGetOrigin(out double origin) && value < origin ? BelowOriginTrackColor ?? TrackColor : TrackColor;
+
+    /// <summary>
+    /// Draws the track, the part below the origin in its own color and the part below <see cref="LowerLimit"/>
+    /// faded, because the value cannot go there.
+    /// </summary>
+    private void DrawTrack(DrawingContext context, Rect track, double width, double trackY)
+    {
+        DrawRoundedRect(context, track, TrackColor);
+        if (!TryGetOrigin(out double origin)) return;
+
+        Color below = BelowOriginTrackColor ?? TrackColor;
+        double originX = ValuePosition(width, origin);
+        double limitX = LowestValue > Minimum ? ValuePosition(width, Math.Min(LowestValue, origin)) : 0;
+        if (limitX > 0)
+        {
+            DrawRoundedRect(
+                context,
+                new Rect(x: 0, trackY, limitX, FlyoutSliderLayout.TrackHeight),
+                WithOpacity(below, SecondaryOpacity));
+        }
+
+        if (originX > limitX)
+            DrawRoundedRect(context, new Rect(limitX, trackY, originX - limitX, FlyoutSliderLayout.TrackHeight), below);
+    }
+
+    /// <summary>Draws the fill for <paramref name="value"/>: from the origin when one applies, else from the start.</summary>
+    private void DrawValueProgress(
+        DrawingContext context,
+        double trackY,
+        double width,
+        double value,
+        Color color,
+        double opacity)
+    {
+        if (!TryGetOrigin(out double origin))
+        {
+            DrawProgress(context, trackY, width, ValuePosition(width, value), color, opacity);
+            return;
+        }
+
+        double originX = ValuePosition(width, origin);
+        double valueX = ValuePosition(width, value);
+        if (valueX > originX)
+            DrawSpan(context, trackY, originX, valueX, color, opacity);
+        else if (valueX < originX)
+            DrawSpan(context, trackY, valueX, originX, BelowOriginProgressColor ?? color, opacity);
+    }
+
+    private void DrawSpan(DrawingContext context, double trackY, double left, double right, Color color, double opacity)
+    {
+        if (right - left <= 0 || opacity <= 0) return;
+
+        DrawRoundedRect(
+            context,
+            new Rect(left, trackY, right - left, FlyoutSliderLayout.TrackHeight),
+            WithOpacity(color, opacity),
+            FlyoutSliderLayout.TrackHeight / 2.0);
+    }
 
     private void DrawTicks(DrawingContext context, double width, double thumbWidth, double trackY)
     {
@@ -805,7 +985,12 @@ public sealed class FlyoutSlider : Control, IDisposable
         double thumbHeight,
         double value,
         SliderThumbGlyphOption thumb) =>
-        DrawThumbFillCutout(context, clip, ThumbRect(width, height, thumbWidth, thumbHeight, value), thumb);
+        DrawThumbFillCutout(
+            context,
+            clip,
+            ThumbRect(width, height, thumbWidth, thumbHeight, value),
+            thumb,
+            TrackColorAt(value));
 
     /// <summary>
     /// Draws a track-colored thumb silhouette over filled regions before translucent thumbs render.
@@ -814,10 +999,11 @@ public sealed class FlyoutSlider : Control, IDisposable
         DrawingContext context,
         Rect clip,
         Rect thumbBounds,
-        SliderThumbGlyphOption thumb)
+        SliderThumbGlyphOption thumb,
+        Color trackColor)
     {
         using (context.PushClip(clip))
-            DrawThumbShape(context, thumbBounds, thumb, TrackColor);
+            DrawThumbShape(context, thumbBounds, thumb, trackColor);
     }
 
     /// <summary>
