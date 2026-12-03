@@ -161,7 +161,8 @@ public static class TrayAppDotNETProgram
         string[] args,
         string applicationName,
         string appGuid,
-        Func<TrayAppDotNETProgramOptions> createOptions)
+        Func<TrayAppDotNETProgramOptions> createOptions,
+        Action? watcherGaveUp = null)
     {
         ResetState();
         if (!ApplySettingsDirectoryArgument(args, applicationName)) return UsageErrorExitCode;
@@ -173,7 +174,7 @@ public static class TrayAppDotNETProgram
                 applicationName,
                 new SingleInstanceIdentity(applicationName, appGuid),
                 NoopLog,
-                NoopFlush));
+                NoopFlush) { WatcherGaveUp = watcherGaveUp });
             return CrashHandler.RunWatcher(launchArguments);
         }
 

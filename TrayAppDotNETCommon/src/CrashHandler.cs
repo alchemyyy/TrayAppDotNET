@@ -16,6 +16,12 @@ public sealed record CrashHandlerOptions(
 {
     public int CrashRestartDelayMs { get; init; } = TimeConstants.CrashRestartDelayMs;
     public int RapidRestartDetectionWindowMs { get; init; } = TimeConstants.RapidRestartDetectionWindowMs;
+
+    /// <summary>
+    /// Runs in the watcher when the app crashed too often to restart, before the error message is shown. Lets an
+    /// app undo screen state a dead instance left behind (e.g. a dimmed gamma ramp) while the user reads it.
+    /// </summary>
+    public Action? WatcherGaveUp { get; init; }
 }
 
 /// <summary>What the watcher does after its monitored app exits with a given code.</summary>
@@ -186,6 +192,7 @@ public static class CrashHandler
             RecordRestart(restartTimes, ref restartCount, now, options.RapidRestartDetectionWindowMs);
             if (restartCount >= MaxRapidRestarts)
             {
+                RunWatcherGaveUp(options);
                 ShowError(Format(CommonStrings.CrashHandler_CrashedRepeatedly_Format, options.ApplicationName));
                 break;
             }
@@ -207,6 +214,20 @@ public static class CrashHandler
 
         childProcess.Dispose();
         return 0;
+    }
+
+    private static void RunWatcherGaveUp(CrashHandlerOptions options)
+    {
+        if (options.WatcherGaveUp == null) return;
+
+        try
+        {
+            options.WatcherGaveUp();
+        }
+        catch (Exception ex)
+        {
+            options.Log($"CrashHandler: watcher give-up hook failed: {DescribeException(ex)}");
+        }
     }
 
     /// <summary>Starts the watcher process, which passes <paramref name="launchArguments"/> on to the app it monitors.</summary>
