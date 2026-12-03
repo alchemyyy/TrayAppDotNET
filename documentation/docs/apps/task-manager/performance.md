@@ -39,6 +39,7 @@ Every card has the same layout: a title, then up to two lines under it. By defau
 - **Description**: replaces the device's description, the hardware name a card line shows (the adapter name and description for network). Below it, **+ Add replacement** adds regex rules that rewrite the description, the same way [Hardware Name Replacements](#hardware-name-replacements) do, but for this card only. Once you rename or rewrite the description, the details show it beside the title instead of the hardware name.
 - **Lines**: how many lines the card shows under its title (none, 1 or 2), and a format for each line.
 - **Graph color**: the base color of the card's graph and of the device's graphs in the details. Where a graph draws a second trace in another color (disk writes, a GPU's paired video engines), that trace uses a lighter shade of it. **Reset** goes back to the default color.
+- **Show in tray icon**: draws the device's graph in the [tray icon](index.md#tray-icon), in its graph color. With several on, the shorter graph is drawn in front wherever they overlap. On for the CPU and off for every other device by default. **Hang from the top edge**, under it, draws the graph upside down from the icon's top edge instead of up from the bottom.
 - **Reset card** puts every setting of the card back to its default.
 
 A line format is text with values in braces. Type `{` and a list of the device's values opens at the caret, as in the table search boxes: keep typing to narrow it, use ++up++ and ++down++ to pick, and ++enter++ or ++tab++ (or a click) to insert it; ++escape++ closes it. The window also lists every value the device has:
@@ -240,7 +241,7 @@ All in **Settings** > **Performance**.
 
 Changing **History length** or **Sampling interval** redraws the graphs from the history that's already recorded instead of starting over.
 
-**Note**: the tray icon graph doesn't use these. It always samples once a second, see [Tray Icon](index.md#tray-icon).
+**Note**: the tray icon keeps its own 15 seconds and updates once a second whatever these are set to. Its GPU, disk and network graphs show the latest Performance sample at each of those seconds, see [Tray Icon](index.md#tray-icon).
 
 ### Hardware Name Replacements
 

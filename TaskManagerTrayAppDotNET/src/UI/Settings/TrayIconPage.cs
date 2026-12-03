@@ -24,24 +24,13 @@ public sealed partial class TaskManagerSettingsWindow
             palette,
             searchKeywords: [L(nameof(AppStrings.Settings_TrayIcon_GraphStyle_SearchKeywords))],
             node: ControlMap.Settings.TrayIconPage.GraphStyle));
-        stack.Children.Add(ComboCard(
-            L(nameof(AppStrings.Settings_TrayIcon_DataSource_Title)),
-            L(nameof(AppStrings.Settings_TrayIcon_DataSource_Description)),
-            [
-                (nameof(TrayGraphDataSource.CPUAverage), L(nameof(AppStrings.Settings_TrayIcon_DataSource_CPUAverage))),
-                (nameof(TrayGraphDataSource.CPUHighestCore),
-                    L(nameof(AppStrings.Settings_TrayIcon_DataSource_CPUHighestCore))),
-                (nameof(TrayGraphDataSource.Memory), L(nameof(AppStrings.Settings_TrayIcon_DataSource_Memory)))
-            ],
-            _settings.TrayGraphDataSource.ToString(),
-            tag =>
-            {
-                if (Enum.TryParse(tag, out TrayGraphDataSource value))
-                    _settings.TrayGraphDataSource = value;
-            },
+        // The graphs themselves are chosen on each Performance device card; this card says so where users look
+        stack.Children.Add(Card(
+            L(nameof(AppStrings.Settings_TrayIcon_Graphs_Title)),
+            L(nameof(AppStrings.Settings_TrayIcon_Graphs_Description)),
+            rightControl: null,
             palette,
-            searchKeywords: [L(nameof(AppStrings.Settings_TrayIcon_DataSource_SearchKeywords))],
-            node: ControlMap.Settings.TrayIconPage.DataSource));
+            searchKeywords: [L(nameof(AppStrings.Settings_TrayIcon_Graphs_SearchKeywords))]));
         stack.Children.Add(BoolCard(
             L(nameof(AppStrings.Settings_TrayIcon_ShowHighestCoreTrace_Title)),
             L(nameof(AppStrings.Settings_TrayIcon_ShowHighestCoreTrace_Description)),

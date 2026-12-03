@@ -8,7 +8,11 @@ public enum TrayGraphStyle
     Marquee
 }
 
-public enum TrayGraphDataSource
+/// <summary>
+/// The single tray graph choice of settings files written before each Performance device card chose whether its graph
+/// shows in the tray icon; read only to migrate it.
+/// </summary>
+public enum LegacyTrayGraphDataSource
 {
     CPUAverage,
     CPUHighestCore,
@@ -239,17 +243,18 @@ public sealed class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>
         set => SetField(ref field, NormalizeTrayGraphStyle(value));
     } = TrayGraphStyle.Marquee;
 
-    public TrayGraphDataSource TrayGraphDataSource
-    {
-        get;
-        set => SetField(ref field, NormalizeTrayGraphDataSource(value));
-    } = TrayGraphDataSource.CPUAverage;
-
     public bool ShowTrayCPUHighestCoreTrace
     {
         get;
         set => SetField(ref field, value);
     }
+
+    /// <summary>
+    /// The tray graph data source an older settings file holds, which <see cref="NormalizeLoadedSettings"/> turns into
+    /// device card tray graphs. Empty once loaded, so it is never written.
+    /// </summary>
+    [XmlElement("TrayGraphDataSource")]
+    public List<LegacyTrayGraphDataSource> LegacyTrayGraphDataSources { get; set; } = [];
 
     public double GridFontSize
     {
@@ -512,6 +517,39 @@ public sealed class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>
         base.OnTrayXmlDeserialized();
     }
 
+    /// <summary>
+    /// Turns the tray graph data source of an older settings file into device card tray graphs: Memory shows the
+    /// memory graph instead of the CPU's, and the highest core keeps the CPU graph and turns on its highest core trace.
+    /// </summary>
+    protected override bool NormalizeLoadedSettings()
+    {
+        bool changed = base.NormalizeLoadedSettings();
+        if (LegacyTrayGraphDataSources.Count == 0) return changed;
+
+        switch (LegacyTrayGraphDataSources[^1])
+        {
+            case LegacyTrayGraphDataSource.Memory:
+                SetShowsTrayGraph(CPUPerformanceSnapshot.StableDeviceID, PerformanceDeviceKind.CPU, isShown: false);
+                SetShowsTrayGraph(MemoryPerformanceSnapshot.StableDeviceID, PerformanceDeviceKind.Memory, isShown: true);
+                break;
+            case LegacyTrayGraphDataSource.CPUHighestCore:
+                ShowTrayCPUHighestCoreTrace = true;
+                break;
+        }
+
+        LegacyTrayGraphDataSources = [];
+        return true;
+    }
+
+    private void SetShowsTrayGraph(string deviceID, PerformanceDeviceKind kind, bool isShown)
+    {
+        PerformanceDeviceCardCustomization card =
+            PerformanceDeviceCardCustomizationCollection.Find(PerformanceDeviceCards, deviceID)?.Clone()
+            ?? new PerformanceDeviceCardCustomization { DeviceID = deviceID };
+        card.SetShowsTrayGraph(kind, isShown);
+        PerformanceDeviceCards = PerformanceDeviceCardCustomizationCollection.Replace(PerformanceDeviceCards, card);
+    }
+
     /// <summary>Persists an already-applied header-button order without rebuilding the app shell.</summary>
     internal void UpdateProcessHeaderButtonOrder(IReadOnlyList<ProcessHeaderButtonKind> buttonOrder)
     {
@@ -754,9 +792,6 @@ public sealed class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>
 
     private static TrayGraphStyle NormalizeTrayGraphStyle(TrayGraphStyle value) =>
         Enum.IsDefined(value) ? value : TrayGraphStyle.Marquee;
-
-    private static TrayGraphDataSource NormalizeTrayGraphDataSource(TrayGraphDataSource value) =>
-        Enum.IsDefined(value) ? value : TrayGraphDataSource.CPUAverage;
 
     private static CPUPerformanceGraphView NormalizeCPUPerformanceGraphView(
         CPUPerformanceGraphView value) =>

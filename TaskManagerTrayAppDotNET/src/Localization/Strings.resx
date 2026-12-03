@@ -363,23 +363,14 @@
   <data name="Settings_TrayIcon_GraphStyle_SearchKeywords" xml:space="preserve">
     <value>graph current marquee history sliding</value>
   </data>
-  <data name="Settings_TrayIcon_DataSource_Title" xml:space="preserve">
-    <value>Data source</value>
+  <data name="Settings_TrayIcon_Graphs_Title" xml:space="preserve">
+    <value>Graphs</value>
   </data>
-  <data name="Settings_TrayIcon_DataSource_Description" xml:space="preserve">
-    <value>Choose the system utilization measured by the tray graph.</value>
+  <data name="Settings_TrayIcon_Graphs_Description" xml:space="preserve">
+    <value>Every device whose card has Show in tray icon on draws its graph here, in its graph color, rising from the bottom edge or hanging from the top one, with shorter graphs in front of longer ones. Only the CPU is on by default; right-click a device on the Performance page to change its card.</value>
   </data>
-  <data name="Settings_TrayIcon_DataSource_CPUAverage" xml:space="preserve">
-    <value>CPU usage (average)</value>
-  </data>
-  <data name="Settings_TrayIcon_DataSource_CPUHighestCore" xml:space="preserve">
-    <value>CPU usage (highest core)</value>
-  </data>
-  <data name="Settings_TrayIcon_DataSource_Memory" xml:space="preserve">
-    <value>Memory (RAM)</value>
-  </data>
-  <data name="Settings_TrayIcon_DataSource_SearchKeywords" xml:space="preserve">
-    <value>CPU processor core memory RAM metric</value>
+  <data name="Settings_TrayIcon_Graphs_SearchKeywords" xml:space="preserve">
+    <value>graph data source device card CPU memory RAM GPU network disk top upside down</value>
   </data>
   <data name="Settings_TrayIcon_ShowHighestCoreTrace_Title" xml:space="preserve">
     <value>Show highest core trace</value>
@@ -1789,6 +1780,18 @@
   <data name="PerfCard_Color_PickerTitleFormat" xml:space="preserve">
     <value>{0} graph color</value>
     <comment>{0} is the card's title, e.g. GPU 0</comment>
+  </data>
+  <data name="PerfCard_TrayIcon_Title" xml:space="preserve">
+    <value>Show in tray icon</value>
+  </data>
+  <data name="PerfCard_TrayIcon_Description" xml:space="preserve">
+    <value>Draw the device's graph in the tray icon, in its graph color. Where graphs overlap, the shorter one is drawn in front.</value>
+  </data>
+  <data name="PerfCard_TrayIcon_FromTop" xml:space="preserve">
+    <value>Hang from the top edge</value>
+  </data>
+  <data name="PerfCard_TrayIcon_FromTop_Tooltip" xml:space="preserve">
+    <value>Draw the graph upside down, with the icon's top edge as its zero, so it stays clear of graphs that rise from the bottom.</value>
   </data>
   <data name="PerfCard_ResetCard" xml:space="preserve">
     <value>Reset card</value>

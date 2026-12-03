@@ -549,6 +549,12 @@
                   Description="Swatch; opens ColorPicker, or brings back the one already open" />
             <Leaf ID="Reset" Kind="Button" Event="Click" Source="PerformanceDeviceCardWindow.BuildColorCard" />
         </Scope>
+        <Scope ID="TrayIcon" Source="PerformanceDeviceCardWindow.BuildTrayIconCard">
+            <Leaf ID="Show" Kind="Toggle" Event="Callback" Source="PerformanceDeviceCardWindow.BuildTrayIconCard" />
+            <Leaf ID="FromTop" Kind="Toggle" Event="IsCheckedChanged"
+                  Source="PerformanceDeviceCardWindow.BuildTrayIconCard"
+                  Description="Check box under the description; enabled only while Show is on" />
+        </Scope>
         <Leaf ID="ResetCard" Kind="Button" Event="Click" Source="PerformanceDeviceCardWindow.BuildContent"
               Description="Restores every default, without confirmation" />
     </Surface>
@@ -623,8 +629,6 @@
         </Scope>
         <Scope ID="TrayIconPage" Source="TaskManagerSettingsWindow.BuildTrayIconPage">
             <Leaf ID="GraphStyle" Kind="Select" Event="Callback"
-                  Source="TaskManagerSettingsWindow.BuildTrayIconPage" />
-            <Leaf ID="DataSource" Kind="Select" Event="Callback"
                   Source="TaskManagerSettingsWindow.BuildTrayIconPage" />
             <Leaf ID="ShowHighestCoreTrace" Kind="Toggle" Event="Callback"
                   Source="TaskManagerSettingsWindow.BuildTrayIconPage" />

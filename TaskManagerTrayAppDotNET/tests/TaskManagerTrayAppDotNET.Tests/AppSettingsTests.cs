@@ -17,13 +17,14 @@ public sealed class AppSettingsTests
     }
 
     [Fact]
-    public void TrayGraphDefaultsToAverageCPUMarquee()
+    public void TrayGraphDefaultsToTheCPUMarqueeAlone()
     {
         AppSettings settings = new();
 
         Assert.Equal(TrayGraphStyle.Marquee, settings.TrayGraphStyle);
-        Assert.Equal(TrayGraphDataSource.CPUAverage, settings.TrayGraphDataSource);
         Assert.False(settings.ShowTrayCPUHighestCoreTrace);
+        Assert.True(PerformanceDeviceCardCustomization.ShowsTrayGraph(card: null, PerformanceDeviceKind.CPU));
+        Assert.False(PerformanceDeviceCardCustomization.ShowsTrayGraph(card: null, PerformanceDeviceKind.Memory));
     }
 
     [Fact]
@@ -923,7 +924,9 @@ public sealed class AppSettingsTests
                 LineCount = 1,
                 SecondLineFormat = "{power}",
                 AccentColor = "#112233",
-                DescriptionReplacements = [new PerformanceTextReplacementRule { MatchPattern = "^NVIDIA ", Replacement = "" }]
+                DescriptionReplacements = [new PerformanceTextReplacementRule { MatchPattern = "^NVIDIA ", Replacement = "" }],
+                TrayGraph = PerformanceDeviceTrayGraph.Shown,
+                TrayGraphEdge = PerformanceDeviceTrayGraphEdge.Top
             },
             save: false);
         settings.UpdatePerformanceDeviceCard(
@@ -942,6 +945,8 @@ public sealed class AppSettingsTests
         Assert.Equal(expected: string.Empty, card.FirstLineFormat);
         Assert.Equal(expected: "{power}", card.SecondLineFormat);
         Assert.Equal(expected: "#112233", card.AccentColor);
+        Assert.Equal(PerformanceDeviceTrayGraph.Shown, card.TrayGraph);
+        Assert.Equal(PerformanceDeviceTrayGraphEdge.Top, card.TrayGraphEdge);
         PerformanceTextReplacementRule rule = Assert.Single(card.DescriptionReplacements);
         Assert.Equal(expected: "^NVIDIA ", rule.MatchPattern);
         Assert.Equal(expected: string.Empty, rule.Replacement);
@@ -982,31 +987,57 @@ public sealed class AppSettingsTests
         AppSettings settings = new()
         {
             Autosave = false,
-            TrayGraphStyle = (TrayGraphStyle)int.MaxValue,
-            TrayGraphDataSource = (TrayGraphDataSource)int.MaxValue
+            TrayGraphStyle = (TrayGraphStyle)int.MaxValue
         };
         Assert.Equal(TrayGraphStyle.Marquee, settings.TrayGraphStyle);
-        Assert.Equal(TrayGraphDataSource.CPUAverage, settings.TrayGraphDataSource);
 
-        string path = Path.Combine(Path.GetTempPath(), $"TaskManagerTrayAppDotNET-{Guid.NewGuid():N}.xml");
-        try
-        {
-            settings.TrayGraphStyle = TrayGraphStyle.Current;
-            settings.TrayGraphDataSource = TrayGraphDataSource.Memory;
-            settings.ShowTrayCPUHighestCoreTrace = true;
-            TrayXmlSerializer.WriteFile(path, settings);
+        using TempDirectory temp = new();
+        string path = temp.Combine("settings.xml");
+        settings.TrayGraphStyle = TrayGraphStyle.Current;
+        settings.ShowTrayCPUHighestCoreTrace = true;
+        TrayXmlSerializer.WriteFile(path, settings);
 
-            AppSettings loaded = AppSettings.LoadOrDefault(path);
+        AppSettings loaded = AppSettings.LoadOrDefault(path);
 
-            Assert.Equal(TrayGraphStyle.Current, loaded.TrayGraphStyle);
-            Assert.Equal(TrayGraphDataSource.Memory, loaded.TrayGraphDataSource);
-            Assert.True(loaded.ShowTrayCPUHighestCoreTrace);
-        }
-        finally
-        {
-            if (File.Exists(path)) File.Delete(path);
-        }
+        Assert.Equal(TrayGraphStyle.Current, loaded.TrayGraphStyle);
+        Assert.True(loaded.ShowTrayCPUHighestCoreTrace);
     }
+
+    [Theory]
+    [InlineData(LegacyTrayGraphDataSource.CPUAverage)]
+    [InlineData(LegacyTrayGraphDataSource.CPUHighestCore)]
+    [InlineData(LegacyTrayGraphDataSource.Memory)]
+    public void LegacyTrayGraphDataSourceMovesToTheDeviceCardsAndIsNotSavedAgain(LegacyTrayGraphDataSource dataSource)
+    {
+        using TempDirectory temp = new();
+        string path = temp.Combine("settings.xml");
+        TrayXmlSerializer.WriteFile(path, new AppSettings { Autosave = false });
+        File.WriteAllText(
+            path,
+            File.ReadAllText(path).Replace(
+                "</AppSettings>",
+                $"<TrayGraphDataSource>{dataSource}</TrayGraphDataSource></AppSettings>",
+                StringComparison.Ordinal));
+
+        AppSettings loaded = AppSettings.LoadOrDefault(path);
+        loaded.Store!.Flush();
+
+        bool showsMemory = dataSource == LegacyTrayGraphDataSource.Memory;
+        Assert.Equal(
+            !showsMemory,
+            ShowsTrayGraph(loaded, CPUPerformanceSnapshot.StableDeviceID, PerformanceDeviceKind.CPU));
+        Assert.Equal(
+            showsMemory,
+            ShowsTrayGraph(loaded, MemoryPerformanceSnapshot.StableDeviceID, PerformanceDeviceKind.Memory));
+        Assert.Equal(dataSource == LegacyTrayGraphDataSource.CPUHighestCore, loaded.ShowTrayCPUHighestCoreTrace);
+        Assert.Empty(loaded.LegacyTrayGraphDataSources);
+        Assert.DoesNotContain("TrayGraphDataSource", File.ReadAllText(path), StringComparison.Ordinal);
+    }
+
+    private static bool ShowsTrayGraph(AppSettings settings, string deviceID, PerformanceDeviceKind kind) =>
+        PerformanceDeviceCardCustomization.ShowsTrayGraph(
+            PerformanceDeviceCardCustomizationCollection.Find(settings.PerformanceDeviceCards, deviceID),
+            kind);
 
     [Fact]
     public void SubmenuDelayDefaultsToCustom150Milliseconds()

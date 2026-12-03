@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Styling;
@@ -46,6 +47,7 @@ internal sealed class TaskManagerAvaloniaApp : Application
     private TaskManagerTrayIcon? _trayIconRenderer;
     private TrayIconPresenter<TaskManagerTrayIconRenderInput>? _trayIconPresenter;
     private readonly TaskManagerTrayTooltipFormatter _trayTooltipFormatter = new();
+    private readonly List<TaskManagerTrayGraphDevice> _trayGraphDevices = [];
     private TrayMenuController? _trayMenu;
     private bool _shuttingDown;
 
@@ -149,6 +151,7 @@ internal sealed class TaskManagerAvaloniaApp : Application
     {
         _settings = settings;
         settings.Changed += OnSettingsChanged;
+        settings.PropertyChanged += OnSettingsPropertyChanged;
         AppServices.Settings = settings;
     }
 
@@ -220,15 +223,20 @@ internal sealed class TaskManagerAvaloniaApp : Application
     {
         if (_trayIconPresenter == null) return;
 
+        PerformanceSnapshot performanceSnapshot =
+            _performanceSnapshotService?.GetLatestSnapshot() ?? PerformanceSnapshot.Empty;
         if (_trayIconRenderer != null && _settings != null)
         {
             _trayIconRenderer.Style = _settings.TrayGraphStyle;
-            _trayIconRenderer.DataSource = _settings.TrayGraphDataSource;
             _trayIconRenderer.ShowCPUHighestCoreTrace = _settings.ShowTrayCPUHighestCoreTrace;
+            _trayIconRenderer.PerformanceSampleIntervalMilliseconds = _settings.PerformanceSampleIntervalMilliseconds;
+            TaskManagerTrayGraphDevices.Resolve(
+                performanceSnapshot,
+                _settings.PerformanceDeviceCards,
+                _trayGraphDevices);
+            _trayIconRenderer.GraphDevices = _trayGraphDevices;
         }
 
-        PerformanceSnapshot performanceSnapshot =
-            _performanceSnapshotService?.GetLatestSnapshot() ?? PerformanceSnapshot.Empty;
         _trayIconPresenter.Refresh(
             _trayTooltipFormatter.Format(performanceSnapshot, _settings?.PerformanceDeviceOrder));
     }
@@ -238,8 +246,17 @@ internal sealed class TaskManagerAvaloniaApp : Application
         if (_snapshotService == null || _trayIconRenderer == null) return;
 
         TimedSystemPerformanceSample timedSample = _snapshotService.GetLatestTimedSystemPerformanceSample();
-        _trayIconRenderer.AddSample(timedSample.Timestamp, timedSample.Sample);
+        _trayIconRenderer.AddSample(
+            timedSample.Timestamp,
+            timedSample.Sample,
+            _performanceSnapshotService?.GetLatestSnapshot() ?? PerformanceSnapshot.Empty);
         RefreshTrayIcon();
+    }
+
+    // A device card edit skips the global settings refresh, so the tray takes a toggled graph or new color from here
+    private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs eventArgs)
+    {
+        if (eventArgs.PropertyName == nameof(AppSettings.PerformanceDeviceCards)) RefreshTrayIcon();
     }
 
     private void OnTrayLeftClick()
@@ -416,6 +433,7 @@ internal sealed class TaskManagerAvaloniaApp : Application
             if (_settings != null)
             {
                 _settings.Changed -= OnSettingsChanged;
+                _settings.PropertyChanged -= OnSettingsPropertyChanged;
                 _settings = null;
                 AppServices.Settings = null;
             }
@@ -456,11 +474,7 @@ internal sealed class TaskManagerAvaloniaApp : Application
             TimeSpan.FromMinutes(settings.PerformanceHistoryLengthMinutes),
             TimeSpan.FromSeconds(TaskManagerTrayIcon.HistorySeconds));
         service.RestoreSnapshots(contents.Snapshots);
-        for (int sampleIndex = 0; sampleIndex < contents.TraySamples.Count; sampleIndex++)
-        {
-            TimedSystemPerformanceSample traySample = contents.TraySamples[sampleIndex];
-            trayIcon.AddSample(traySample.Timestamp, traySample.Sample);
-        }
+        trayIcon.RestoreSamples(contents.TraySamples, contents.Snapshots);
     }
 
     /// <summary>Starts writing the last history window of Performance and tray graph samples on a worker thread.</summary>

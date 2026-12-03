@@ -24,8 +24,8 @@ User documentation: [documentation/docs/apps/task-manager](../documentation/docs
 - Performance graphs for the CPU, memory, GPUs, network adapters and disks, recorded in the background.
 - Optional replacement of Windows Task Manager (needs the system-wide install) and of the Ctrl+Shift+Esc shortcut.
 - A tray menu that keeps the main window warm when it is hidden.
-- A rounded dynamic tray graph with current and recency-weighted marquee styles for average CPU, highest-core CPU,
-  or physical-memory utilization.
+- A rounded dynamic tray graph with current and recency-weighted marquee styles that draws the graphs of the Performance
+  devices chosen on their cards, the shorter graph in front wherever two overlap.
 
 ## Efficiency baseline
 

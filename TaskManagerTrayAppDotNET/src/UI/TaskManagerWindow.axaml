@@ -392,6 +392,8 @@
   <Thickness x:Key="PerformanceCardWindow.TitleMargin">12,0,8,0</Thickness>
   <Thickness x:Key="PerformanceCardWindow.ContentPadding">16,8,16,16</Thickness>
   <Thickness x:Key="PerformanceCardWindow.SectionContentMargin">0,8,0,0</Thickness>
+  <!-- A check box under a card's description, such as hanging the tray graph from the top -->
+  <Thickness x:Key="PerformanceCardWindow.SubOptionMargin">0,6,0,0</Thickness>
   <Thickness x:Key="PerformanceCardWindow.FooterMargin">0,8,0,0</Thickness>
   <Thickness x:Key="PerformanceCardWindow.RootBorderThickness">1</Thickness>
   <CornerRadius x:Key="PerformanceCardWindow.RootCornerRadius">8</CornerRadius>

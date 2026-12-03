@@ -26,6 +26,8 @@ A few things about the window itself:
 
 The tray icon is a small live graph, drawn in the style of the official Task Manager's icon. It updates once a second, whatever the Performance sampling interval is set to, and shows the last 15 seconds, with the newest seconds drawn widest. Like the Performance graphs, it is kept across restarts while **Keep graph history across restarts** is on, and a pause longer than 5 seconds shows as a gap.
 
+It draws the graph of every device whose card has **Show in tray icon** on, each in that card's graph color. Only the CPU's is on by default: right-click a device on the [Performance](performance.md#customizing-a-device-card) page to add or remove its graph. A graph rises from the bottom edge unless **Hang from the top edge**, under the toggle, turns it upside down with the top edge as its zero, which keeps it clear of the graphs rising from the bottom. Where graphs overlap, the shorter one, measured from its own edge, is drawn in front, and every line is drawn over every fill: with the CPU and a GPU on, the CPU is in front wherever it is below the GPU and behind it wherever it is above. GPUs, disks and network adapters show their latest Performance sample at each tick; one with no sample from the last 5 seconds (or two sampling intervals, when that is longer) shows a gap.
+
 Hovering it shows a four-line tooltip:
 
 - **CPU**: overall CPU usage.
@@ -46,8 +48,9 @@ Set these in **Settings** > **Tray icon**.
 | Setting | Options | Default | What it does |
 | --- | --- | --- | --- |
 | **Style** | **Current**, **Marquee** | **Marquee** | **Current** fills the icon up to the latest value. **Marquee** draws the last 16 samples as a scrolling line graph, with the newest samples given the most width. |
-| **Data source** | **CPU usage (average)**, **CPU usage (highest core)**, **Memory (RAM)** | **CPU usage (average)** | What the graph measures. **Highest Core** is the busiest single logical processor. |
-| **Show highest core trace** | On / off | Off | Overlays the busiest logical processor on the average CPU graph. Only applies with **Marquee** and **CPU usage (average)**. |
+| **Show highest core trace** | On / off | Off | Overlays the busiest logical processor on the CPU graph. Only applies with **Marquee** while the CPU graph is shown. |
+
+The **Graphs** card on that page has no setting of its own: which graphs the icon draws is set on each device's card, see above.
 
 ## Background Mode
 
@@ -146,7 +149,7 @@ Open them with **Settings** at the bottom of the sidebar. The settings window ha
 | **General** | **Replace Ctrl+Shift+Esc shortcut**, **Replace Windows Task Manager** | Off, see [above](#replacing-windows-task-manager) |
 | **General** | **Administrator actions** | See [Administrator Actions](#administrator-actions) |
 | **Processes** | Grouping, zoom and stretch, columns and search | See [Processes](processes.md) |
-| **Tray icon** | **Style**, **Data source**, **Show highest core trace** | See [Display Modes](#display-modes) |
+| **Tray icon** | **Style**, **Show highest core trace** | See [Display Modes](#display-modes) |
 | **Performance** | History, sampling, graphs, device order, hardware names | See [Performance](performance.md) |
 | **Hotkeys** | A read-only list of the table mouse and key gestures | See [Processes](processes.md) |
 | **Appearance** | See below | |

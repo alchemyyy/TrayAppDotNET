@@ -13,7 +13,8 @@ namespace TaskManagerTrayAppDotNET.UI.Performance;
 
 /// <summary>
 /// Owned, non-modal editor for one Performance device card: its title, its description and the replacements on
-/// it, how many lines it shows and their formats, and its graph color. Every edit applies to the page at once.
+/// it, how many lines it shows and their formats, its graph color, and whether its graph shows in the tray icon.
+/// Every edit applies to the page and the tray icon at once.
 /// </summary>
 internal sealed class PerformanceDeviceCardWindow : Window, IDisposable
 {
@@ -171,6 +172,7 @@ internal sealed class PerformanceDeviceCardWindow : Window, IDisposable
         _contentStack.Children.Add(BuildDescriptionCard(cardRadius));
         _contentStack.Children.Add(BuildLinesCard(cardRadius));
         _contentStack.Children.Add(BuildColorCard(cardRadius));
+        _contentStack.Children.Add(BuildTrayIconCard(cardRadius));
 
         SettingsButton resetButton = TrayAppDotNETSettingsUI.Button(L(nameof(AppStrings.PerfCard_ResetCard)), _palette)
             .MapTo(ControlMap.PerformanceDeviceCard.ResetCard);
@@ -413,6 +415,52 @@ internal sealed class PerformanceDeviceCardWindow : Window, IDisposable
             TrayAppDotNETSettingsUI.Horizontal(_colorSwatch, resetButton),
             _palette,
             cardRadius);
+    }
+
+    /// <summary>
+    /// Builds the tray icon card: whether the graph shows there, and under that, whether it hangs from the top edge.
+    /// </summary>
+    private Border BuildTrayIconCard(CornerRadius cardRadius)
+    {
+        PerformanceDeviceKind kind = _device.Kind;
+        bool isShown = PerformanceDeviceCardCustomization.ShowsTrayGraph(_customization, kind);
+        CheckBox fromTop = new CheckBox
+        {
+            Content = TrayAppDotNETSettingsUI.Text(L(nameof(AppStrings.PerfCard_TrayIcon_FromTop)), _palette),
+            IsChecked = _customization.TrayGraphEdge == PerformanceDeviceTrayGraphEdge.Top,
+            IsEnabled = isShown,
+            Foreground = TrayAppDotNETSettingsUI.Brush(_palette.Foreground),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = _resources.AxamlPerformanceCardWindow.SubOptionMargin
+        }.MapTo(ControlMap.PerformanceDeviceCard.TrayIcon.FromTop);
+        TrayAppDotNETToolTip.SetTip(fromTop, L(nameof(AppStrings.PerfCard_TrayIcon_FromTop_Tooltip)));
+        fromTop.IsCheckedChanged += (_, _) =>
+        {
+            _customization.TrayGraphEdge = fromTop.IsChecked == true
+                ? PerformanceDeviceTrayGraphEdge.Top
+                : PerformanceDeviceTrayGraphEdge.Bottom;
+            Publish(save: true);
+        };
+
+        SettingsToggle toggle = TrayAppDotNETSettingsUI.Toggle(
+                _palette,
+                isShown,
+                (_, shown) =>
+                {
+                    _customization.SetShowsTrayGraph(kind, shown);
+                    // Where the graph hangs only matters while it is shown
+                    fromTop.IsEnabled = shown;
+                    Publish(save: true);
+                })
+            .MapTo(ControlMap.PerformanceDeviceCard.TrayIcon.Show);
+        return TrayAppDotNETSettingsCards.MutableCard(
+            L(nameof(AppStrings.PerfCard_TrayIcon_Title)),
+            L(nameof(AppStrings.PerfCard_TrayIcon_Description)),
+            toggle,
+            _palette,
+            cardRadius,
+            out _,
+            belowDescription: fromTop);
     }
 
     private Color DefaultAccent => PerformanceDeviceAccent.Resolve(_device.Kind, customAccent: null).Primary;

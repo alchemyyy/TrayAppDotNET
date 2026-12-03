@@ -3,6 +3,25 @@ using System.Xml.Serialization;
 
 namespace TaskManagerTrayAppDotNET.Models;
 
+/// <summary>Whether a Performance device draws its graph in the tray icon.</summary>
+public enum PerformanceDeviceTrayGraph
+{
+    /// <summary>The device kind's own choice: the CPU's graph shows, every other device's doesn't.</summary>
+    Default,
+    Shown,
+    Hidden
+}
+
+/// <summary>The tray icon edge a Performance device's graph grows from.</summary>
+public enum PerformanceDeviceTrayGraphEdge
+{
+    /// <summary>Rises from the bottom edge, as the Performance graphs do.</summary>
+    Bottom,
+
+    /// <summary>Hangs upside down from the top edge, which is its zero.</summary>
+    Top
+}
+
 /// <summary>
 /// The user's changes to one Performance device card, keyed by the device's stable ID. An empty text or color means
 /// the card's default, so a default customization is never stored.
@@ -75,6 +94,14 @@ public sealed class PerformanceDeviceCardCustomization
     [XmlArrayItem("Rule")]
     public List<PerformanceTextReplacementRule> DescriptionReplacements { get; set; } = [];
 
+    /// <summary>Whether the device draws its graph in the tray icon.</summary>
+    [XmlAttribute]
+    public PerformanceDeviceTrayGraph TrayGraph { get; set; } = PerformanceDeviceTrayGraph.Default;
+
+    /// <summary>The tray icon edge the device's graph grows from.</summary>
+    [XmlAttribute]
+    public PerformanceDeviceTrayGraphEdge TrayGraphEdge { get; set; } = PerformanceDeviceTrayGraphEdge.Bottom;
+
     [XmlIgnore]
     public bool IsDefault =>
         Title.Length == 0
@@ -83,7 +110,9 @@ public sealed class PerformanceDeviceCardCustomization
         && FirstLineFormat.Length == 0
         && SecondLineFormat.Length == 0
         && AccentColor.Length == 0
-        && DescriptionReplacements.Count == 0;
+        && DescriptionReplacements.Count == 0
+        && TrayGraph == PerformanceDeviceTrayGraph.Default
+        && TrayGraphEdge == PerformanceDeviceTrayGraphEdge.Bottom;
 
     /// <summary>Returns the line format at <paramref name="lineIndex"/>, empty for the default.</summary>
     public string GetLineFormat(int lineIndex) => lineIndex == 0 ? FirstLineFormat : SecondLineFormat;
@@ -94,6 +123,17 @@ public sealed class PerformanceDeviceCardCustomization
         if (lineIndex == 0) FirstLineFormat = format;
         else SecondLineFormat = format;
     }
+
+    /// <summary>
+    /// Shows or hides the device's graph in the tray icon. The kind's own choice is stored as the default, so the card
+    /// follows any later change to it.
+    /// </summary>
+    public void SetShowsTrayGraph(PerformanceDeviceKind kind, bool isShown) =>
+        TrayGraph = isShown == ShowsTrayGraphByDefault(kind)
+            ? PerformanceDeviceTrayGraph.Default
+            : isShown
+                ? PerformanceDeviceTrayGraph.Shown
+                : PerformanceDeviceTrayGraph.Hidden;
 
     public PerformanceDeviceCardCustomization Clone() =>
         new()
@@ -111,12 +151,34 @@ public sealed class PerformanceDeviceCardCustomization
                     MatchPattern = rule.MatchPattern,
                     Replacement = rule.Replacement
                 })
-                .ToList()
+                .ToList(),
+            TrayGraph = TrayGraph,
+            TrayGraphEdge = TrayGraphEdge
         };
 
     /// <summary>Clamps an out-of-range line count to the default.</summary>
     public static int NormalizeLineCount(int lineCount) =>
         lineCount is >= 0 and <= MaximumLineCount ? lineCount : DefaultLineCount;
+
+    /// <summary>Maps an undefined tray graph choice to the default.</summary>
+    public static PerformanceDeviceTrayGraph NormalizeTrayGraph(PerformanceDeviceTrayGraph trayGraph) =>
+        Enum.IsDefined(trayGraph) ? trayGraph : PerformanceDeviceTrayGraph.Default;
+
+    /// <summary>Maps an undefined tray graph edge to the bottom.</summary>
+    public static PerformanceDeviceTrayGraphEdge NormalizeTrayGraphEdge(PerformanceDeviceTrayGraphEdge edge) =>
+        Enum.IsDefined(edge) ? edge : PerformanceDeviceTrayGraphEdge.Bottom;
+
+    /// <summary>Whether a device kind's graph shows in the tray icon until its card says otherwise: only the CPU's does.</summary>
+    public static bool ShowsTrayGraphByDefault(PerformanceDeviceKind kind) => kind == PerformanceDeviceKind.CPU;
+
+    /// <summary>Whether a device with this card, or with none, draws its graph in the tray icon.</summary>
+    public static bool ShowsTrayGraph(PerformanceDeviceCardCustomization? card, PerformanceDeviceKind kind) =>
+        card?.TrayGraph switch
+        {
+            PerformanceDeviceTrayGraph.Shown => true,
+            PerformanceDeviceTrayGraph.Hidden => false,
+            _ => ShowsTrayGraphByDefault(kind)
+        };
 }
 
 /// <summary>One regex replacement on a Performance device card's description.</summary>
@@ -158,6 +220,8 @@ internal static class PerformanceDeviceCardCustomizationCollection
 
             PerformanceDeviceCardCustomization copy = card.Clone();
             copy.LineCount = PerformanceDeviceCardCustomization.NormalizeLineCount(copy.LineCount);
+            copy.TrayGraph = PerformanceDeviceCardCustomization.NormalizeTrayGraph(copy.TrayGraph);
+            copy.TrayGraphEdge = PerformanceDeviceCardCustomization.NormalizeTrayGraphEdge(copy.TrayGraphEdge);
             copy.DescriptionReplacements.RemoveAll(static rule => rule == null);
             normalized.RemoveAll(existing => IsSameDevice(existing.DeviceID, copy.DeviceID));
             if (!copy.IsDefault) normalized.Add(copy);
