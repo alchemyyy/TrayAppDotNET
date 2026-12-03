@@ -54,7 +54,7 @@ package "NightLightProvider facade (Services/NightLightProvider.cs)" $TINT_AMBER
     Auto / Registry             -> Registry
     GammaRamp                   -> GammaRamp
        (app-owned on/off + strength in AppSettings;
-        GammaRampNightLight writes SetDeviceGammaRamp
+        GammaRampWriter writes SetDeviceGammaRamp
         to SDR displays; reads come from AppSettings)
     SettingsHandler             -> SettingsHandler
        (explicit user opt-in; no silent fallback
@@ -428,21 +428,21 @@ HW_GAMMA --> HW_PANELS
 ' ---------------------------------------------------------------------------
 ' 9. Gamma-ramp backend (app-owned; bypasses the Windows broker entirely)
 ' ---------------------------------------------------------------------------
-package "Gamma-ramp backend (Interop/NightLight/GammaRamp*.cs)" $TINT_TEAL {
-  [GammaRampNightLight.QueueStrength\nlatest-wins, drained on thread pool;\nactivation generation drops stale values] as GR_QUEUE
-  [Activate / Refresh / Deactivate\nenumerate active displays (CCD),\nskip advanced color (HDR),\nkeep written displays for restore] as GR_STATE
-  [GammaRampMath.ApplyWithBackoff\nrefused ramp -> binary search for the\nstrongest accepted strength (<= 7 probes)] as GR_WRITE
-  [Watchdog (5 s)\nreadback vs written ramp -> rewrite;\nWindows NL on -> SetEnabled(false)] as GR_WATCH
+package "Gamma-ramp backend (Interop/Gamma/GammaRamp*.cs; the writer is shared with subdark)" $TINT_TEAL {
+  [GammaRampWriter.QueueWarmth / SetSubdarkDepths\nlatest-wins, drained on thread pool;\nactivation generation drops stale values] as GR_QUEUE
+  [ActivateWarmth / Refresh / DeactivateWarmth\nenumerate active displays (CCD),\nskip advanced color (HDR),\nkeep written displays for restore] as GR_STATE
+  [GammaRampMath.ApplyWithBackoff\nrefused or ignored ramp (readback) ->\nbinary search, depth first, then the\nstrongest accepted warmth (<= 7 probes each)] as GR_WRITE
+  [Watchdog (5 s)\nreadback vs written ramp -> rewrite;\nWindows NL on while warm -> SetEnabled(false)] as GR_WATCH
 }
 
 NLP_SET     --> GR_QUEUE : GammaRamp\n(persist NightLightGammaRampStrength)
 NLP_EN      --> GR_STATE : GammaRamp\n(persist NightLightGammaRampEnabled)
 NLP_TOG     --> GR_STATE : GammaRamp
-NLP_REAPPLY --> GR_STATE : GammaRamp: Refresh\n(topology / resume / unlock)
+NLP_REAPPLY --> GR_STATE : every backend: Refresh\n(topology / resume / unlock)
 GR_QUEUE    --> GR_WRITE
 GR_STATE    --> GR_WRITE : on: tint; off: identity ramp
 GR_WATCH    --> GR_WRITE
-GR_STATE    --> REG_TOG  : turn Windows NL off while tinted
+GR_STATE    --> REG_TOG  : turn Windows NL off while warmth is on
 GR_WATCH    --> REG_TOG
 GR_WRITE    --> HW_GAMMA : SetDeviceGammaRamp per display DC
 

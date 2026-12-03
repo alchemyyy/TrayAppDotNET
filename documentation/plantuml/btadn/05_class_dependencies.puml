@@ -25,6 +25,7 @@ class MonitorBrightnessRangeProvider   <<service>>
 class ProfileManager                   <<service>>
 class EnvironmentalCurveService        <<service>>
 class NightLightProvider               <<service>>
+class SubdarkService                   <<service>>
 class GlobalHotkeyService              <<service>>
 class DisplayIdentifierService         <<service>> /' static class - see note '/
 class StartupManager                   <<service>>
@@ -67,17 +68,19 @@ class NightLightRegistry               <<interop>>
 class NightLightSettingsHandler        <<interop>>
 class NightLightCloudStore             <<interop>>
 class NightLightKelvin                 <<interop>>
-class GammaRampNightLight              <<interop>>
+class GammaRampWriter                  <<interop>>
+class GammaRangeUnlock                 <<interop>>
 class PDBSymbolResolver                <<interop>>
 
 ' ===========================================================================
 ' Process bootstrap
 ' ===========================================================================
 
-Program --> CrashHandler
+Program --> CrashHandler                 : watcher gives up ->\nrestore gamma ramps
 Program --> SingleInstanceCoordinator
 Program --> App
 Program --> InstallationService          : --install-system
+Program --> GammaRangeUnlock             : --set-gamma-range
 
 ' ===========================================================================
 ' App composition root
@@ -91,6 +94,7 @@ App --> DDCRecoveryService
 App --> MonitorBrightnessRangeProvider
 App --> ProfileManager
 App --> NightLightProvider
+App --> SubdarkService                  : Toggle hotkey /\nstartup restore
 App --> GlobalHotkeyService
 App --> TrayIconPresenter
 App --> BrightnessFlyout
@@ -130,12 +134,18 @@ EnvironmentalCurveService --> MonitorService     : EnqueueDirectBrightness
 EnvironmentalCurveService --> NightLightProvider : SetStrength
 EnvironmentalCurveService --> SunShifter         : BuildPreview
 EnvironmentalCurveService --> EnvironmentalCurveSampler
+EnvironmentalCurveService --> SubdarkService    : ApplyCurveSide /\npreview flag
+
+' Subdark: brightness below 0 as per-display gamma dimming on top of DDC/CI 0.
+SubdarkService --> MonitorService                : rows + topology
+SubdarkService --> AppSettings                   : mode / depth limit /\ncurve side / ramp marker
+SubdarkService --> GammaRampWriter               : SetSubdarkDepths /\nGetStatus
 
 ' Night-light facade fans out to whichever backend is resolved.
 NightLightProvider --> AppSettings
 NightLightProvider --> NightLightRegistry
 NightLightProvider --> NightLightSettingsHandler
-NightLightProvider --> GammaRampNightLight
+NightLightProvider --> GammaRampWriter           : warmth
 
 ' ===========================================================================
 ' Interop
@@ -175,6 +185,8 @@ SettingsWindow --> AppSettings
 SettingsWindow --> ProfileManager
 SettingsWindow --> MonitorService
 SettingsWindow --> NightLightProvider
+SettingsWindow --> SubdarkService               : switch / depth limit
+SettingsWindow --> GammaRangeUnlock             : Unlock / Restore
 SettingsWindow --> MonitorBrightnessRangeProvider
 SettingsWindow --> DisplayIdentifierService
 SettingsWindow --> StartupManager

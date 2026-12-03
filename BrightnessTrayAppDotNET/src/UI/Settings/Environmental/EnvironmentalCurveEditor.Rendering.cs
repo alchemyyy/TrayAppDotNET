@@ -25,6 +25,7 @@ public sealed partial class EnvironmentalCurveEditor
         _limitLabelHits.Clear();
 
         DrawSunOverlay(context, plot);
+        DrawSubdarkBand(context, plot);
         DrawGrid(context, plot);
         DrawAxisLabels(context, plot, bounds);
 
@@ -194,18 +195,47 @@ public sealed partial class EnvironmentalCurveEditor
         return Math.Clamp(hours / 24.0, min: 0.0, max: 1.0);
     }
 
+    private void DrawSubdarkBand(DrawingContext context, Rect plot)
+    {
+        if (!SubdarkAxisActive) return;
+
+        double top = ScreenY(0.0, plot);
+        if (plot.Bottom <= top) return;
+        Rect band = new(plot.Left, top, plot.Width, plot.Bottom - top);
+        context.FillRectangle(Brush(_palette.SubdarkBand), band);
+
+        using TextLayout text = Text(
+            L(nameof(AppStrings.Settings_Environmental_SubdarkBand_Label)),
+            TimeAxisLabelFontSize,
+            WithOpacity(_palette.SecondaryForeground, opacity: 0.7));
+        if (text.Height + 4.0 > band.Height) return;
+        text.Draw(context, new Point(band.Left + 6.0, band.Top + (band.Height - text.Height) / 2.0));
+    }
+
     private void DrawGrid(DrawingContext context, Rect plot)
     {
+        bool subdarkAxis = SubdarkAxisActive;
         for (int i = 0; i <= VerticalGridDivisions; i++)
         {
             double value = 100.0 * (VerticalGridDivisions - i) / VerticalGridDivisions;
             double y = ScreenY(value, plot);
-            bool zeroLine = _offsetMode && i == VerticalGridDivisions / 2;
+            bool zeroLine = (_offsetMode && i == VerticalGridDivisions / 2)
+                            || (subdarkAxis && i == VerticalGridDivisions);
             DrawLine(
                 context,
                 new Point(plot.Left, y),
                 new Point(plot.Right, y),
                 WithOpacity(_palette.GridLine, zeroLine ? 0.85 : 0.4),
+                thickness: 1.0);
+        }
+
+        if (subdarkAxis)
+        {
+            DrawLine(
+                context,
+                new Point(plot.Left, plot.Bottom),
+                new Point(plot.Right, plot.Bottom),
+                WithOpacity(_palette.GridLine, opacity: 0.4),
                 thickness: 1.0);
         }
 
@@ -244,18 +274,32 @@ public sealed partial class EnvironmentalCurveEditor
                 : 100 - (int)Math.Round(100.0 * i / VerticalGridDivisions);
             string text = _offsetMode && value > 0 ? $"+{value}" : value.ToString(CultureInfo.InvariantCulture);
             double y = ScreenY(100.0 * (VerticalGridDivisions - i) / VerticalGridDivisions, plot);
-            using TextLayout left = Text(
-                text,
-                TimeAxisLabelFontSize,
-                WithOpacity(_palette.SecondaryForeground, opacity: 0.7));
-            left.Draw(context, new Point(AxisGutterWidth - left.Width - 2.0, y - left.Height / 2.0));
-
-            using TextLayout right = Text(
-                text,
-                TimeAxisLabelFontSize,
-                WithOpacity(_palette.SecondaryForeground, opacity: 0.7));
-            right.Draw(context, new Point(bounds.Width - AxisGutterWidth + 2.0, y - right.Height / 2.0));
+            DrawValueAxisLabel(context, bounds, text, y);
         }
+
+        if (SubdarkAxisActive)
+        {
+            DrawValueAxisLabel(
+                context,
+                bounds,
+                ((int)Math.Round(_brightnessValueMin)).ToString(CultureInfo.InvariantCulture),
+                plot.Bottom);
+        }
+    }
+
+    private void DrawValueAxisLabel(DrawingContext context, Rect bounds, string text, double y)
+    {
+        using TextLayout left = Text(
+            text,
+            TimeAxisLabelFontSize,
+            WithOpacity(_palette.SecondaryForeground, opacity: 0.7));
+        left.Draw(context, new Point(AxisGutterWidth - left.Width - 2.0, y - left.Height / 2.0));
+
+        using TextLayout right = Text(
+            text,
+            TimeAxisLabelFontSize,
+            WithOpacity(_palette.SecondaryForeground, opacity: 0.7));
+        right.Draw(context, new Point(bounds.Width - AxisGutterWidth + 2.0, y - right.Height / 2.0));
     }
 
     private void DrawSeries(
@@ -473,18 +517,22 @@ public sealed partial class EnvironmentalCurveEditor
         if (_curveData == null || !_showBrightness) return;
         if (_activeMinBrightness is not { } minB || _activeMaxBrightness is not { } maxB) return;
 
+        // Signed live values are clamped to the floor the curve can reach
+        double floor = _brightnessValueMin;
+        minB = Math.Max(minB, floor);
+        maxB = Math.Max(maxB, floor);
         double? upperSample;
         double? lowerSample;
         if (_offsetMode)
         {
             upperSample = 50.0 + (100.0 - maxB) / 2.0;
-            lowerSample = 50.0 + (0.0 - minB) / 2.0;
+            lowerSample = 50.0 + (floor - minB) / 2.0;
         }
         else
         {
             double gap = Math.Max(val1: 0.0, maxB - minB);
             upperSample = 100.0 - gap;
-            lowerSample = gap;
+            lowerSample = floor + gap;
         }
 
         DrawDegenerationLine(context, upperSample.Value, LimitKind.Max, plot);
@@ -493,7 +541,7 @@ public sealed partial class EnvironmentalCurveEditor
 
     private void DrawDegenerationLine(DrawingContext context, double sample, LimitKind kind, Rect plot)
     {
-        if (sample is < 0.0 or > 100.0) return;
+        if (sample < AxisMin || sample > 100.0) return;
         double y = ScreenY(sample, plot);
         Color color = WithOpacity(_palette.SecondaryForeground, opacity: 0.45);
         DrawDashedLine(context, new Point(plot.Left, y), new Point(plot.Right, y), color, thickness: 1.0, dash: 1.0,
@@ -566,7 +614,7 @@ public sealed partial class EnvironmentalCurveEditor
         if (!plot.Contains(cursor)) return;
 
         double t = Math.Clamp(FromScreenX(cursor.X, plot), min: 0.0, max: 1.0);
-        double v = Math.Clamp(FromScreenY(cursor.Y, plot), min: 0.0, max: 100.0);
+        double v = Math.Clamp(FromScreenY(cursor.Y, plot), AxisMin, max: 100.0);
         string readout = $"{FormatCursorTime(t, SystemUses24HourClock())}  {FormatCursorValue(v)}";
         using TextLayout text = Text(readout, size: 12.0, _palette.Foreground, monospace: true);
         Rect pill = ReadoutRect(text, plot, cursor, avoidCursor: true, verticalSlot: 0);

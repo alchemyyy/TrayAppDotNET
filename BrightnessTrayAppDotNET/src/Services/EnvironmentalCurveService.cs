@@ -71,6 +71,7 @@ public sealed class EnvironmentalCurveService : IDisposable
     private bool _disposed;
     private long _autoEngageManualRevision = -1;
     private int? _autoEngagePreviousComparison;
+    private SubdarkAuthorityContext? _subdarkAuthorityContext;
 
     public EnvironmentalCurveService(
         ProfileManager profileManager,
@@ -260,6 +261,7 @@ public sealed class EnvironmentalCurveService : IDisposable
         StopCurveTimer();
         _curveEventEvaluationThrottler.Drop(CurveEventEvaluationKey);
         DropQueuedHardwareWrites();
+        if (AppServices.Subdark is { } subdark) subdark.CurvePreviewActive = true;
     }
 
     /// <summary>
@@ -273,6 +275,7 @@ public sealed class EnvironmentalCurveService : IDisposable
         DropQueuedHardwareWrites();
         Start();
         Evaluate();
+        if (AppServices.Subdark is { } subdark) subdark.CurvePreviewActive = false;
     }
 
     private void OnCurveTimerTick(object? sender, EventArgs e, long generation)
@@ -546,7 +549,7 @@ public sealed class EnvironmentalCurveService : IDisposable
     /// <summary>
     /// Re-engages a released master when the curve reaches the manual value after the dead window.
     /// </summary>
-    private bool TryAutoEngageBrightnessManualOverride(double curveTarget)
+    private bool TryAutoEngageBrightnessManualOverride(double curveTarget, bool allowSubdark)
     {
         if (!CanAutoEngageBrightnessManualOverride())
         {
@@ -561,7 +564,10 @@ public sealed class EnvironmentalCurveService : IDisposable
             _autoEngagePreviousComparison = null;
         }
 
-        double manualTarget = _masterMonitor.LastUserBrightness;
+        // A curve that cannot go below 0 meets a subdark manual value at 0
+        double manualTarget = allowSubdark
+            ? _masterMonitor.LastUserBrightness
+            : Math.Max(_masterMonitor.LastUserBrightness, 0.0);
         int currentComparison = CompareAutoEngageTargets(curveTarget, manualTarget);
         if (IsAutoEngageDeadWindowActive())
         {
@@ -677,6 +683,7 @@ public sealed class EnvironmentalCurveService : IDisposable
 
             double smoothness = (_appSettings?.EnvironmentalCurveSmoothness ?? 100) / 100.0;
             bool absolute = IsCurveAbsoluteMode;
+            TrackSubdarkAuthorityContext(stored, absolute);
 
             if (IsBrightnessCurveEnabled)
             {
@@ -685,6 +692,7 @@ public sealed class EnvironmentalCurveService : IDisposable
                     t,
                     smoothness,
                     absolute,
+                    stored.AllowSubdark,
                     immediateHardware: immediateHardware);
             }
             else DisengageBrightnessCurveStates();
@@ -771,7 +779,17 @@ public sealed class EnvironmentalCurveService : IDisposable
         bool absolute = IsCurveAbsoluteMode;
 
         // Honour the show-toggles by gating on the same engaged flags Evaluate uses.
-        if (IsBrightnessCurveEnabled) ApplyBrightnessCurve(curve, t, smoothness, absolute, allowWhileSuspended: true);
+        if (IsBrightnessCurveEnabled)
+        {
+            ApplyBrightnessCurve(
+                curve,
+                t,
+                smoothness,
+                absolute,
+                disabledPeriodCurve.AllowSubdark,
+                allowWhileSuspended: true);
+        }
+
         if (IsNightLightCurveEnabled) ApplyNightLightCurve(curve, t, smoothness, absolute, allowWhileSuspended: true);
 
         return true;
@@ -1045,6 +1063,54 @@ public sealed class EnvironmentalCurveService : IDisposable
     }
 
     /// <summary>
+    /// What the subdark curve authority depends on. A change that leaves the curve able to take authority forgets the
+    /// recorded side of 0, so the next evaluation sets subdark to match the curve: the curve turned on, another
+    /// profile, a switch between absolute and offset mode, or subdark allowed for the profile.
+    /// The first evaluation of a session only records the context, so a restart keeps a manual choice.
+    /// </summary>
+    private readonly record struct SubdarkAuthorityContext(
+        bool CurveEnabled,
+        int ProfileIndex,
+        bool Absolute,
+        bool AllowSubdark);
+
+    private void TrackSubdarkAuthorityContext(EnvironmentalCurve stored, bool absolute)
+    {
+        SubdarkAuthorityContext context = new(
+            IsBrightnessCurveEnabled,
+            _profileManager.SelectedIndex,
+            absolute,
+            stored.AllowSubdark);
+        SubdarkAuthorityContext? previous = _subdarkAuthorityContext;
+        _subdarkAuthorityContext = context;
+        if (previous is { } last && last != context && context is { CurveEnabled: true, AllowSubdark: true })
+            AppServices.Subdark?.ResetCurveSide();
+    }
+
+    /// <summary>
+    /// Lets the brightness curve switch subdark when its All displays value crosses 0. Only a real-time evaluation
+    /// of a curve that allows subdark, outside its disabled period, with at least one display it drives that can go
+    /// subdark, has authority; a preview never does.
+    /// </summary>
+    private void ApplySubdarkCurveAuthority(double masterTarget, bool allowSubdark, bool allowWhileSuspended)
+    {
+        if (!allowSubdark || allowWhileSuspended || _isSuspended || _isInDisabledPeriod) return;
+        if (AppServices.Subdark is not { } subdark) return;
+
+        bool drivesSubdarkCapableRow = false;
+        foreach (MonitorInfo monitor in _monitors)
+        {
+            if (monitor is not { SliderState: SliderState.CurveActive, SubdarkCapacity: > 0 }) continue;
+            drivesSubdarkCapableRow = true;
+            break;
+        }
+
+        if (!drivesSubdarkCapableRow) return;
+
+        subdark.ApplyCurveSide(Math.Round(masterTarget) < 0.0);
+    }
+
+    /// <summary>
     /// Shared skeleton for the per-tick curve application.
     /// Owns the disabled / unavailable / absolute / offset branching
     /// and the curve-sample math (raw 0..100 in absolute mode; centred-around-50 in offset mode,
@@ -1122,10 +1188,13 @@ public sealed class EnvironmentalCurveService : IDisposable
         double t,
         double smoothness,
         bool absolute,
+        bool allowSubdark,
         bool allowWhileSuspended = false,
         bool immediateHardware = false)
     {
         if (!absolute) ResetAutoEngageTracking();
+
+        double masterFloor = allowSubdark ? -SubdarkDepthLimit : 0.0;
 
         ApplyCurveCore(
             curve.Brightness,
@@ -1144,8 +1213,11 @@ public sealed class EnvironmentalCurveService : IDisposable
                 // - the relative spread between monitors is preserved.
                 // Offsets are captured at toggle-on (and on individual re-engage)
                 // and stay valid through the curve's run, since slider thumbs don't move while the curve drives.
-                double absoluteMasterTarget = Math.Clamp(sample, min: 0.0, max: 100.0);
-                if (!allowWhileSuspended) TryAutoEngageBrightnessManualOverride(absoluteMasterTarget);
+                // A curve that allows subdark reaches below 0, each row only as far as its display can go;
+                // whether that dims is up to the subdark switch, which this curve flips when it crosses 0.
+                double absoluteMasterTarget = Math.Clamp(sample, masterFloor, max: 100.0);
+                if (!allowWhileSuspended) TryAutoEngageBrightnessManualOverride(absoluteMasterTarget, allowSubdark);
+                ApplySubdarkCurveAuthority(absoluteMasterTarget, allowSubdark, allowWhileSuspended);
 
                 // Indicator + value-label sources update for any row currently driven by the curve
                 // (CurveActive or CurveSleeping). Released / disabled / failed rows have their slider
@@ -1159,8 +1231,10 @@ public sealed class EnvironmentalCurveService : IDisposable
                 {
                     if (monitor.IsCurveDriven)
                     {
-                        monitor.CurveTargetBrightness =
-                            Math.Clamp(absoluteMasterTarget + monitor.Offset, min: 0.0, max: 100.0);
+                        monitor.CurveTargetBrightness = Math.Clamp(
+                            absoluteMasterTarget + monitor.Offset,
+                            SubdarkService.CurveFloor(monitor, allowSubdark),
+                            max: 100.0);
                     }
                 }
 
@@ -1195,15 +1269,21 @@ public sealed class EnvironmentalCurveService : IDisposable
                 // recovery / hot-plug hardware-sync (which goes through SyncBrightnessFromHardware
                 // and intentionally does NOT touch LastUserBrightness) can't reroute the offset onto
                 // the wrong baseline and skew the master / per-row targets.
-                double masterTarget =
-                    Math.Clamp(_masterMonitor.LastUserBrightness + offsetPercent, min: 0.0, max: 100.0);
+                // A curve that cannot go below 0 treats a subdark slider value as 0.
+                double masterTarget = Math.Clamp(
+                    OffsetBaseline(_masterMonitor, allowSubdark) + offsetPercent,
+                    masterFloor,
+                    max: 100.0);
+                ApplySubdarkCurveAuthority(masterTarget, allowSubdark, allowWhileSuspended);
                 if (_masterMonitor.IsCurveDriven) _masterMonitor.CurveTargetBrightness = masterTarget;
                 foreach (MonitorInfo monitor in _monitors)
                 {
                     if (monitor.IsCurveDriven)
                     {
-                        monitor.CurveTargetBrightness =
-                            Math.Clamp(monitor.LastUserBrightness + offsetPercent, min: 0.0, max: 100.0);
+                        monitor.CurveTargetBrightness = Math.Clamp(
+                            OffsetBaseline(monitor, allowSubdark) + offsetPercent,
+                            SubdarkService.CurveFloor(monitor, allowSubdark),
+                            max: 100.0);
                     }
                 }
 
@@ -1214,7 +1294,7 @@ public sealed class EnvironmentalCurveService : IDisposable
                     // shove the bound slider thumb out from under the user's mouse.
                     if (monitor.IsDragging && !immediateHardware) continue;
                     int hwTarget = (int)Math.Round(
-                        Math.Clamp(monitor.LastUserBrightness + offsetPercent, min: 0.0, max: 100.0));
+                        Math.Clamp(OffsetBaseline(monitor, allowSubdark) + offsetPercent, min: 0.0, max: 100.0));
                     QueueBrightnessHardwareWrite(
                         monitor,
                         hwTarget,
@@ -1225,6 +1305,11 @@ public sealed class EnvironmentalCurveService : IDisposable
                 }
             });
     }
+
+    private int SubdarkDepthLimit => _appSettings?.SubdarkMaxDepth ?? AppSettings.SubdarkMaxDepthDefault;
+
+    private static double OffsetBaseline(MonitorInfo monitor, bool allowSubdark) =>
+        allowSubdark ? monitor.LastUserBrightness : Math.Max(monitor.LastUserBrightness, 0.0);
 
     /// <summary>
     /// Applies the night-light curve for the current tick.

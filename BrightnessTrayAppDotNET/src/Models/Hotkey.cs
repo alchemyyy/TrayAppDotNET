@@ -17,7 +17,8 @@ public enum BrightnessHotkeyAction
     PowerOffAllMonitors,
     ProfileSelect,
     MonitorOff,
-    BrightnessControl
+    BrightnessControl,
+    ToggleSubdark
 }
 
 /// <summary>

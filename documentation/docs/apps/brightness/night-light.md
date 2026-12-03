@@ -86,16 +86,17 @@ The app leaves Windows Night Light alone and tints the displays itself, by writi
 How it differs from the other two:
 
 - The app owns the on/off state and the strength. Windows doesn't know about this tint, so Windows Settings still shows Night Light as off. The app saves both and puts the tint back when it starts. Exiting the app removes the tint.
-- If the app is killed or crashes instead of exiting, nothing is left to remove the tint, so it stays on screen. It goes away when you sign out, or when you start the app again and turn Night Light off with the bulb (the app first puts your saved state back). Uninstalling the app also removes it.
+- If the app is killed or crashes instead of exiting, nothing is left to remove the tint, so it stays on screen. It goes away when you sign out, or when you start the app again and turn Night Light off with the bulb (the app first puts your saved state back). Uninstalling the app also removes it, and so does the crash watcher when the app keeps crashing and it gives up restarting it.
 - The strength scale is the same: 0 is 6500 K (no tint), 100 is 1200 K.
 - Switching to **Gamma ramp** takes over from Windows Night Light: if it was on, the tint comes back at the same strength, now drawn by the app. Switching away removes the tint and leaves Windows Night Light off, so click the bulb to turn it back on.
 - While the tint is on, the app keeps Windows Night Light off, since both would tint the same displays on top of each other. If Windows Night Light gets turned on anyway (by you, or by its schedule), the app turns it back off within about 5 seconds. With this backend, use the Night Light curve for timing instead of the Windows schedule.
 - The tint is written again after display changes, after the PC wakes up, and after you unlock it. On top of that, the app checks every 5 seconds whether something else (a game, a GPU driver) reset the gamma table, and puts the tint back if so.
+- [Subdark](index.md#subdark) uses the same gamma table, and the two combine: a dimmed display also gets the tint. Subdark alone never turns Windows Night Light off.
 
 Limits:
 
 - HDR displays aren't tinted. Windows ignores the gamma table on a display running in HDR, so the app skips those. Your SDR displays still get the tint.
-- Windows refuses gamma tables that stray too far from neutral. When a display refuses a strength, the app uses the strongest one it accepts instead, so at high strength the tint can stop getting warmer. Setting the `GdiIcmGammaRange` DWORD to `256` under `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM` lifts that limit. The app tries the full strength again the next time you turn Night Light on or a display changes.
+- Windows refuses gamma tables that stray too far from neutral. When a display refuses a strength, the app uses the strongest one it accepts instead, so at high strength the tint can stop getting warmer. When a display refuses the combination with subdark, subdark gives way first. **Settings** > **General** > **Full subdark range** sets the `GdiIcmGammaRange` DWORD to `256` under `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM`, which lifts that limit after you sign out and back in. The app tries the full strength again the next time you turn Night Light on or a display changes.
 - Other software that writes the gamma table (games, GPU control panels, other tint apps) overwrites the tint. The app puts it back within 5 seconds, so expect a short flash. Two tint apps running at once keep fighting, so close one.
 - The app replaces whatever gamma table the display had, including a calibration curve loaded by Windows color management or calibration software. Turning the tint off puts back a plain neutral table, not your calibration. Displays the app never tinted are left alone.
 

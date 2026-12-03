@@ -15,19 +15,21 @@ internal static class BrightnessSliderMath
     }
 
     /// <summary>
-    /// Clamps a brightness value to the flyout slider range.
+    /// Clamps a brightness value to the flyout slider range, which reaches down to <paramref name="floor"/>: below 0
+    /// for a row that can go subdark, 0 otherwise.
     /// </summary>
-    public static double ClampPercent(double value)
+    public static double ClampPercent(double value, double floor)
     {
         if (!double.IsFinite(value)) return MinimumPercent;
-        return Math.Clamp(value, MinimumPercent, MaximumPercent);
+        return Math.Clamp(value, Math.Min(floor, MinimumPercent), MaximumPercent);
     }
 
     /// <summary>
-    /// Converts user slider input to the canonical manual brightness value.
+    /// Converts user slider input to the canonical manual brightness value on a range down to
+    /// <paramref name="floor"/>.
     /// </summary>
-    public static double NormalizeManualPercent(double value) =>
-        ClampPercent(RoundManualPercent(value));
+    public static double NormalizeManualPercent(double value, double floor) =>
+        ClampPercent(RoundManualPercent(value), floor);
 
     /// <summary>
     /// Computes the master slider value from the current hardware-functional rows.

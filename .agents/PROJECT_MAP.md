@@ -309,7 +309,13 @@
 - Environmental/curve behavior: `BrightnessTrayAppDotNET/src/Services`, `BrightnessTrayAppDotNET/src/UI/Settings`
 - Night Light: `NightLightProvider` (backend choice; never blocks on the helper), `Interop/NightLight`
   (`NightLightHelperProcess.cs` client/server with `RetryableInitialization`, `NightLightRegistry` reads through
-  `RegistryBlobCache`, `NightLightCloudStore` known-RVA mirror, `PDBSymbolResolver`, gamma ramp)
+  `RegistryBlobCache`, `NightLightCloudStore` known-RVA mirror, `PDBSymbolResolver`)
+- Gamma ramps: `Interop/Gamma/GammaRampWriter.cs` composes the gamma Night Light tint (warmth) with subdark's
+  per-display depth; `GammaRangeUnlock.cs` is the elevated `--set-gamma-range on|off` relaunch for
+  `GdiIcmGammaRange`
+- Subdark (brightness below 0 as gamma dimming): `Services/SubdarkService.cs` (mode, per-row capacity, depth push,
+  curve side), `Services/SubdarkMath.cs`, flyout ranges in `UI/Flyout/BrightnessFlyoutWindow.Subdark.cs`, curve
+  authority in `EnvironmentalCurveService` (`ApplySubdarkCurveAuthority`)
 - Explorer's Night Light leak: `Interop/NightLight/NightLightLeakFix.cs` (state recorded at launch from the boot-time
   feature state, the UserPolicy override and a scan of `Windows.Shell.BlueLightReduction.dll`; the elevated
   `--set-night-light-leak-fix on` relaunch writes the override) and the flyout's warning in

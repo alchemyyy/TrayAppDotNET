@@ -1127,6 +1127,7 @@ public sealed class MonitorService : IDisposable
                 // Always keep arrangement data fresh - Windows rearrange affects sorting for both supported and
                 // unsupported rows.
                 existingInfo.DisplayNumber = ddc.DisplayNumber;
+                existingInfo.GdiDeviceName = GdiDeviceNameOf(ddc);
                 existingInfo.ArrangementX = ddc.X;
                 existingInfo.ArrangementY = ddc.Y;
                 existingInfo.EDIDKey = EDIDKey;
@@ -1356,6 +1357,7 @@ public sealed class MonitorService : IDisposable
                     ? over
                     : BuildDefaultName(ddc),
                 DisplayNumber = ddc.DisplayNumber,
+                GdiDeviceName = GdiDeviceNameOf(ddc),
                 ArrangementX = ddc.X,
                 ArrangementY = ddc.Y,
                 LastKnownBrightnessMax = newBrightnessMax,
@@ -1436,6 +1438,10 @@ public sealed class MonitorService : IDisposable
         !_disposed && !_draining && Volatile.Read(ref _refreshGen) == phaseGen;
 
     private static uint NormalizeBrightnessMax(uint max) => max > 0 ? max : 100;
+
+    // Rows of Windows brightness targets without an active display carry a synthetic name and no gamma ramp
+    private static string GdiDeviceNameOf(DDCMonitor ddc) =>
+        ddc.Name.StartsWith(@"\\.\", StringComparison.Ordinal) ? ddc.Name : string.Empty;
 
     private static uint ScaleBrightnessPercentToRaw(int percent, uint max) =>
         (uint)Math.Round(Math.Clamp(percent, min: 0, max: 100) / 100.0 * NormalizeBrightnessMax(max));
@@ -3732,11 +3738,12 @@ public sealed class MonitorService : IDisposable
         if (monitor.IsReadDegraded && !_settings.AllowBlindDDCWritesDuringDegradedState) return false;
         if (!_entries.TryGetValue(monitor.ID, out MonitorEntry? resolvedEntry)) return false;
 
-        // Apply the per-monitor norm curve first: the slider stays on the linear 0..100 range
+        // A negative slider value is subdark: the display stays at its lowest brightness and the gamma ramp dims the
+        // rest, so the bus sees 0. Then the per-monitor norm curve: the slider stays on the linear 0..100 range
         // and the curve reshapes which hardware brightness each slider position maps to.
         // No-op when no curve is set (xs/ys are null). Lives ahead of the floor/ceiling clamp so
         // a curve that targets values outside the cap window still respects the user's cap below.
-        int shaped = ApplyNormCurve(resolvedEntry, percent);
+        int shaped = ApplyNormCurve(resolvedEntry, Math.Max(percent, 0));
 
         // Clamp first to the absolute 0..100 envelope, then to the per-monitor override window.
         // The slider itself stays on the normalised 0-100 range; this is the single boundary where

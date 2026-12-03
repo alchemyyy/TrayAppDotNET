@@ -173,6 +173,7 @@ public sealed partial class BrightnessSettingsWindow
             FollowTheSun = display.FollowTheSun,
             BrightnessAnchor = display.BrightnessAnchor,
             UseDaylightSavings = display.UseDaylightSavings,
+            AllowSubdark = stored.AllowSubdark,
             DisabledPeriodEnabled = stored.DisabledPeriodEnabled,
             DisabledPeriodStart = start,
             DisabledPeriodEnd = end,

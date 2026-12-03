@@ -9,13 +9,14 @@ public sealed partial class EnvironmentalCurveEditor
     {
         if (!plot.Contains(pos)) return null;
         double t = Math.Clamp(FromScreenX(pos.X, plot), min: 0.0, max: 1.0);
-        double v = Math.Clamp(FromScreenY(pos.Y, plot), min: 0.0, max: 100.0);
+        double v = FromScreenY(pos.Y, plot);
         List<EnvironmentalCurvePoint>? target = PickClosestVisibleSeries(t, pos.Y, plot);
         if (target == null) return null;
 
-        if (AddPoint(target, t, v))
+        Series series = ReferenceEquals(target, _brightness) ? Series.Brightness : Series.NightLight;
+        if (AddPoint(target, t, ClampValue(v, series)))
         {
-            _selectedSeries = ReferenceEquals(target, _brightness) ? Series.Brightness : Series.NightLight;
+            _selectedSeries = series;
             _selectedPoint = FindNearestByTime(target, t);
             InvalidateVisual();
             CurveChanged?.Invoke();
@@ -47,7 +48,7 @@ public sealed partial class EnvironmentalCurveEditor
     {
         if (_dragPoint == null) return;
 
-        _dragPoint.Value = Math.Clamp(FromScreenY(pos.Y, plot), min: 0.0, max: 100.0);
+        _dragPoint.Value = ClampValue(FromScreenY(pos.Y, plot), _dragSeries);
         List<EnvironmentalCurvePoint> series = GetSeries(_dragSeries);
         SyncEdgeYIfEdge(_dragPoint, series);
         if (IsEndpoint(_dragPoint, series)) return;
@@ -174,7 +175,7 @@ public sealed partial class EnvironmentalCurveEditor
         List<EnvironmentalCurvePoint> series = GetSeries(_selectedSeries);
         if (dy != 0.0)
         {
-            _selectedPoint.Value = Math.Clamp(_selectedPoint.Value + dy, min: 0.0, max: 100.0);
+            _selectedPoint.Value = ClampValue(_selectedPoint.Value + dy, _selectedSeries);
             SyncEdgeYIfEdge(_selectedPoint, series);
         }
 
@@ -199,7 +200,7 @@ public sealed partial class EnvironmentalCurveEditor
         List<EnvironmentalCurvePoint> series = GetSeries(_selectedSeries);
         double offset = _selectedPoint.Time > 0.5 ? -KeyboardSpacebarOffset : KeyboardSpacebarOffset;
         double t = Math.Clamp(_selectedPoint.Time + offset, min: 0.0, max: 1.0);
-        if (AddPoint(series, t, _selectedPoint.Value))
+        if (AddPoint(series, t, ClampValue(_selectedPoint.Value, _selectedSeries)))
         {
             _selectedPoint = FindNearestByTime(series, t);
             InvalidateVisual();
@@ -285,7 +286,7 @@ public sealed partial class EnvironmentalCurveEditor
             first.Value = mutated.Value;
     }
 
-    private static Point PointFor(EnvironmentalCurvePoint point, Rect plot) =>
+    private Point PointFor(EnvironmentalCurvePoint point, Rect plot) =>
         new(ScreenX(point.Time, plot), ScreenY(point.Value, plot));
 
     private void CapturePointer(PointerPressedEventArgs e)

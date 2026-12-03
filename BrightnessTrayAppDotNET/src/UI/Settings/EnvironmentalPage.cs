@@ -62,6 +62,12 @@ public sealed partial class BrightnessSettingsWindow
         set => _environmentalPageState?.UseDaylightSavingsToggle = value;
     }
 
+    private SettingsToggle? _allowSubdarkToggle
+    {
+        get => _environmentalPageState?.AllowSubdarkToggle;
+        set => _environmentalPageState?.AllowSubdarkToggle = value;
+    }
+
     private SettingsToggle? _disabledPeriodToggle
     {
         get => _environmentalPageState?.DisabledPeriodToggle;
@@ -398,6 +404,7 @@ public sealed partial class BrightnessSettingsWindow
         public SettingsToggle? OffsetModeToggle;
         public SettingsToggle? FollowTheSunToggle;
         public SettingsToggle? UseDaylightSavingsToggle;
+        public SettingsToggle? AllowSubdarkToggle;
         public SettingsToggle? DisabledPeriodToggle;
         public SettingsToggle? DisabledPeriodFollowTheSunToggle;
         public SettingsToggle? ShowCursorReadoutToggle;
@@ -441,6 +448,7 @@ public sealed partial class BrightnessSettingsWindow
             OffsetModeToggle = null;
             FollowTheSunToggle = null;
             UseDaylightSavingsToggle = null;
+            AllowSubdarkToggle = null;
             DisabledPeriodToggle = null;
             DisabledPeriodFollowTheSunToggle = null;
             ShowCursorReadoutToggle = null;

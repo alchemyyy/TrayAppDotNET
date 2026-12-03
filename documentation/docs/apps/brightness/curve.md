@@ -16,7 +16,7 @@ A dimmed curve button means that curve is off. Both on/off states survive an app
 
 The curves keep running while the flyout is closed. Every few seconds (see [Tick Interval](#tick-interval)) the app samples the curve for the current time and sends the result to your displays and Night Light. Values that didn't change since the last tick aren't sent again, so an idle curve costs basically nothing.
 
-The Night Light curve only sets the strength. It doesn't turn Night Light on for you; see [Night Light](night-light.md) for how the two interact.
+The Night Light curve only sets the strength. It doesn't turn Night Light on for you; see [Night Light](night-light.md) for how the two interact. The brightness curve is different when its profile allows subdark: it does turn subdark on and off, see [Allow Subdark](#allow-subdark).
 
 ### How the Curve Moves Your Displays
 
@@ -119,7 +119,7 @@ Most of it is per profile. The **Profile** dropdown picks which profile's curve 
 
 ### Curve Editor
 
-The horizontal axis is the day, midnight to midnight. The vertical axis is brightness or Night Light strength, 0 to 100 (or -100 to +100 in offset mode). The brightness curve and the Night Light curve share the chart; the legend under it shows which color is which, and a dashed vertical line marks the current time.
+The horizontal axis is the day, midnight to midnight. The vertical axis is brightness or Night Light strength, 0 to 100 (or -100 to +100 in offset mode). With [Allow subdark](#allow-subdark) on, the axis reaches below 0 for the brightness curve, down to the subdark depth limit, and that part of the chart is shaded and labeled **Subdark**. The brightness curve and the Night Light curve share the chart; the legend under it shows which color is which, and a dashed vertical line marks the current time.
 
 Mouse:
 
@@ -178,6 +178,18 @@ With **Offset mode** on, the curves become adjustments on top of your own slider
 The absolute curves and the offset curves are stored separately, so switching back and forth doesn't lose either set. Offset mode is global, not per profile.
 
 The disengage timer and auto re-engage only work in absolute mode.
+
+### Allow Subdark
+
+**Allow subdark** lets the brightness curve go below 0 into [subdark](index.md#subdark), down to **Settings** > **General** > **Subdark depth limit**, so a night can end darker than your displays' lowest brightness. Each display follows only as far as it can: one in HDR, or one whose driver refuses gamma ramps, stops at 0.
+
+It also hands the curve the subdark switch. When the curve's **All displays** value crosses below 0, subdark turns on; when it comes back to 0 or above, subdark turns off. Only the crossing counts: turn subdark off yourself while the curve is below 0 and it stays off until the curve comes back up and goes down again. A crossing that happened while the app was closed still counts at the next start. In offset mode the crossing is the master slider value plus the offset.
+
+The curve has that say only while the brightness curve is on, outside a disabled period, and while it drives at least one display that can go subdark. Turning the curve on, switching profiles, switching offset mode, or turning **Allow subdark** on makes the curve set subdark to match its side of 0 right away. Previews never touch the switch, but they do show the dimming while they play.
+
+With **Allow subdark** off, nodes below 0 keep their place but count as 0, so turning it back on brings the night shape back. Auto re-engage then treats a manual value below 0 as 0.
+
+Per profile.
 
 ### Disabled Period
 
@@ -239,6 +251,7 @@ Lower reacts faster on steep parts of the curve; higher means less background wo
 | **Environmental tick interval** | **Settings** > **General** | Global | 5000 ms |
 | Disengage timer minutes | Flyout, per row | Per row | 60 (1 to 1440) |
 | **Offset mode** | **Settings** > **Environmental** | Global | Off |
+| **Allow subdark** | **Settings** > **Environmental** | Per profile | Off |
 | **Follow the sun** | **Settings** > **Environmental** | Per profile | On |
 | **Use daylight savings** | **Settings** > **Environmental** | Per profile | On |
 | **Disabled period** | **Settings** > **Environmental** | Per profile | Off, 6:00 to 18:00 |

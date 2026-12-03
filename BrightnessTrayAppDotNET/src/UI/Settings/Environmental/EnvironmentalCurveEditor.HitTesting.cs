@@ -14,7 +14,7 @@ public sealed partial class EnvironmentalCurveEditor
         return false;
     }
 
-    private static bool TryHitThumbInSeries(
+    private bool TryHitThumbInSeries(
         Point pos,
         Rect plot,
         Series series,

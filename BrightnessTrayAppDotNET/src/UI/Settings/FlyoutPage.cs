@@ -125,6 +125,17 @@ public sealed partial class BrightnessSettingsWindow
             ],
             node: ControlMap.Settings.FlyoutPage.ShowEnvironmentalCurvesButton));
         stack.Children.Add(BoolCard(
+            L(nameof(AppStrings.Settings_Flyout_ShowSubdarkButton_Title)),
+            L(nameof(AppStrings.Settings_Flyout_ShowSubdarkButton_Description)),
+            _settings.ShowSubdarkButton,
+            v => _settings.ShowSubdarkButton = v,
+            p,
+            searchKeywords:
+            [
+                L(nameof(AppStrings.Settings_Flyout_ShowSubdarkButton_SearchKeywords))
+            ],
+            node: ControlMap.Settings.FlyoutPage.ShowSubdarkButton));
+        stack.Children.Add(BoolCard(
             L(nameof(AppStrings.Settings_Flyout_ShowNightLightKelvinLabel_Title)),
             L(nameof(AppStrings.Settings_Flyout_ShowNightLightKelvinLabel_Description)),
             _settings.ShowNightLightKelvinLabel,

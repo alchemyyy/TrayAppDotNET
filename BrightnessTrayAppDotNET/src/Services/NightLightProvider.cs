@@ -1,4 +1,5 @@
 using Avalonia.Threading;
+using BrightnessTrayAppDotNET.Interop.Gamma;
 using BrightnessTrayAppDotNET.Interop.NightLight;
 
 namespace BrightnessTrayAppDotNET.Services;
@@ -101,7 +102,8 @@ internal static class NightLightProvider
         if (settings != null) settings.Changed -= OnSettingsChanged;
 
         ReleaseGammaRamp();
-        GammaRampNightLight.Shutdown();
+        // App exit: the shared writer takes subdark ramps off screen too
+        GammaRampWriter.Shutdown();
         CancelBackendResendTimers();
         NightLightRegistry.Shutdown();
         NightLightSettingsHandler.Shutdown();
@@ -356,18 +358,14 @@ internal static class NightLightProvider
     /// Used by display-topology hooks (which also cover resume and session unlock): after a relink/replug the GPU
     /// may have reset gamma, or the broker broadcast may have only reached some monitors -
     /// re-issuing the latest known strength forces a fresh CloudStore notification chain.
-    /// The gamma-ramp backend re-enumerates displays and rewrites every SDR display's ramp.
-    /// No-op if no backend is active or night light isn't currently on.
+    /// The shared gamma-ramp writer (gamma-ramp backend and subdark) re-enumerates displays and rewrites its ramps
+    /// whatever the backend or Night Light state; it is cheap while no ramp is on.
+    /// Otherwise a no-op if no backend is active or night light isn't currently on.
     /// </summary>
     public static void Reapply()
     {
-        if (!IsSupported() || !IsEnabled()) return;
-
-        if (_gammaRampOwnsState)
-        {
-            GammaRampNightLight.Refresh();
-            return;
-        }
+        GammaRampWriter.Refresh();
+        if (_gammaRampOwnsState || !IsSupported() || !IsEnabled()) return;
 
         SetStrength(GetStrength());
     }
@@ -417,7 +415,7 @@ internal static class NightLightProvider
 
             _gammaRampOwnsState = true;
             if (settings.NightLightGammaRampEnabled)
-                GammaRampNightLight.Activate(settings.NightLightGammaRampStrength);
+                GammaRampWriter.ActivateWarmth(settings.NightLightGammaRampStrength);
             TADNLog.Log(
                 $"NightLightProvider: gamma-ramp backend owns Night Light (on={settings.NightLightGammaRampEnabled}, "
                 + $"strength={settings.NightLightGammaRampStrength})");
@@ -425,7 +423,7 @@ internal static class NightLightProvider
         else
         {
             _gammaRampOwnsState = false;
-            GammaRampNightLight.Deactivate();
+            GammaRampWriter.DeactivateWarmth();
             settings.NightLightGammaRampEnabled = false;
             TADNLog.Log("NightLightProvider: gamma-ramp backend released Night Light");
         }
@@ -448,7 +446,7 @@ internal static class NightLightProvider
         if (!_gammaRampOwnsState) return;
 
         _gammaRampOwnsState = false;
-        GammaRampNightLight.Deactivate();
+        GammaRampWriter.DeactivateWarmth();
     }
 
     private static void SetGammaRampStrength(AppSettings settings, int percent, bool persistAsLastUserValue)
@@ -457,7 +455,7 @@ internal static class NightLightProvider
         if (!settings.NightLightGammaRampEnabled) return;
 
         percent = Math.Clamp(percent, min: 0, max: 100);
-        GammaRampNightLight.QueueStrength(percent);
+        GammaRampWriter.QueueWarmth(percent);
         if (settings.NightLightGammaRampStrength != percent)
         {
             settings.NightLightGammaRampStrength = percent;
@@ -481,7 +479,7 @@ internal static class NightLightProvider
 
         if (!enabled)
         {
-            GammaRampNightLight.Deactivate();
+            GammaRampWriter.DeactivateWarmth();
             settings.NightLightGammaRampEnabled = false;
             ScheduleStateSave();
             return CompleteEnabledStateChange(ok: true, enabled: false, Backend.GammaRamp);
@@ -492,7 +490,7 @@ internal static class NightLightProvider
             settings.NightLightGammaRampStrength = strengthToApply.Value;
 
         settings.NightLightGammaRampEnabled = true;
-        GammaRampNightLight.Activate(settings.NightLightGammaRampStrength);
+        GammaRampWriter.ActivateWarmth(settings.NightLightGammaRampStrength);
         SaveStateNow();
 
         if (strengthToApply.HasValue && persistEnableStrengthAsLastUserValue)

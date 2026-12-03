@@ -158,6 +158,13 @@ public class EnvironmentalCurve
     [XmlAttribute]
     public bool UseDaylightSavings { get; set; } = true;
 
+    // Lets the brightness curve go below 0 into subdark (gamma dimming on top of DDC/CI 0), down to the subdark
+    // depth limit, and gives the curve authority to turn subdark on when its All displays value crosses below 0 and
+    // off when it comes back to 0 or above. Off: points stored below 0 stay in the list but evaluate as 0, so turning
+    // it back on restores the night shape. Per-profile; applies to the absolute and the offset brightness curve.
+    [XmlAttribute]
+    public bool AllowSubdark { get; set; }
+
     // Disabled period: a window inside the 24h cycle where the curve does not apply.
     // Off by default; the pins (Start / End) live above the graph at 25% / 75%
     // so the first enable lands on a familiar daytime-ish span without an empty config feel.

@@ -155,6 +155,10 @@
                 <Leaf ID="EnvironmentalCurves" Kind="Toggle" Event="Callback"
                       Source="BrightnessFlyoutWindow.BuildFooter"
                       Description="Turns both curves on or off; only with ShowEnvironmentalCurvesButton" />
+                <Leaf ID="Subdark" Kind="Toggle" Event="Callback"
+                      Source="BrightnessFlyoutWindow.BuildFooter"
+                      Description="Turns subdark on or off, which lets the sliders go below 0; only with
+                                   ShowSubdarkButton" />
                 <Leaf ID="PowerOffAllDisplays" Kind="Button" Event="Callback"
                       Source="BrightnessFlyoutWindow.BuildFooter"
                       Description="Only with ShowFlyoutFooterPowerButton and a power-capable display" />
@@ -198,6 +202,19 @@
             <Leaf ID="EnvironmentalTick" Kind="Number" Event="Callback"
                   Source="BrightnessSettingsWindow.BuildGeneralPage"
                   Description="Environmental curve evaluation interval in milliseconds" />
+            <Scope ID="Subdark" Source="BrightnessSettingsWindow.AddSubdarkSettings">
+                <Leaf ID="Enabled" Kind="Toggle" Event="Callback"
+                      Source="BrightnessSettingsWindow.AddSubdarkSettings"
+                      Description="Same state as Flyout.Footer.Actions.Subdark and the ToggleSubdark hotkey" />
+                <Leaf ID="MaxDepth" Kind="Number" Event="Callback"
+                      Source="BrightnessSettingsWindow.AddSubdarkSettings" />
+                <Leaf ID="UnlockGammaRange" Kind="Button" Event="Click"
+                      Source="BrightnessSettingsWindow.AddSubdarkSettings"
+                      Description="Elevated relaunch that sets GdiIcmGammaRange; hidden while it is set" />
+                <Leaf ID="RestoreGammaRange" Kind="Button" Event="Click"
+                      Source="BrightnessSettingsWindow.AddSubdarkSettings"
+                      Description="Elevated relaunch that deletes GdiIcmGammaRange; only while it is set" />
+            </Scope>
             <Scope ID="ProfileSlot" IsRepeated="True" Source="BrightnessSettingsWindow.BuildProfileSlotRow"
                    Description="One row per profile in the Profiles card">
                 <Leaf ID="Name" Kind="Text" Event="LostFocus"
@@ -229,6 +246,8 @@
             <Leaf ID="ShowIndividualSliders" Kind="Toggle" Event="Callback"
                   Source="BrightnessSettingsWindow.BuildFlyoutPage" />
             <Leaf ID="ShowEnvironmentalCurvesButton" Kind="Toggle" Event="Callback"
+                  Source="BrightnessSettingsWindow.BuildFlyoutPage" />
+            <Leaf ID="ShowSubdarkButton" Kind="Toggle" Event="Callback"
                   Source="BrightnessSettingsWindow.BuildFlyoutPage" />
             <Leaf ID="ShowNightLightKelvinLabel" Kind="Toggle" Event="Callback"
                   Source="BrightnessSettingsWindow.BuildFlyoutPage" />
@@ -415,6 +434,9 @@
                       Source="BrightnessSettingsWindow.BuildEnvironmentalModeRows" />
                 <Leaf ID="UseDaylightSavings" Kind="Toggle" Event="Callback"
                       Source="BrightnessSettingsWindow.BuildEnvironmentalModeRows" />
+                <Leaf ID="AllowSubdark" Kind="Toggle" Event="Callback"
+                      Source="BrightnessSettingsWindow.BuildEnvironmentalModeRows"
+                      Description="Per profile; lets the brightness curve go below 0 and switch subdark at 0" />
             </Scope>
             <Scope ID="DisabledPeriod" Source="BrightnessSettingsWindow.BuildEnvironmentalDisabledPeriodRows">
                 <Leaf ID="Enabled" Kind="Toggle" Event="Callback"
@@ -476,6 +498,10 @@
                    Source="BrightnessSettingsWindow.BuildThemePage" />
             <Leaf ID="SliderIndicator" Kind="Select" Event="SelectionChanged"
                   Source="BrightnessSettingsWindow.BuildThemePage" />
+            <Scope ID="SubdarkTrackColor" Template="VariantColorCard"
+                   Source="BrightnessSettingsWindow.BuildThemePage" />
+            <Scope ID="SubdarkProgressColor" Template="VariantColorCard"
+                   Source="BrightnessSettingsWindow.BuildThemePage" />
             <Scope ID="FooterBackgroundColor" Template="VariantColorCard"
                    Source="BrightnessSettingsWindow.BuildThemePage" />
             <Leaf ID="TrayIconStyle" Kind="Select" Event="Callback"
@@ -503,6 +529,7 @@
             <Scope ID="NightBackdropColor" Template="VariantColorCard"
                    Source="BrightnessSettingsWindow.BuildThemePage" />
             <Scope ID="GridLineColor" Template="VariantColorCard" Source="BrightnessSettingsWindow.BuildThemePage" />
+            <Scope ID="SubdarkBandColor" Template="VariantColorCard" Source="BrightnessSettingsWindow.BuildThemePage" />
         </Scope>
         <Scope ID="AboutPage" Template="AboutPage" Source="BrightnessSettingsWindow.BuildAboutPage" />
     </Surface>
@@ -587,6 +614,7 @@
               Description="Steps every display down by 2" />
         <Leaf ID="NormalizeBrightnesses" Kind="Command" Event="Hotkey" Source="BrightnessAvaloniaApp.HandleHotkey"
               Description="Sets participating displays to the master value" />
+        <Leaf ID="ToggleSubdark" Kind="Command" Event="Hotkey" Source="BrightnessAvaloniaApp.HandleHotkey" />
         <Leaf ID="ToggleNightLight" Kind="Command" Event="Hotkey" Source="BrightnessAvaloniaApp.HandleHotkey" />
         <Leaf ID="IncrementNightLight" Kind="Command" Event="Hotkey" Source="BrightnessAvaloniaApp.HandleHotkey"
               Description="Steps night light strength up by 2" />

@@ -63,6 +63,15 @@ public sealed class AppTheme : CommonAppTheme
     public ThemeColor EnvironmentalGridLine { get; set; } =
         ThemeDefaults.EnvironmentalGridLine;
 
+    public ThemeColor EnvironmentalSubdarkBand { get; set; } =
+        ThemeDefaults.EnvironmentalSubdarkBand;
+
+    public ThemeColor SubdarkSliderTrack { get; set; } =
+        ThemeDefaults.SubdarkSliderTrack;
+
+    public ThemeColor SubdarkSliderProgress { get; set; } =
+        ThemeDefaults.SubdarkSliderProgress;
+
     public ThemeColor CurveDisabledBandOverlay { get; set; } =
         ThemeDefaults.CurveDisabledBandOverlay;
 
@@ -145,6 +154,15 @@ public sealed class AppTheme : CommonAppTheme
         if (settings?.EnvironmentalGridLineColor.Resolve(isLightTheme) is { } color) return color;
         return EnvironmentalGridLine.For(isLightTheme);
     }
+
+    public Color ResolveEnvironmentalSubdarkBand(AppSettings? settings, bool isLightTheme) =>
+        settings?.EnvironmentalSubdarkBandColor.Resolve(isLightTheme) ?? EnvironmentalSubdarkBand.For(isLightTheme);
+
+    public Color ResolveSubdarkSliderTrack(AppSettings? settings, bool isLightTheme) =>
+        settings?.SubdarkSliderTrackColor.Resolve(isLightTheme) ?? SubdarkSliderTrack.For(isLightTheme);
+
+    public Color ResolveSubdarkSliderProgress(AppSettings? settings, bool isLightTheme) =>
+        settings?.SubdarkSliderProgressColor.Resolve(isLightTheme) ?? SubdarkSliderProgress.For(isLightTheme);
 
     public Color ResolveEnvironmentalMapHudBackdrop(AppSettings? settings, bool isLightTheme)
     {

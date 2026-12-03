@@ -1,4 +1,5 @@
 using BrightnessTrayAppDotNET.DDCCI;
+using BrightnessTrayAppDotNET.Interop.Gamma;
 using BrightnessTrayAppDotNET.Interop.NightLight;
 
 namespace BrightnessTrayAppDotNET;
@@ -20,6 +21,12 @@ internal static class Program
             return NightLightLeakFix.RunElevatedConfigure(args);
         }
 
+        if (GammaRangeUnlock.IsElevatedConfigureLaunch(args))
+        {
+            TADNLog.InitializeForElevatedProcess(forwarder: null);
+            return GammaRangeUnlock.RunElevatedConfigure(args);
+        }
+
         if (NightLightHelperServer.TryRun(args, out int nightLightHelperExitCode))
             return nightLightHelperExitCode;
 
@@ -30,6 +37,13 @@ internal static class Program
             args,
             ApplicationName,
             Constants.AppGUID,
-            static () => AppServices.Install.CreateProgramOptions(BrightnessAvaloniaRunner.Run));
+            static () => AppServices.Install.CreateProgramOptions(BrightnessAvaloniaRunner.Run),
+            watcherGaveUp: RestoreGammaRampsAfterRepeatedCrashes);
+    }
+
+    // The app crashed too often for the watcher to restart it, so nothing is left to take a dimming ramp off screen
+    private static void RestoreGammaRampsAfterRepeatedCrashes()
+    {
+        if (AppSettings.IsPersistedGammaRampWriteOn()) GammaRampWriter.RestoreIdentityOnActiveDisplays();
     }
 }

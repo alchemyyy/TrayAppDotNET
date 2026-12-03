@@ -135,7 +135,8 @@ public static class SunShifter
         NightLightOffsetMax = source.NightLightOffsetMax,
         FollowTheSun = source.FollowTheSun,
         BrightnessAnchor = source.BrightnessAnchor,
-        UseDaylightSavings = source.UseDaylightSavings
+        UseDaylightSavings = source.UseDaylightSavings,
+        AllowSubdark = source.AllowSubdark
     };
 
     private static List<EnvironmentalCurvePoint> ClonePointList(List<EnvironmentalCurvePoint> source)

@@ -112,6 +112,21 @@ public sealed partial class BrightnessSettingsWindow
                 ApplyEnvironmentalPreviewState(_environmentalSunOverlayDate);
                 NotifyRuntimeCurveChanged();
             }, ControlMap.Settings.EnvironmentalPage.Mode.UseDaylightSavings);
+        _allowSubdarkToggle = AddToggleRow(panel, p,
+            L(nameof(AppStrings.Settings_Environmental_AllowSubdark_Title)), value: false, (_, enabled) =>
+            {
+                if (_suppressEnvironmentalEvents) return;
+                EnvironmentalCurve? curve = SelectedEnvironmentalCurve();
+                if (curve == null) return;
+                curve.AllowSubdark = enabled;
+                _profileManager?.Save();
+                ApplyEnvironmentalBrightnessValueMin();
+                ApplyEnvironmentalPreviewState(_environmentalSunOverlayDate);
+                // The curve takes the below-0 authority from the manual side at its next evaluation
+                if (enabled && _profileManager != null && _environmentalProfileIndex == _profileManager.SelectedIndex)
+                    AppServices.Subdark?.ResetCurveSide();
+                NotifyRuntimeCurveChanged();
+            }, ControlMap.Settings.EnvironmentalPage.Mode.AllowSubdark);
 
         return panel;
     }

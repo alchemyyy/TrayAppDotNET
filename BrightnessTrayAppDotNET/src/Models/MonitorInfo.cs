@@ -40,6 +40,22 @@ public enum SliderState
     CurveReleased
 }
 
+/// <summary>Whether subdark can dim a display through its gamma ramp, and why not.</summary>
+public enum SubdarkAvailability
+{
+    /// <summary>The display takes gamma ramps, or has not refused one yet.</summary>
+    Available,
+
+    /// <summary>The row has no Windows display output whose gamma ramp could be set.</summary>
+    NoDisplayOutput,
+
+    /// <summary>HDR or automatic color management is on, where Windows ignores gamma ramps.</summary>
+    AdvancedColor,
+
+    /// <summary>The driver refused every subdark ramp.</summary>
+    RefusesRamps
+}
+
 /// <summary>
 /// The power-off command a row's pending power-off intent came from (see
 /// <see cref="MonitorInfo.SuppressDDCRecoveryForPowerIntent"/>).
@@ -216,7 +232,58 @@ public class MonitorInfo : INotifyPropertyChanged
     public uint LastKnownBrightnessMax { get; set; } = 100;
 
     /// <summary>
-    /// Current brightness level (0-100).
+    /// GDI device name (<c>\\.\DISPLAYn</c>) of the Windows display output that shows this monitor, which addresses
+    /// its gamma ramp for subdark. Empty when the row has no display output. Refreshed with the other arrangement data
+    /// on every topology refresh, because Windows renumbers outputs after display events.
+    /// </summary>
+    public string GdiDeviceName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// How far below 0 this display can go in subdark: the subdark depth limit when the display takes gamma ramps, 0
+    /// otherwise. Independent of whether subdark is on. Maintained by <see cref="Services.SubdarkService"/>.
+    /// </summary>
+    public int SubdarkCapacity
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>Why <see cref="SubdarkCapacity"/> is 0, or <see cref="Models.SubdarkAvailability.Available"/>.</summary>
+    public SubdarkAvailability SubdarkAvailability
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// Deepest subdark depth Windows accepted on this display when it refused a deeper ramp, or 0 while no refusal
+    /// has been seen. Below <see cref="SubdarkCapacity"/> it marks where the slider stops dimming further.
+    /// </summary>
+    public int SubdarkAcceptedDepth
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// Current brightness level, signed. 0..100 is the display's own brightness; a value below 0, down to minus
+    /// <see cref="SubdarkCapacity"/>, is subdark: DDC/CI stays at 0 and the gamma ramp dims the picture by the
+    /// absolute value in percent. Negative values persist while subdark is off and only dim while it is on.
     /// Always stores the raw double so the TwoWay binding stays in sync with Slider.Value
     /// (otherwise the UI binding would pull the stale source value back onto the slider thumb each tick,
     /// producing visible snapping).
@@ -224,9 +291,9 @@ public class MonitorInfo : INotifyPropertyChanged
     /// so downstream work (dirty-check, tray icon, dependent sync) only runs on meaningful changes.
     /// Per-monitor min/max overrides
     /// (<see cref="Models.MonitorOverrideEntry.MinBrightness"/> / <see cref="Models.MonitorOverrideEntry.MaxBrightness"/>)
-    /// are not enforced here - the slider value stays on the normalised 0-100 range.
+    /// are not enforced here - the slider value stays on the normalised range.
     /// Bounds clamping is applied at the bus boundary inside
-    /// <see cref="Services.MonitorService.EnqueueDirectBrightness"/>
+    /// <see cref="Services.MonitorService.EnqueueDirectBrightness"/>, which also writes 0 for any subdark value,
     /// so hardware never receives an out-of-range value
     /// without the slider, profile, or curve pipelines having to know about the cap.
     /// </summary>
@@ -273,7 +340,7 @@ public class MonitorInfo : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Unclamped brightness the master slider would have driven this monitor to, before the [0,100] clamp.
+    /// Unclamped brightness the master slider would have driven this monitor to, before the clamp to the row's range.
     /// Normally mirrors <see cref="Brightness"/>;
     /// diverges only while <c>ApplyMasterToEnabledMonitors</c> is propagating a master drag
     /// that pushed the monitor past an edge.
@@ -360,7 +427,15 @@ public class MonitorInfo : INotifyPropertyChanged
     /// Called by MonitorService when a recovered or freshly-promoted monitor's bus value is
     /// authoritative for the slider thumb but does not represent a fresh user choice.
     /// </summary>
-    public void SyncBrightnessFromHardware(double value) => SyncBrightnessWithoutIntent(value);
+    /// <remarks>
+    /// DDC/CI reads 0 for every subdark depth, so a hardware 0 leaves a subdark value in place: the gamma ramp, not
+    /// the panel, holds the part below 0.
+    /// </remarks>
+    public void SyncBrightnessFromHardware(double value)
+    {
+        if (_brightness < 0.0 && Math.Round(value) <= 0.0) return;
+        SyncBrightnessWithoutIntent(value);
+    }
 
     /// <summary>
     /// Master-row counterpart to <see cref="SyncBrightnessFromHardware"/>: shows the value recomputed from the
@@ -391,7 +466,7 @@ public class MonitorInfo : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Brightness rounded to the nearest integer (0-100).
+    /// Brightness rounded to the nearest integer; negative in subdark.
     /// </summary>
     public int RoundedBrightness => (int)Math.Round(_brightness);
 
@@ -416,7 +491,7 @@ public class MonitorInfo : INotifyPropertyChanged
             : (int)Math.Round(_brightness);
 
     /// <summary>
-    /// Best available 0-100 intent for a blind recovery SET. A Failed row no longer exposes its curve target through
+    /// Best available intent for a blind recovery SET. A Failed row no longer exposes its curve target through
     /// <see cref="EffectiveRoundedBrightness"/>, so preserve the pre-failure CurveActive ownership decision here.
     /// Sleeping, released, disabled, and manual rows intentionally use the slider value.
     /// </summary>
@@ -719,7 +794,7 @@ public class MonitorInfo : INotifyPropertyChanged
 
     /// <summary>
     /// Brightness offset captured relative to the master at drag-start.
-    /// During a master drag, <c>Brightness = master.Brightness + Offset</c> (clamped to 0-100).
+    /// During a master drag, <c>Brightness = master.Brightness + Offset</c> (clamped to the row's range).
     /// Kept through clamps so the user's intended per-monitor relationship survives the edge.
     ///
     /// WRITE INVARIANT: this field records the user's per-monitor spread. Only the following code paths
@@ -856,8 +931,8 @@ public class MonitorInfo : INotifyPropertyChanged
 
 
     /// <summary>
-    /// Most recent curve target the runtime evaluator computed for this row, on the slider's 0-100 range
-    /// (already mapped through any night-light invert).
+    /// Most recent curve target the runtime evaluator computed for this row, on the slider's signed range
+    /// (already mapped through any night-light invert; below 0 only for a curve that allows subdark).
     /// Drives the position of the small curve indicator glyph drawn on the slider track
     /// when the "Show curve indicators on sliders" setting is on.
     /// Independent of <see cref="Brightness"/> so the indicator can sit at the curve's target value
@@ -894,7 +969,7 @@ public class MonitorInfo : INotifyPropertyChanged
     public bool HasCurveTargetBrightness => _hasCurveTargetBrightness;
 
     public void SeedCurveTargetBrightnessFromSlider() =>
-        CurveTargetBrightness = Math.Clamp(_brightness, min: 0.0, max: 100.0);
+        CurveTargetBrightness = Math.Clamp(_brightness, min: -100.0, max: 100.0);
 
     public void ClearCurveTargetBrightness()
     {

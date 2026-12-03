@@ -49,6 +49,8 @@ public sealed partial class BrightnessSettingsWindow
             if (_profileManager != null)
                 _profileManager.ProfilesListChanged += OnEnvironmentalProfilesListChanged;
 
+            _settings.Changed += OnEnvironmentalSettingsChanged;
+
             if (_brightnessRangeProvider != null)
             {
                 _brightnessRangeProvider.LiveBrightnessRangeChanged += OnLiveBrightnessRangeChanged;
@@ -91,6 +93,8 @@ public sealed partial class BrightnessSettingsWindow
         {
             if (_profileManager != null)
                 _profileManager.ProfilesListChanged -= OnEnvironmentalProfilesListChanged;
+
+            _settings.Changed -= OnEnvironmentalSettingsChanged;
 
             if (_brightnessRangeProvider != null)
                 _brightnessRangeProvider.LiveBrightnessRangeChanged -= OnLiveBrightnessRangeChanged;
@@ -160,6 +164,24 @@ public sealed partial class BrightnessSettingsWindow
         });
     }
 
+    // The subdark depth limit lives in the settings, so any settings change may move the brightness floor
+    private void OnEnvironmentalSettingsChanged()
+    {
+        long pageGeneration = _environmentalPageGeneration;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsCurrentEnvironmentalPage(pageGeneration)) return;
+            ApplyEnvironmentalBrightnessValueMin();
+        });
+    }
+
+    private void ApplyEnvironmentalBrightnessValueMin()
+    {
+        if (_environmentalCurveEditor == null) return;
+        _environmentalCurveEditor.BrightnessValueMin =
+            SelectedEnvironmentalCurve()?.AllowSubdark == true ? -_settings.SubdarkMaxDepth : 0.0;
+    }
+
     private void PopulateEnvironmentalProfileCombo()
     {
         if (_environmentalProfileCombo == null) return;
@@ -213,6 +235,7 @@ public sealed partial class BrightnessSettingsWindow
         {
             _followTheSunToggle!.IsChecked = curve.FollowTheSun;
             _useDaylightSavingsToggle!.IsChecked = curve.UseDaylightSavings;
+            _allowSubdarkToggle!.IsChecked = curve.AllowSubdark;
             _disabledPeriodToggle!.IsChecked = curve.DisabledPeriodEnabled;
             _disabledPeriodFollowTheSunToggle!.IsChecked = curve.DisabledPeriodFollowTheSun;
             ApplyEnvironmentalDisabledPeriodFieldVisibility(curve.DisabledPeriodEnabled);
@@ -223,6 +246,7 @@ public sealed partial class BrightnessSettingsWindow
         }
 
         _environmentalCurveEditor.SetUseDaylightSavings(curve.UseDaylightSavings);
+        ApplyEnvironmentalBrightnessValueMin();
         ApplyEnvironmentalPreviewState(_environmentalSunOverlayDate);
     }
 

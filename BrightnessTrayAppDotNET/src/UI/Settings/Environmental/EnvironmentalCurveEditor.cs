@@ -24,7 +24,8 @@ public readonly record struct EnvironmentalCurveEditorPalette(
     Color NightBackdrop,
     Color DisabledBand,
     Color PreviewTint,
-    Color Accent)
+    Color Accent,
+    Color SubdarkBand)
 {
     public static EnvironmentalCurveEditorPalette Default { get; } =
         FromAppTheme(AppTheme.Default, isLight: false);
@@ -39,7 +40,8 @@ public readonly record struct EnvironmentalCurveEditorPalette(
             theme.EnvironmentalNightBackdrop.For(isLight),
             theme.EnvironmentalGridLine.For(isLight),
             theme.CurveDisabledBandOverlay.For(isLight),
-            theme.EnvironmentalPreviewTint.For(isLight));
+            theme.EnvironmentalPreviewTint.For(isLight),
+            theme.EnvironmentalSubdarkBand.For(isLight));
 
     public static EnvironmentalCurveEditorPalette FromSettingsPalette(
         SettingsPalette palette,
@@ -50,7 +52,8 @@ public readonly record struct EnvironmentalCurveEditorPalette(
         Color nightBackdrop,
         Color gridLine,
         Color disabledBand,
-        Color previewTint)
+        Color previewTint,
+        Color subdarkBand)
     {
         return new EnvironmentalCurveEditorPalette(
             palette.Background,
@@ -66,7 +69,8 @@ public readonly record struct EnvironmentalCurveEditorPalette(
             nightBackdrop,
             disabledBand,
             previewTint,
-            palette.Accent);
+            palette.Accent,
+            subdarkBand);
     }
 }
 
@@ -152,6 +156,7 @@ public sealed partial class EnvironmentalCurveEditor : Control, IDisposable
     private DateTime? _sunOverlayDate;
     private double? _activeMinBrightness;
     private double? _activeMaxBrightness;
+    private double _brightnessValueMin;
     private bool _disabledPeriodEnabled;
     private double _disabledPeriodStart = 0.25;
     private double _disabledPeriodEnd = 0.75;
@@ -187,6 +192,22 @@ public sealed partial class EnvironmentalCurveEditor : Control, IDisposable
         GotFocus += OnEditorGotFocus;
         LostFocus += OnEditorLostFocus;
         MapKeyboardCommands();
+    }
+
+    /// <summary>
+    /// Lowest absolute brightness value (0, or minus the subdark depth limit). Below 0 the absolute-mode value axis
+    /// extends down to it while the brightness curve is shown.
+    /// </summary>
+    public double BrightnessValueMin
+    {
+        get => _brightnessValueMin;
+        set
+        {
+            double clamped = Math.Min(0.0, value);
+            if (_brightnessValueMin == clamped) return;
+            _brightnessValueMin = clamped;
+            InvalidateVisual();
+        }
     }
 
     public event Action? CurveChanged;

@@ -19,6 +19,7 @@ internal abstract class GlyphCatalog : CommonGlyphCatalog
     public static Glyph FILLED_SQUARE => Glyphs.FilledSquare;
 
     public static Glyph LIGHTBULB => Glyphs.Lightbulb;
+    public static Glyph SUBDARK => Glyphs.Subdark;
 
     public static Glyph STOPWATCH => Glyphs.Stopwatch;
     public static Glyph LOCK => Glyphs.Lock;

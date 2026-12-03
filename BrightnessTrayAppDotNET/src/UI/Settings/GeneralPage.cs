@@ -2,6 +2,8 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using BrightnessTrayAppDotNET.Interop.Gamma;
+using TrayAppDotNETCommon.Services.Install;
 using TrayAppDotNETCommon.UI.ControlMapping;
 using TrayAppDotNETCommon.UI.Controls;
 using TrayAppDotNETCommon.UI.Settings;
@@ -12,6 +14,7 @@ public sealed partial class BrightnessSettingsWindow
 {
     private const double AutoEngageEnvironmentalCurveDelayBoxWidth = 96;
     private const double AutoEngageEnvironmentalCurveControlSpacing = 8;
+    private const double GammaRangeStatusSpacing = 8;
 
     private readonly List<StackPanel> _profileSlotPanelGenerations = [];
     private readonly List<List<ProfileSlotEntry>> _profileSlotEntryGenerations = [];
@@ -133,6 +136,8 @@ public sealed partial class BrightnessSettingsWindow
             ],
             node: ControlMap.Settings.GeneralPage.EnvironmentalTick));
 
+        AddSubdarkSettings(stack, p);
+
         stack.Children.Add(
             TrayAppDotNETSettingsUI.SubsectionHeader(L(nameof(AppStrings.Settings_General_Profiles_Header)), p));
         StackPanel profileSlotPanel = new();
@@ -208,6 +213,124 @@ public sealed partial class BrightnessSettingsWindow
             [
                 L(nameof(AppStrings.Settings_General_AutoEngageEnvironmentalCurve_SearchKeywords))
             ]);
+    }
+
+    /// <summary>
+    /// The subdark switch, its depth limit and the Windows gamma range card. The switch follows the flyout button, the
+    /// hotkey and a subdark curve while the page is open.
+    /// </summary>
+    private void AddSubdarkSettings(StackPanel stack, SettingsPalette p)
+    {
+        stack.Children.Add(
+            TrayAppDotNETSettingsUI.SubsectionHeader(L(nameof(AppStrings.Settings_General_Subdark_Header)), p));
+
+        SettingsToggle enabled = TrayAppDotNETSettingsUI.Toggle(
+            p,
+            _settings.SubdarkEnabled,
+            (_, on) =>
+            {
+                if (AppServices.Subdark is { } subdark)
+                {
+                    subdark.SetEnabled(on, source: "settings");
+                    return;
+                }
+
+                _settings.SubdarkEnabled = on;
+                Save();
+            }).MapTo(ControlMap.Settings.GeneralPage.Subdark.Enabled);
+        if (AppServices.Subdark is { } service)
+        {
+            Action follow = () => enabled.IsChecked = service.IsEnabled;
+            service.StateChanged += follow;
+            AddPageCleanup(() => service.StateChanged -= follow);
+        }
+
+        stack.Children.Add(Card(
+            L(nameof(AppStrings.Settings_General_Subdark_Title)),
+            L(nameof(AppStrings.Settings_General_Subdark_Description)),
+            enabled,
+            p,
+            [
+                L(nameof(AppStrings.Settings_General_Subdark_SearchKeywords))
+            ]));
+        stack.Children.Add(IntCard(
+            L(nameof(AppStrings.Settings_General_SubdarkMaxDepth_Title)),
+            L(nameof(AppStrings.Settings_General_SubdarkMaxDepth_Description)),
+            _settings.SubdarkMaxDepth,
+            min: AppSettings.SubdarkMaxDepthMin,
+            max: AppSettings.SubdarkMaxDepthMax,
+            v => _settings.SubdarkMaxDepth = v,
+            p,
+            L(nameof(CommonStrings.Common_PercentSuffix)),
+            [
+                L(nameof(AppStrings.Settings_General_SubdarkMaxDepth_SearchKeywords))
+            ],
+            node: ControlMap.Settings.GeneralPage.Subdark.MaxDepth));
+        stack.Children.Add(BuildGammaRangeCard(p));
+    }
+
+    // Set once this run changed the registry value: Windows applies it only to a new sign-in session
+    private static bool _gammaRangeChangedThisRun;
+
+    private Border BuildGammaRangeCard(SettingsPalette p)
+    {
+        GammaRangeState state = GammaRangeUnlock.ReadState();
+        TextBlock status = TrayAppDotNETSettingsUI.DescriptionText(GammaRangeStatus(state), p);
+        status.VerticalAlignment = VerticalAlignment.Center;
+        status.Margin = new Thickness(left: 0, top: 0, GammaRangeStatusSpacing, bottom: 0);
+        SettingsButton unlock = Button(L(nameof(AppStrings.Settings_General_SubdarkGammaRange_Unlock)), p)
+            .MapTo(ControlMap.Settings.GeneralPage.Subdark.UnlockGammaRange);
+        SettingsButton restore = Button(L(nameof(AppStrings.Settings_General_SubdarkGammaRange_Restore)), p)
+            .MapTo(ControlMap.Settings.GeneralPage.Subdark.RestoreGammaRange);
+        ShowGammaRangeButtons(state);
+        unlock.Click += async (_, _) => await ChangeGammaRangeAsync(unlockRange: true);
+        restore.Click += async (_, _) => await ChangeGammaRangeAsync(unlockRange: false);
+
+        return Card(
+            L(nameof(AppStrings.Settings_General_SubdarkGammaRange_Title)),
+            L(nameof(AppStrings.Settings_General_SubdarkGammaRange_Description)),
+            TrayAppDotNETSettingsUI.Horizontal(status, unlock, restore),
+            p,
+            [
+                L(nameof(AppStrings.Settings_General_SubdarkGammaRange_SearchKeywords))
+            ]);
+
+        void ShowGammaRangeButtons(GammaRangeState current)
+        {
+            unlock.IsVisible = current == GammaRangeState.Limited;
+            restore.IsVisible = current == GammaRangeState.Unlocked;
+        }
+
+        async Task ChangeGammaRangeAsync(bool unlockRange)
+        {
+            unlock.IsEnabled = false;
+            restore.IsEnabled = false;
+            try
+            {
+                TrayAppDotNETElevatedSettingChangeResult result = await GammaRangeUnlock.SetAsync(unlockRange);
+                GammaRangeState current = GammaRangeUnlock.ReadState();
+                if (result is TrayAppDotNETElevatedSettingChangeResult.Enabled
+                    or TrayAppDotNETElevatedSettingChangeResult.Disabled)
+                    _gammaRangeChangedThisRun = true;
+                status.Text = result == TrayAppDotNETElevatedSettingChangeResult.Failed
+                    ? L(nameof(AppStrings.Settings_General_SubdarkGammaRange_StatusFailed))
+                    : GammaRangeStatus(current);
+                ShowGammaRangeButtons(current);
+            }
+            finally
+            {
+                unlock.IsEnabled = true;
+                restore.IsEnabled = true;
+            }
+        }
+    }
+
+    private static string GammaRangeStatus(GammaRangeState state)
+    {
+        if (_gammaRangeChangedThisRun) return L(nameof(AppStrings.Settings_General_SubdarkGammaRange_StatusSignOut));
+        return state == GammaRangeState.Unlocked
+            ? L(nameof(AppStrings.Settings_General_SubdarkGammaRange_StatusUnlocked))
+            : L(nameof(AppStrings.Settings_General_SubdarkGammaRange_StatusDefault));
     }
 
     private void RebuildProfileSlots()

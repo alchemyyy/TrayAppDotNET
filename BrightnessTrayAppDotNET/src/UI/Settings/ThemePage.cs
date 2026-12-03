@@ -55,6 +55,32 @@ public sealed partial class BrightnessSettingsWindow
                 L(nameof(AppStrings.Settings_Theme_SliderIndicator_SearchKeywords))
             ]));
         stack.Children.Add(VariantColorCard(
+            L(nameof(AppStrings.Settings_Theme_SubdarkTrackColor_Title)),
+            L(nameof(AppStrings.Settings_Theme_SubdarkTrackColor_Description)),
+            L(nameof(AppStrings.Settings_Theme_SubdarkTrackColor_LightTooltip)),
+            L(nameof(AppStrings.Settings_Theme_SubdarkTrackColor_DarkTooltip)),
+            _settings.SubdarkSliderTrackColor,
+            theme.SubdarkSliderTrack.Light,
+            theme.SubdarkSliderTrack.Dark,
+            p,
+            [
+                L(nameof(AppStrings.Settings_Theme_SubdarkTrackColor_SearchKeywords))
+            ],
+            node: ControlMap.Settings.ThemePage.SubdarkTrackColor.ID));
+        stack.Children.Add(VariantColorCard(
+            L(nameof(AppStrings.Settings_Theme_SubdarkProgressColor_Title)),
+            L(nameof(AppStrings.Settings_Theme_SubdarkProgressColor_Description)),
+            L(nameof(AppStrings.Settings_Theme_SubdarkProgressColor_LightTooltip)),
+            L(nameof(AppStrings.Settings_Theme_SubdarkProgressColor_DarkTooltip)),
+            _settings.SubdarkSliderProgressColor,
+            theme.SubdarkSliderProgress.Light,
+            theme.SubdarkSliderProgress.Dark,
+            p,
+            [
+                L(nameof(AppStrings.Settings_Theme_SubdarkProgressColor_SearchKeywords))
+            ],
+            node: ControlMap.Settings.ThemePage.SubdarkProgressColor.ID));
+        stack.Children.Add(VariantColorCard(
             L(nameof(AppStrings.Settings_Theme_FooterBackgroundColor_Title)),
             L(nameof(AppStrings.Settings_Theme_FooterBackgroundColor_Description)),
             L(nameof(AppStrings.Settings_Theme_FooterBackgroundColor_LightTooltip)),
@@ -235,6 +261,19 @@ public sealed partial class BrightnessSettingsWindow
                 L(nameof(AppStrings.Settings_Theme_GridLineColor_SearchKeywords))
             ],
             node: ControlMap.Settings.ThemePage.GridLineColor.ID));
+        stack.Children.Add(VariantColorCard(
+            L(nameof(AppStrings.Settings_Theme_SubdarkBandColor_Title)),
+            L(nameof(AppStrings.Settings_Theme_SubdarkBandColor_Description)),
+            L(nameof(AppStrings.Settings_Theme_SubdarkBandColor_LightTooltip)),
+            L(nameof(AppStrings.Settings_Theme_SubdarkBandColor_DarkTooltip)),
+            _settings.EnvironmentalSubdarkBandColor,
+            theme.EnvironmentalSubdarkBand.Light,
+            theme.EnvironmentalSubdarkBand.Dark,
+            p,
+            [
+                L(nameof(AppStrings.Settings_Theme_SubdarkBandColor_SearchKeywords))
+            ],
+            node: ControlMap.Settings.ThemePage.SubdarkBandColor.ID));
 
         return stack;
     }

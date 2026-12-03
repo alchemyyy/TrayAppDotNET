@@ -7,12 +7,17 @@ using TrayAppDotNETCommon.Visuals;
 namespace BrightnessTrayAppDotNET.Visuals;
 
 /// <summary>
-/// Brightness's eclipse tray glyph: a sun whose disc is eclipsed in proportion to the tracked brightness. In the
-/// static style the input is fixed, so brightness changes never render.
+/// Brightness's eclipse tray glyph: a sun whose disc is eclipsed in proportion to the tracked brightness. Below 0,
+/// in subdark, it becomes a moon without rays whose lit part shrinks with the depth. In the static style the input
+/// is fixed, so brightness changes never render.
 /// </summary>
 internal sealed class BrightnessTrayIcon(AppTheme? theme) : ITrayIconRenderer<BrightnessTrayIconRenderInput>
 {
     private const int StaticStyleBrightness = 50;
+
+    // The icon fonts draw the sun's round body 1/2 em across and FILLED_CIRCLE_SMALL 3/8 em, so the moon draws the
+    // disc 4/3 as large to match the sun it replaces
+    private const double MoonFontScale = 4.0 / 3.0;
 
     private static readonly string[] IconFontFamilies =
     [
@@ -27,10 +32,11 @@ internal sealed class BrightnessTrayIcon(AppTheme? theme) : ITrayIconRenderer<Br
     public bool IsLightTheme { get; set; }
     public TrayAppDotNETTrayIconStyle IconStyle { get; set; } = TrayAppDotNETTrayIconStyle.Dynamic;
 
+    /// <summary>Tracked brightness; negative is subdark depth.</summary>
     public int BrightnessPercent
     {
         get;
-        set => field = Math.Clamp(value, min: 0, max: 100);
+        set => field = Math.Clamp(value, min: -100, max: 100);
     } = 50;
 
     public Color? CustomColor { get; set; }
@@ -78,7 +84,13 @@ internal sealed class BrightnessTrayIcon(AppTheme? theme) : ITrayIconRenderer<Br
     private static void Draw(SKCanvas canvas, int size, SKTypeface typeface, BrightnessTrayIconRenderInput input)
     {
         SKColor color = TrayIconRasterizer.ToSKColor(input.ForegroundColor);
-        int brightnessPercent = Math.Clamp(input.VisualBrightness, min: 0, max: 100);
+        if (input.VisualBrightness < 0)
+        {
+            DrawMoon(canvas, size, typeface, color, depthPercent: -input.VisualBrightness);
+            return;
+        }
+
+        int brightnessPercent = Math.Min(input.VisualBrightness, 100);
 
         double t = brightnessPercent / 100.0;
         double x = 2 * t - 1;
@@ -122,6 +134,60 @@ internal sealed class BrightnessTrayIcon(AppTheme? theme) : ITrayIconRenderer<Br
             if (isClipped) canvas.Restore();
             eclipseClip?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// The subdark moon: a disc the size of the sun's body, without rays, shadowed from the upper left by an equal
+    /// disc so the lit part covers 1 - depth / 100 of it.
+    /// </summary>
+    private static void DrawMoon(SKCanvas canvas, int size, SKTypeface typeface, SKColor color, int depthPercent)
+    {
+        double litFraction = 1.0 - Math.Clamp(depthPercent, min: 0, max: 100) / 100.0;
+        double offset = MoonShadowOffsetPercent(litFraction);
+        double moonFontSize = size * MoonFontScale;
+        SKPath? shadow = GetEclipsePath(typeface, moonFontSize, size, -offset, -offset);
+        canvas.Save();
+        try
+        {
+            if (shadow != null) canvas.ClipPath(shadow, SKClipOperation.Difference, antialias: true);
+            DrawGlyph(canvas, typeface, GlyphCatalog.FILLED_CIRCLE_SMALL, moonFontSize, size, color);
+        }
+        finally
+        {
+            canvas.Restore();
+            shadow?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Diagonal shadow offset, in percent of the disc's diameter on each axis, at which a disc minus its overlap with
+    /// an equal disc shifted by that offset keeps <paramref name="litFraction"/> of its area.
+    /// </summary>
+    internal static double MoonShadowOffsetPercent(double litFraction)
+    {
+        double target = Math.Clamp(litFraction, min: 0.0, max: 1.0);
+        double low = 0.0;
+        double high = 1.0;
+        // Bisection on the center distance in diameters; the lit share grows monotonically with it
+        for (int i = 0; i < 40; i++)
+        {
+            double mid = (low + high) / 2.0;
+            if (MoonLitFraction(mid) < target) low = mid;
+            else high = mid;
+        }
+
+        return (low + high) / 2.0 / Math.Sqrt(2.0) * 100.0;
+    }
+
+    /// <summary>
+    /// Share of a disc left after removing its overlap with an equal disc whose center lies
+    /// <paramref name="distanceInDiameters"/> diameters away.
+    /// </summary>
+    internal static double MoonLitFraction(double distanceInDiameters)
+    {
+        double u = Math.Clamp(distanceInDiameters, min: 0.0, max: 1.0);
+        double overlap = 2.0 / Math.PI * (Math.Acos(u) - u * Math.Sqrt(1.0 - u * u));
+        return 1.0 - overlap;
     }
 
     private static void DrawMirroredGlyph(

@@ -15,14 +15,16 @@ package "Live backends" $TINT_AMBER {
   [Backend.SettingsHandler\nNightLightSettingsHandler] as B_SH
   [Backend.Registry\nNightLightRegistry] as B_REG
   [Backend.None\n(unsupported)] as B_NONE
-  [Backend.GammaRamp\nGammaRampNightLight\n(app-owned state in AppSettings)] as B_GAMMA
+  [Backend.GammaRamp\nGammaRampWriter warmth\n(app-owned state in AppSettings)] as B_GAMMA
 }
 
-package "Gamma-ramp write path (SDR displays only)" $TINT_GREEN {
-  [GammaRampMath\nkelvin -> blackbody white point\n-> 3x256 ramp (0 = identity)] as GMATH
-  [SetDeviceGammaRamp per display DC\n(bounded back-off on refusal)] as GSET
+package "Gamma-ramp write path (SDR displays only; shared with subdark)" $TINT_GREEN {
+  [GammaRampMath\nkelvin -> blackbody white point\nx (1 - subdark depth / 100)\n-> 3x256 ramp (0, 0 = identity)] as GMATH
+  [SetDeviceGammaRamp per display DC\n+ readback check\n(bounded back-off on refusal:\ndepth first, then warmth)] as GSET
   [Watchdog (5 s)\nGetDeviceGammaRamp readback\n-> rewrite if reset] as GWATCH
 }
+
+[SubdarkService\nper-display depth\n(brightness below 0)] as SUBDARK
 
 package "SettingsHandler write path (kelvin only)" $TINT_PURPLE {
   [NightLightCloudStore\n(RVA-resolved, MTA-init)] as CS
@@ -64,7 +66,8 @@ end note
 B_GAMMA --> GMATH : SetStrength (latest-wins queue)\n/ SetEnabled / Reapply
 GMATH --> GSET : skip HDR (advanced color);\nrefused ramp -> strongest accepted\n(GdiIcmGammaRange limit)
 GWATCH --> GSET : ramp reset by other software
-B_GAMMA --> B_REG : keeps Windows NL off while tinted\n(SetEnabled(false), once per on-edge)
+SUBDARK --> GMATH : SetSubdarkDepths\n(latest-wins queue)
+B_GAMMA --> B_REG : keeps Windows NL off while tinted\n(SetEnabled(false), once per on-edge;\nsubdark alone leaves it alone)
 B_GAMMA --> GSET : off / backend switch / exit / uninstall:\nidentity ramp on displays it wrote
 
 B_SH  --> CS : SetStrength(percent)\nSaveSettingsKelvinAsync

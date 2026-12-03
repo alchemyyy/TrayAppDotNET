@@ -1,5 +1,5 @@
 using Avalonia.Threading;
-using BrightnessTrayAppDotNET.Interop.NightLight;
+using BrightnessTrayAppDotNET.Interop.Gamma;
 using BrightnessTrayAppDotNET.UI.Flyout;
 using BrightnessTrayAppDotNET.Utils;
 using TrayAppDotNETCommon.Services;
@@ -20,17 +20,17 @@ internal static class AppServices
         BuildNumber = BuildInfo.BuildNumber,
         PostToUIThread = static action => Dispatcher.UIThread.Post(action),
         // A gamma ramp outlives its process. A running instance restores it on its own exit; this restores it when
-        // that instance had to be killed or the tint was left behind by an earlier crash.
+        // that instance had to be killed or a tint or subdark ramp was left behind by an earlier crash.
         UninstallHook = new TrayAppDotNETUninstallHook
         {
             BeforePrepare = static (_, _) =>
             {
-                _restoreGammaRampAfterUninstall = AppSettings.IsPersistedGammaRampTintOn();
+                _restoreGammaRampAfterUninstall = AppSettings.IsPersistedGammaRampWriteOn();
                 return null;
             },
             AfterPrepare = static _ =>
             {
-                if (_restoreGammaRampAfterUninstall) GammaRampNightLight.RestoreIdentityOnActiveDisplays();
+                if (_restoreGammaRampAfterUninstall) GammaRampWriter.RestoreIdentityOnActiveDisplays();
             }
         }
     });
@@ -46,6 +46,7 @@ internal static class AppServices
 
     public static BrightnessFlyoutWindow? BrightnessFlyout { get; set; }
     public static MonitorService? MonitorService { get; set; }
+    public static SubdarkService? Subdark { get; set; }
     public static DisplayEventManager? DisplayEventManager { get; set; }
     public static MonitorBrightnessRangeProvider? MonitorBrightnessRangeProvider { get; set; }
     public static GlobalHotkeyService<BrightnessHotkeyAction, BrightnessHotkeyBinding>? HotkeyService { get; set; }

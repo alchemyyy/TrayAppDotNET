@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using BrightnessTrayAppDotNET.Interop.DDCCI;
 
-namespace BrightnessTrayAppDotNET.Interop.NightLight;
+namespace BrightnessTrayAppDotNET.Interop.Gamma;
 
 /// <summary>One active GDI display source, e.g. <c>\\.\DISPLAY1</c>.</summary>
 /// <param name="DeviceName">GDI device name passed to <c>CreateDC</c>.</param>
@@ -10,7 +10,7 @@ namespace BrightnessTrayAppDotNET.Interop.NightLight;
 internal readonly record struct GammaRampDisplay(string DeviceName, bool IsAdvancedColor);
 
 /// <summary>
-/// GDI gamma-ramp and CCD advanced-color calls used by <see cref="GammaRampNightLight"/>.
+/// GDI gamma-ramp and CCD advanced-color calls used by <see cref="GammaRampWriter"/>.
 /// </summary>
 internal static class GammaRampNative
 {

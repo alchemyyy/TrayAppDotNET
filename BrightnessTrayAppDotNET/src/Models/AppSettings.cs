@@ -85,6 +85,18 @@ public enum NightLightFallbackMode
 }
 
 /// <summary>
+/// Which side of 0 the brightness curve was on the last time it had authority over subdark (see
+/// <see cref="AppSettings.SubdarkCurveSide"/>). <c>Unknown</c> makes the next evaluation set subdark to match the
+/// curve instead of waiting for a crossing.
+/// </summary>
+public enum SubdarkCurveSide
+{
+    Unknown,
+    Above,
+    Below
+}
+
+/// <summary>
 /// Determines which attribute of a physical monitor is used as its <c>Id</c> throughout the app
 /// - i.e. how profiles, name overrides, and manual order entries are keyed.
 /// Trading off stability against human-friendliness:
@@ -480,6 +492,40 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, BrightnessHotkeyActi
         set => field = Math.Clamp(value, min: 0, max: 100);
     } = 50;
 
+    public const int SubdarkMaxDepthMin = 10;
+    public const int SubdarkMaxDepthMax = 95;
+    public const int SubdarkMaxDepthDefault = 75;
+
+    /// <summary>
+    /// Subdark: brightness values below 0 dim the picture through the display's gamma ramp after DDC/CI is already at
+    /// 0. Runtime state, flipped by the flyout button, the hotkey, the settings switch and a subdark curve; saved with
+    /// <see cref="TrayAppDotNETCommon.Models.AppSettingsCommon.Save()"/>, which raises no <c>Changed</c>.
+    /// </summary>
+    public bool SubdarkEnabled { get; set; }
+
+    /// <summary>How far below 0 the brightness sliders and curves reach, in percent of the picture signal.</summary>
+    public int SubdarkMaxDepth
+    {
+        get;
+        set => field = Math.Clamp(value, SubdarkMaxDepthMin, SubdarkMaxDepthMax);
+    } = SubdarkMaxDepthDefault;
+
+    public bool ShowSubdarkButton { get; set; } = true;
+
+    /// <summary>
+    /// Side of 0 the brightness curve was on the last time it had authority over subdark. A crossing is a change from
+    /// this side, so a restart on the same side keeps the user's own choice and a crossing that happened while the app
+    /// was closed still applies.
+    /// </summary>
+    public SubdarkCurveSide SubdarkCurveSide { get; set; }
+
+    /// <summary>
+    /// Set when this app wrote a subdark gamma ramp and cleared after a clean shutdown restored the displays. A killed
+    /// or crashed instance leaves it set, so the next start, the uninstaller and the crash watcher put the displays
+    /// back to normal.
+    /// </summary>
+    public bool SubdarkRampsApplied { get; set; }
+
     /// <summary>
     /// HTTP timeout (seconds) used by <see cref="BrightnessTrayAppDotNET.Interop.NightLight.PDBSymbolResolver"/>
     /// when fetching SettingsHandlers_Display.dll's PDB from the Microsoft public symbol server.
@@ -523,6 +569,8 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, BrightnessHotkeyActi
     public NullableThemeColor TrayIconBrightColor { get; set; } = new();
     public NullableThemeColor TrayIconDimColor { get; set; } = new();
     public NullableThemeColor FooterBackgroundColor { get; set; } = new();
+    public NullableThemeColor SubdarkSliderTrackColor { get; set; } = new();
+    public NullableThemeColor SubdarkSliderProgressColor { get; set; } = new();
 
     // Environmental curve colors: curve strokes, current-time marker, twilight / night backdrop bands, grid line color.
     // Backdrops carry a separate Alpha because the system color picker is RGB-only.
@@ -532,6 +580,7 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, BrightnessHotkeyActi
     public NullableThemeColor EnvironmentalTwilightBackdropColor { get; set; } = new();
     public NullableThemeColor EnvironmentalNightBackdropColor { get; set; } = new();
     public NullableThemeColor EnvironmentalGridLineColor { get; set; } = new();
+    public NullableThemeColor EnvironmentalSubdarkBandColor { get; set; } = new();
 
     // Environmental automation - global geo location (curves are per-profile, on BrightnessProfile).
     // Default seed is a representative Pacific-Northwest pin; users override via the map picker
@@ -634,12 +683,15 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, BrightnessHotkeyActi
         yield return TrayIconBrightColor;
         yield return TrayIconDimColor;
         yield return FooterBackgroundColor;
+        yield return SubdarkSliderTrackColor;
+        yield return SubdarkSliderProgressColor;
         yield return EnvironmentalBrightnessCurveColor;
         yield return EnvironmentalNightLightCurveColor;
         yield return EnvironmentalCurrentTimeColor;
         yield return EnvironmentalTwilightBackdropColor;
         yield return EnvironmentalNightBackdropColor;
         yield return EnvironmentalGridLineColor;
+        yield return EnvironmentalSubdarkBandColor;
     }
 
     private const string SettingsFileName = "settings.xml";
@@ -659,16 +711,17 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, BrightnessHotkeyActi
         Program.AppLocalAppDataDirectory;
 
     /// <summary>
-    /// True when the saved settings say the gamma-ramp Night Light tint is on, so a killed instance may have left
-    /// it on screen. Read-only: unlike <see cref="LoadOrDefault()"/>, a missing or unreadable file is never created,
-    /// backed up or replaced, which matters on the uninstall path.
+    /// True when the saved settings say a gamma ramp may still be on screen: the gamma-ramp Night Light tint was on,
+    /// or subdark wrote a ramp that no clean shutdown removed. Read-only: unlike <see cref="LoadOrDefault()"/>, a
+    /// missing or unreadable file is never created, backed up or replaced, which matters on the uninstall path.
     /// </summary>
-    public static bool IsPersistedGammaRampTintOn()
+    public static bool IsPersistedGammaRampWriteOn()
     {
         AppSettings settings = ReadOrDefault<AppSettings>(Path.Combine(GetDefaultDirectory(), SettingsFileName));
-        return Interop.NightLight.GammaRampNightLight.ShouldRestoreAfterForcedStop(
+        return Interop.Gamma.GammaRampWriter.ShouldRestoreAfterForcedStop(
             settings.NightLightFallbackMode,
-            settings.NightLightGammaRampEnabled);
+            settings.NightLightGammaRampEnabled,
+            settings.SubdarkRampsApplied);
     }
 
     public static AppSettings LoadOrDefault() => LoadOrDefault(GetDefaultPath());

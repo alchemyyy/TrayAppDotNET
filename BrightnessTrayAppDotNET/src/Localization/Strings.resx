@@ -1252,4 +1252,136 @@
   <data name="Settings_Flyout_MouseWheelCoarseStep_SearchKeywords" xml:space="preserve">
     <value>scroll large increment ctrl page up down hotkey</value>
   </data>
+  <data name="Flyout_Subdark" xml:space="preserve">
+    <value>Subdark</value>
+  </data>
+  <data name="Flyout_Subdark_Unavailable_NoDisplayOutput" xml:space="preserve">
+    <value>Subdark needs a Windows display output, and this display has none.</value>
+  </data>
+  <data name="Flyout_Subdark_Unavailable_AdvancedColor" xml:space="preserve">
+    <value>No subdark on this display: HDR or automatic color management is on, and Windows ignores gamma ramps there.</value>
+  </data>
+  <data name="Flyout_Subdark_Unavailable_RefusesRamps" xml:space="preserve">
+    <value>No subdark on this display: its driver refused the gamma ramp.</value>
+  </data>
+  <data name="Flyout_Subdark_Limited_Format" xml:space="preserve">
+    <value>Windows limits subdark on this display to {0}%, so the slider dims no further past the mark. Full subdark range in Settings › General lifts the limit.</value>
+  </data>
+  <data name="Tray_Tooltip_Subdark_Format" xml:space="preserve">
+    <value>Subdark: {0}%</value>
+  </data>
+  <data name="Settings_General_Subdark_Header" xml:space="preserve">
+    <value>Subdark</value>
+  </data>
+  <data name="Settings_General_Subdark_Title" xml:space="preserve">
+    <value>Subdark</value>
+  </data>
+  <data name="Settings_General_Subdark_Description" xml:space="preserve">
+    <value>Lets brightness go below 0. Once a display is at its lowest brightness, its gamma ramp dims the picture further. Same switch as the moon button in the flyout footer.</value>
+  </data>
+  <data name="Settings_General_Subdark_SearchKeywords" xml:space="preserve">
+    <value>subdark dim dimmer darker below zero minimum lowest gamma moon night dark</value>
+  </data>
+  <data name="Settings_General_SubdarkMaxDepth_Title" xml:space="preserve">
+    <value>Subdark depth limit</value>
+  </data>
+  <data name="Settings_General_SubdarkMaxDepth_Description" xml:space="preserve">
+    <value>How far below 0 the sliders and the brightness curve reach. At 75% the picture keeps 25% of its signal level.</value>
+  </data>
+  <data name="Settings_General_SubdarkMaxDepth_SearchKeywords" xml:space="preserve">
+    <value>subdark depth limit maximum floor range dim</value>
+  </data>
+  <data name="Settings_General_SubdarkGammaRange_Title" xml:space="preserve">
+    <value>Full subdark range</value>
+  </data>
+  <data name="Settings_General_SubdarkGammaRange_Description" xml:space="preserve">
+    <value>Windows refuses gamma ramps that dim the picture by more than about half unless its GdiIcmGammaRange registry value is 256. Unlocking sets that value for every user of this PC after an administrator prompt, and takes effect after you sign out and back in. Uninstalling leaves it set.</value>
+  </data>
+  <data name="Settings_General_SubdarkGammaRange_SearchKeywords" xml:space="preserve">
+    <value>subdark gamma range unlock limit GdiIcmGammaRange registry administrator</value>
+  </data>
+  <data name="Settings_General_SubdarkGammaRange_StatusDefault" xml:space="preserve">
+    <value>Windows limit in place.</value>
+  </data>
+  <data name="Settings_General_SubdarkGammaRange_StatusUnlocked" xml:space="preserve">
+    <value>Unlocked.</value>
+  </data>
+  <data name="Settings_General_SubdarkGammaRange_StatusSignOut" xml:space="preserve">
+    <value>Sign out and back in to apply the change.</value>
+  </data>
+  <data name="Settings_General_SubdarkGammaRange_StatusFailed" xml:space="preserve">
+    <value>The registry value was not changed.</value>
+  </data>
+  <data name="Settings_General_SubdarkGammaRange_Unlock" xml:space="preserve">
+    <value>Unlock</value>
+  </data>
+  <data name="Settings_General_SubdarkGammaRange_Restore" xml:space="preserve">
+    <value>Restore Windows limit</value>
+  </data>
+  <data name="Settings_Flyout_ShowSubdarkButton_Title" xml:space="preserve">
+    <value>Show subdark button</value>
+  </data>
+  <data name="Settings_Flyout_ShowSubdarkButton_Description" xml:space="preserve">
+    <value>Show the moon button that turns subdark on or off in the brightness flyout footer.</value>
+  </data>
+  <data name="Settings_Flyout_ShowSubdarkButton_SearchKeywords" xml:space="preserve">
+    <value>subdark moon button footer</value>
+  </data>
+  <data name="Settings_Theme_SubdarkTrackColor_Title" xml:space="preserve">
+    <value>Subdark track color</value>
+  </data>
+  <data name="Settings_Theme_SubdarkTrackColor_Description" xml:space="preserve">
+    <value>Track color of the part of a brightness slider below 0. Each variant falls back to the default when unset.</value>
+  </data>
+  <data name="Settings_Theme_SubdarkTrackColor_LightTooltip" xml:space="preserve">
+    <value>Light theme subdark track color</value>
+  </data>
+  <data name="Settings_Theme_SubdarkTrackColor_DarkTooltip" xml:space="preserve">
+    <value>Dark theme subdark track color</value>
+  </data>
+  <data name="Settings_Theme_SubdarkTrackColor_SearchKeywords" xml:space="preserve">
+    <value>subdark slider track below zero palette</value>
+  </data>
+  <data name="Settings_Theme_SubdarkProgressColor_Title" xml:space="preserve">
+    <value>Subdark fill color</value>
+  </data>
+  <data name="Settings_Theme_SubdarkProgressColor_Description" xml:space="preserve">
+    <value>Fill color from 0 down to a brightness slider value below 0. Each variant falls back to the default when unset.</value>
+  </data>
+  <data name="Settings_Theme_SubdarkProgressColor_LightTooltip" xml:space="preserve">
+    <value>Light theme subdark fill color</value>
+  </data>
+  <data name="Settings_Theme_SubdarkProgressColor_DarkTooltip" xml:space="preserve">
+    <value>Dark theme subdark fill color</value>
+  </data>
+  <data name="Settings_Theme_SubdarkProgressColor_SearchKeywords" xml:space="preserve">
+    <value>subdark slider fill progress below zero palette</value>
+  </data>
+  <data name="Settings_Theme_SubdarkBandColor_Title" xml:space="preserve">
+    <value>Subdark band color</value>
+  </data>
+  <data name="Settings_Theme_SubdarkBandColor_Description" xml:space="preserve">
+    <value>Shades the part of the curve editor below 0 while the profile's brightness curve allows subdark. Each variant falls back to the default when unset.</value>
+  </data>
+  <data name="Settings_Theme_SubdarkBandColor_LightTooltip" xml:space="preserve">
+    <value>Light theme subdark band color</value>
+  </data>
+  <data name="Settings_Theme_SubdarkBandColor_DarkTooltip" xml:space="preserve">
+    <value>Dark theme subdark band color</value>
+  </data>
+  <data name="Settings_Theme_SubdarkBandColor_SearchKeywords" xml:space="preserve">
+    <value>subdark curve band chart below zero palette</value>
+  </data>
+  <data name="Settings_Hotkeys_ToggleSubdark_Title" xml:space="preserve">
+    <value>Toggle subdark</value>
+  </data>
+  <data name="Settings_Hotkeys_ToggleSubdark_Description" xml:space="preserve">
+    <value>Turn subdark on or off.</value>
+  </data>
+  <data name="Settings_Environmental_AllowSubdark_Title" xml:space="preserve">
+    <value>Allow subdark</value>
+  </data>
+  <data name="Settings_Environmental_SubdarkBand_Label" xml:space="preserve">
+    <value>Subdark</value>
+  </data>
 </root>

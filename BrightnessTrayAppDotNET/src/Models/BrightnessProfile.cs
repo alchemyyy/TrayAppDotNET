@@ -15,7 +15,7 @@ public class MonitorState
     [XmlAttribute]
     public string EDIDKey { get; set; } = string.Empty;
 
-    /// <summary>Brightness level (0-100).</summary>
+    /// <summary>Brightness level; below 0 is subdark depth.</summary>
     [XmlAttribute]
     public int Brightness { get; set; }
 

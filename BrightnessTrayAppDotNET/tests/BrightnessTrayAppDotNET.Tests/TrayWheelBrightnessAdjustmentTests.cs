@@ -19,7 +19,8 @@ public sealed class TrayWheelBrightnessAdjustmentTests
             isCurveAbsoluteMode: true,
             masterMonitor,
             monitors,
-            delta: 10);
+            delta: 10,
+            NoSubdark);
 
         Assert.NotNull(targets);
         Assert.Equal(expected: 43, targets[activeMonitor]);
@@ -38,10 +39,32 @@ public sealed class TrayWheelBrightnessAdjustmentTests
             isCurveAbsoluteMode: true,
             masterMonitor,
             monitors,
-            delta: -10);
+            delta: -10,
+            NoSubdark);
 
         Assert.NotNull(targets);
         Assert.Equal(expected: 0, targets[activeMonitor]);
+    }
+
+    [Fact]
+    public void ResolveCurveModeTrayWheelManualTargetsReachesBelowZeroOnlyToTheSubdarkFloor()
+    {
+        MonitorInfo masterMonitor = CreateCurveActiveMonitor(curveTarget: -30, brightness: 10);
+        MonitorInfo subdarkMonitor = CreateCurveActiveMonitor(curveTarget: -30, brightness: 80);
+        MonitorInfo limitedMonitor = CreateCurveActiveMonitor(curveTarget: -30, brightness: 80);
+        MonitorInfo[] monitors = [subdarkMonitor, limitedMonitor];
+
+        Dictionary<MonitorInfo, int>? targets = BrightnessAvaloniaApp.ResolveCurveModeTrayWheelManualTargets(
+            isBrightnessCurveEnabled: true,
+            isCurveAbsoluteMode: true,
+            masterMonitor,
+            monitors,
+            delta: -10,
+            monitor => ReferenceEquals(monitor, subdarkMonitor) ? -85 : 0);
+
+        Assert.NotNull(targets);
+        Assert.Equal(expected: -31, targets[subdarkMonitor]);
+        Assert.Equal(expected: 0, targets[limitedMonitor]);
     }
 
     [Fact]
@@ -57,14 +80,16 @@ public sealed class TrayWheelBrightnessAdjustmentTests
                 isCurveAbsoluteMode: true,
                 masterMonitor,
                 monitors,
-                delta: 10);
+                delta: 10,
+                NoSubdark);
         Dictionary<MonitorInfo, int>? offsetModeTargets =
             BrightnessAvaloniaApp.ResolveCurveModeTrayWheelManualTargets(
                 isBrightnessCurveEnabled: true,
                 isCurveAbsoluteMode: false,
                 masterMonitor,
                 monitors,
-                delta: 10);
+                delta: 10,
+                NoSubdark);
 
         masterMonitor.SliderState = SliderState.CurveReleased;
         Dictionary<MonitorInfo, int>? releasedMasterTargets =
@@ -73,7 +98,8 @@ public sealed class TrayWheelBrightnessAdjustmentTests
                 isCurveAbsoluteMode: true,
                 masterMonitor,
                 monitors,
-                delta: 10);
+                delta: 10,
+                NoSubdark);
 
         Assert.Null(disabledCurveTargets);
         Assert.Null(offsetModeTargets);
@@ -157,4 +183,6 @@ public sealed class TrayWheelBrightnessAdjustmentTests
         };
         return monitor;
     }
+
+    private static int NoSubdark(MonitorInfo monitor) => 0;
 }

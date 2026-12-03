@@ -13,7 +13,7 @@ Each display row in the flyout is controlled one of two ways:
 
 ### Displays Without DDC/CI
 
-Some displays have no DDC/CI at all, or have it switched off in the monitor's own on-screen menu. TVs are the usual suspects. Such a display still shows up in the flyout, but with a warning triangle instead of the monitor icon and a locked slider. Hover the icon to see the error.
+Some displays have no DDC/CI at all, or have it switched off in the monitor's own on-screen menu. TVs are the usual suspects. Such a display still shows up in the flyout, but with a warning triangle instead of the monitor icon and a locked slider. Hover the icon to see the error. With [subdark](index.md#subdark) on, the slider unlocks for the range below 0, which dims the picture without DDC/CI.
 
 The app keeps checking these in the background, backing off to one check every 30 seconds, so it's cheap. If the monitor has a DDC/CI option in its menu, turn it on; the row unlocks on its own shortly after (opening the flyout makes it check right away).
 

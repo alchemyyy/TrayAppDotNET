@@ -22,7 +22,8 @@ public sealed partial class BrightnessSettingsWindow
             theme.ResolveEnvironmentalNightBackdrop(_settings, isLight),
             theme.ResolveEnvironmentalGridLine(_settings, isLight),
             theme.CurveDisabledBandOverlay.For(isLight),
-            theme.EnvironmentalPreviewTint.For(isLight));
+            theme.EnvironmentalPreviewTint.For(isLight),
+            theme.ResolveEnvironmentalSubdarkBand(_settings, isLight));
     }
 
     private void WireEnvironmentalColorCallbacks()
@@ -59,6 +60,7 @@ public sealed partial class BrightnessSettingsWindow
         yield return _settings.EnvironmentalTwilightBackdropColor;
         yield return _settings.EnvironmentalNightBackdropColor;
         yield return _settings.EnvironmentalGridLineColor;
+        yield return _settings.EnvironmentalSubdarkBandColor;
     }
 
     private void DeferredEnvironmentalCurveRedraw(long pageGeneration) =>

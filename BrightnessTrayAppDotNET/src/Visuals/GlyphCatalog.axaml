@@ -19,6 +19,7 @@
 
     <!-- Brightness controls -->
     <visuals:GlyphDefinition x:Key="GlyphCatalog.Lightbulb" Text="&#xEA80;" Font="SegoeFluentIcons" />
+    <visuals:GlyphDefinition x:Key="GlyphCatalog.Subdark" Text="&#xE708;" Font="SegoeFluentIcons" />
 
     <visuals:GlyphDefinition x:Key="GlyphCatalog.Stopwatch" Text="&#xE916;" Font="SegoeMDL2Assets" />
     <visuals:GlyphDefinition

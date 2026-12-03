@@ -26,10 +26,25 @@ public sealed partial class EnvironmentalCurveEditor
 
     private static double FromScreenX(double x, Rect plot) => plot.Width <= 0 ? 0 : (x - plot.Left) / plot.Width;
 
-    private static double ScreenY(double v, Rect plot) => plot.Top + (1.0 - v / 100.0) * plot.Height;
+    private bool SubdarkAxisActive => !_offsetMode && _showBrightness && _brightnessValueMin < 0.0;
 
-    private static double FromScreenY(double y, Rect plot) =>
-        plot.Height <= 0 ? 0 : (1.0 - (y - plot.Top) / plot.Height) * 100.0;
+    private double AxisMin => SubdarkAxisActive ? _brightnessValueMin : 0.0;
+
+    // Values stored below the visible minimum (floor since raised) draw on the plot floor
+    private double ScreenY(double v, Rect plot)
+    {
+        double min = AxisMin;
+        return plot.Top + (1.0 - (Math.Max(v, min) - min) / (100.0 - min)) * plot.Height;
+    }
+
+    private double FromScreenY(double y, Rect plot)
+    {
+        double min = AxisMin;
+        return plot.Height <= 0 ? min : min + (1.0 - (y - plot.Top) / plot.Height) * (100.0 - min);
+    }
+
+    private double ClampValue(double value, Series series) =>
+        Math.Clamp(value, series == Series.Brightness && !_offsetMode ? _brightnessValueMin : 0.0, max: 100.0);
 
     private void ApplyCurveSelection()
     {

@@ -7,13 +7,15 @@ namespace BrightnessTrayAppDotNET.Tests;
 public sealed class BrightnessSliderMathTests
 {
     [Theory]
-    [InlineData(99.8, 100)]
-    [InlineData(99.2, 99)]
-    [InlineData(-2.0, 0)]
-    [InlineData(102.0, 100)]
-    public void NormalizeManualPercentSnapsNearValuesToIntegerPercent(double value, double expected)
+    [InlineData(99.8, 0, 100)]
+    [InlineData(99.2, 0, 99)]
+    [InlineData(-2.0, 0, 0)]
+    [InlineData(102.0, 0, 100)]
+    [InlineData(-40.4, -85, -40)]
+    [InlineData(-90.0, -85, -85)]
+    public void NormalizeManualPercentSnapsToIntegerPercentWithinTheFloor(double value, double floor, double expected)
     {
-        double normalized = BrightnessSliderMath.NormalizeManualPercent(value);
+        double normalized = BrightnessSliderMath.NormalizeManualPercent(value, floor);
 
         Assert.Equal(expected, normalized);
     }

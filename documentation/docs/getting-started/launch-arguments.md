@@ -73,4 +73,6 @@ start "" /wait VolumeTrayAppDotNET.exe --uninstall-headless local --delete-setti
 
     Brightness turns on Windows' fix for Explorer's Night Light leak through an elevated copy of itself started with `--set-night-light-leak-fix on`, which writes no files and reports through its exit code. See [Explorer Memory Leak](../apps/brightness/night-light.md#explorer-memory-leak).
 
+    Brightness sets or removes the `GdiIcmGammaRange` registry value behind **Full subdark range** through an elevated copy of itself started with `--set-gamma-range on` or `off`, which also writes no files and reports through its exit code. See [Subdark](../apps/brightness/index.md#subdark).
+
     The watcher reads the app's exit code: `0` or `1` means the app exited on purpose, `3` while the watcher sees Windows ending the session means a sign-out or shutdown (the watcher restarts the app only if it was cancelled), and anything else, including `3` at any other time, is a crash. Every restart counts toward the repeated-crash limit.

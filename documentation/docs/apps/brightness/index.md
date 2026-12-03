@@ -19,7 +19,7 @@ If the app finds nothing it can control, the list just says **No DDC/CI displays
 
 ### Display Rows
 
-Drag a slider to set that display's brightness. You can also scroll over it: one notch is 2% by default (**Mouse wheel step**), and ++ctrl++ + scroll moves 10% per notch (**Coarse step**). With a slider focused, the arrow keys step 1%, ++page-up++ / ++page-down++ step 10%, and ++home++ / ++end++ jump to 0 / 100.
+Drag a slider to set that display's brightness. You can also scroll over it: one notch is 2% by default (**Mouse wheel step**), and ++ctrl++ + scroll moves 10% per notch (**Coarse step**). With a slider focused, the arrow keys step 1%, ++page-up++ / ++page-down++ step 10%, and ++home++ / ++end++ jump to 0 / 100. With [subdark](#subdark) on, ++home++ stops at 0 first and goes below it on the next press.
 
 Click a display's monitor icon to exclude it from the master slider (the tooltip says **Exclude from master** / **Include in master**). An excluded display is parked: its slider is greyed out, and the master slider, sync, **Full bright** / **Full dim**, the tray wheel and the brightness hotkeys all leave it alone. Click the icon again to bring it back.
 
@@ -53,11 +53,38 @@ The other button on the **All displays** row toggles the day/night brightness cu
 
 The bulb icon turns Night Light on or off and the slider sets its strength. That's Windows Night Light, unless you switched to the **Gamma ramp** backend, where the app draws the tint itself. Its own curve button is the same idea as the brightness one. Everything about it is on [Night Light](night-light.md).
 
+### Subdark
+
+Subdark takes a display below its lowest brightness. Once a display is at 0 over DDC/CI, values below 0 dim the picture itself through the display's gamma ramp, the lookup table the graphics card applies to everything on screen. At -50 the picture keeps half of its signal level.
+
+Turn it on with the moon button in the flyout footer, **Settings** > **General** > **Subdark**, or the **Toggle subdark** hotkey. While it's on:
+
+- The brightness sliders reach below 0, down to **Subdark depth limit** (75% by default, 10 to 95). The part below 0 takes the left side of the track and has its own colors (**Subdark track color** and **Subdark fill color** on **Theme**).
+- A scroll notch, arrow key, tray wheel step or hotkey step that would cross 0 stops at 0 first, so you never slide into subdark by accident. Dragging goes straight through.
+- The master slider reaches as low as the deepest display. Displays that can't follow stop at 0.
+- A display without DDC/CI can still be dimmed: its row keeps the warning triangle but gets a slider that covers only the range below 0.
+- The tray icon turns into a moon without rays, as big as the sun's disc, below 0. The lit part shrinks as you go deeper, and the tooltip says **Subdark: N%**.
+
+Turning subdark off pauses it: your displays go back to their lowest brightness without dimming, but the values below 0 are kept, and turning subdark back on restores them. Moving a slider to 0 or above drops its subdark value. Profiles save values below 0 like any other.
+
+A brightness curve can go below 0 and switch subdark on and off by itself, see [Allow Subdark](curve.md#allow-subdark).
+
+Limits:
+
+- **HDR and automatic color management**: Windows ignores gamma ramps there, so those displays stop at 0. The slider tooltip says why.
+- **Windows' gamma limit**: by default Windows refuses a ramp that dims the picture by more than about half. The slider then shows a tick where the dimming stops. **Settings** > **General** > **Full subdark range** > **Unlock** sets the `GdiIcmGammaRange` registry value that lifts the limit, after an administrator prompt. It applies to every user of the PC once you sign out and back in. **Restore Windows limit** removes it again; uninstalling the app leaves it.
+- **Calibration**: subdark replaces the display's gamma ramp while it dims, so a calibration another tool loaded into it is off until subdark lets go. When another app or a driver resets the ramp, the dimming can drop out for up to 5 seconds until the app puts it back.
+- **Banding**: an 8-bit display has about 64 grey levels left at 75% depth and about 13 at 95%, so gradients get visible steps.
+- **Night Light**: the **Gamma ramp** Night Light backend shares the ramp with subdark and both apply together. Windows Night Light stacks on top of the dimmed ramp.
+
+If the app is killed or crashes while dimming, the next start, the uninstaller, or the crash watcher (once it gives up restarting the app) puts your displays back to normal.
+
 ### Footer
 
 - **Profile buttons** (**1** to **4**): click to apply that profile. Hover one and the sliders preview its values without applying anything. The underline marks the active profile, and the tooltip shows its name.
 - **Save profile**: only there when **Auto-save** is off. Saves the sliders to the active profile. It's dimmed while there's nothing unsaved.
 - **Environmental curves**: turns the brightness and Night Light curves on or off together. If either is on, a click turns both off. See [Day/Night Curve](curve.md).
+- **Subdark**: the moon button turns [subdark](#subdark) on or off. It's dimmed while subdark is off.
 - **Turn off displays**: off by default (**Settings** > **Flyout** > **Show power button**). Powers off every display that supports it, or only the included ones with **Power button affects only enabled monitors** on.
 - **Display settings**: opens **Settings** > **System** > **Display** in Windows.
 - **Settings**: opens this app's settings window.
@@ -100,7 +127,7 @@ Displays that Windows can dim on its own, i.e. the internal panel of a laptop, s
 
 ## Tray Icon
 
-The icon is a sun that gets eclipsed as brightness goes down: a full sun at 100%, a fully eclipsed sun at 0%, and the moon covering more of it in between. Hover it for a tooltip with **Brightness: N%**, plus **Night Light: N%** while Night Light is on.
+The icon is a sun that gets eclipsed as brightness goes down: a full sun at 100%, a fully eclipsed sun at 0%, and the moon covering more of it in between. Below 0, in [subdark](#subdark), it turns into a moon. Hover it for a tooltip with **Brightness: N%** (or **Subdark: N%**), plus **Night Light: N%** while Night Light is on.
 
 Icon options are in **Settings** > **Theme** under **Tray icon**:
 
@@ -171,6 +198,9 @@ App-specific cards on **General**:
 | **Auto-save** | On | Saves every change to the active profile. |
 | **Auto-engage environmental curve** | Off | See [Day/Night Curve](curve.md). |
 | **Night Light** group | | See [Night Light](night-light.md). |
+| **Subdark** | Off | Lets brightness go below 0, see [Subdark](#subdark). |
+| **Subdark depth limit** | 75% | How far below 0 the sliders and curves reach (10 to 95). |
+| **Full subdark range** | | Lifts Windows' gamma limit, see [Subdark](#subdark). |
 | **Profiles** | | Rename and reorder profile slots, see [Naming and Reordering](#naming-and-reordering). |
 
 Language, run on startup and rendering are shared, see [Settings Window](../../shared/settings-window.md). The installation cards are on the shared **About** page, see [Installation](../../getting-started/installation.md).
@@ -186,6 +216,7 @@ Language, run on startup and rendering are shared, see [Settings Window](../../s
 | **Show master slider** | On | The **All displays** row, including the sync button. |
 | **Show individual sliders** | On | The per-display rows. |
 | **Show environmental curves button** | On | The **Environmental curves** footer button. |
+| **Show subdark button** | On | The moon footer button. |
 | **Show kelvin label on night light slider** | Off | See [Night Light](night-light.md). |
 | **Power button affects only enabled monitors** | Off | Footer power button skips excluded displays. |
 | **Number keys switch profile in flyout** | On | ++1++ to ++4++ apply profiles while the flyout has focus. |
@@ -211,6 +242,7 @@ Rebinding works like in every TADN app, see [Hotkeys](../../shared/hotkeys.md). 
 | **Increment master brightness** | Unbound | Every included display up 2%. |
 | **Decrement master brightness** | Unbound | Every included display down 2%. |
 | **Normalize brightnesses to master** | Unbound | Same as clicking the sync button. |
+| **Toggle subdark** | Unbound | Subdark on or off. |
 | **Toggle night light** | Unbound | Night Light on or off. |
 | **Increment night light** | Unbound | Night Light strength up 2%. |
 | **Decrement night light** | Unbound | Night Light strength down 2%. |

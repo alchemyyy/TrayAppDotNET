@@ -207,6 +207,8 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
                 _externalResources.Add(() => _settings.Changed -= OnSettingsChanged);
             }
 
+            SubscribeSubdark();
+
             UpdateCheckService? updateCheckService = AppServices.UpdateCheckService;
             if (updateCheckService != null)
             {
@@ -416,7 +418,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
             foreach (MonitorInfo monitor in Monitors)
             {
                 if (!monitor.IsParticipatingInMaster) continue;
-                monitor.Brightness = target;
+                monitor.Brightness = Math.Max(target, SliderFloor(monitor));
             }
         }
         finally
@@ -433,7 +435,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
 
     internal void SyncAllToHighestIndividual()
     {
-        double target = 0;
+        double target = double.NegativeInfinity;
         bool any = false;
         foreach (MonitorInfo monitor in Monitors)
         {
@@ -452,7 +454,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
             foreach (MonitorInfo monitor in Monitors)
             {
                 if (!monitor.IsParticipatingInMaster) continue;
-                monitor.Brightness = target;
+                monitor.Brightness = Math.Max(target, SliderFloor(monitor));
             }
         }
         finally
@@ -982,6 +984,8 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
             actions.Children.Add(curvesButton.MapTo(ControlMap.Flyout.Footer.Actions.EnvironmentalCurves));
         }
 
+        if (_settings?.ShowSubdarkButton ?? true) actions.Children.Add(BuildSubdarkFooterButton(palette));
+
         if ((_settings?.ShowFlyoutFooterPowerButton ?? false)
             && Monitors.Any(static m => m.SupportsPowerControl))
         {
@@ -1024,12 +1028,15 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
 
     private Thickness FooterPadding()
     {
-        bool crowded = (_settings?.ShowEnvironmentalCurvesButton ?? true)
-                       && (_settings?.ShowFlyoutFooterPowerButton ?? false)
-                       && Monitors.Any(static m => m.SupportsPowerControl)
-                       && (_settings?.ShowFlyoutDisplaySettingsButton ?? true)
-                       && _settings?.AutosaveProfiles == false;
-        return crowded ? Layout.FooterPaddingCrowded : Layout.FooterPaddingNormal;
+        int optionalButtons = ((_settings?.ShowEnvironmentalCurvesButton ?? true) ? 1 : 0)
+                              + ((_settings?.ShowSubdarkButton ?? true) ? 1 : 0)
+                              + ((_settings?.ShowFlyoutFooterPowerButton ?? false)
+                                 && Monitors.Any(static m => m.SupportsPowerControl)
+                                  ? 1
+                                  : 0)
+                              + ((_settings?.ShowFlyoutDisplaySettingsButton ?? true) ? 1 : 0)
+                              + (_settings?.AutosaveProfiles == false ? 1 : 0);
+        return optionalButtons >= 4 ? Layout.FooterPaddingCrowded : Layout.FooterPaddingNormal;
     }
 
     private Border BuildProfileFooterButton(
@@ -1318,9 +1325,6 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
             { SliderState: SliderState.CurveActive, HasCurveTargetBrightness: true };
         FlyoutSlider slider = new()
         {
-            Minimum = 0,
-            Maximum = 100,
-            Value = Math.Clamp(monitor.Brightness, min: 0, max: 100),
             TrackColor = palette.SliderTrack,
             ProgressColor = monitor.IsNightLight
                 ? _theme.ResolveEnvironmentalNightLightCurve(_settings, isLight)
@@ -1345,6 +1349,8 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
             IndicatorOpacity = monitor.IsCurveSleeping ? 0.45 : 1.0,
             ThumbOpacity = curveDrivenWithTarget && IsCurveAbsoluteMode ? 0.4 : 1.0
         };
+        ConfigureSliderRange(slider, monitor, palette);
+        slider.Value = monitor.Brightness;
         resources.Own(slider);
         slider.UserAdjustmentStarted += (_, _) =>
         {
@@ -1468,7 +1474,9 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
         BrightnessChanged = true;
         BrightnessUpdated?.Invoke();
 
-        double target = BrightnessSliderMath.NormalizeManualPercent(value);
+        double target = Math.Min(
+            BrightnessSliderMath.NormalizeManualPercent(value, SliderFloor(monitor)),
+            SliderCeiling(monitor));
         if (slider != null && Math.Abs(slider.Value - target) >= 0.001)
             slider.Value = target;
 
@@ -1568,7 +1576,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
 
                 double source = preserve ? monitor.VirtualBrightness : monitor.LastUserBrightness;
                 double roundedSource = BrightnessSliderMath.RoundManualPercent(source);
-                double sliderBrightness = BrightnessSliderMath.ClampPercent(roundedSource);
+                double sliderBrightness = BrightnessSliderMath.ClampPercent(roundedSource, SliderFloor(monitor));
 
                 monitor.Brightness = sliderBrightness;
                 monitor.LastUserBrightness = sliderBrightness;
@@ -1577,7 +1585,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
             }
 
             double masterBrightness =
-                BrightnessSliderMath.ClampPercent(ComputeMasterFromEnabledIndividuals());
+                BrightnessSliderMath.ClampPercent(ComputeMasterFromEnabledIndividuals(), SliderFloor(MasterMonitor));
             MasterMonitor.Brightness = masterBrightness;
             MasterMonitor.LastUserBrightness = masterBrightness;
             MasterMonitor.VirtualBrightness = masterBrightness;
@@ -2084,10 +2092,12 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
                 { SliderState: SliderState.CurveActive, HasCurveTargetBrightness: true };
 
             if (!monitor.IsDragging)
-                visuals.Slider.Value = Math.Clamp(monitor.Brightness, min: 0, max: 100);
+                visuals.Slider.Value = monitor.Brightness;
             visuals.Slider.ProgressColor = monitor.IsNightLight
                 ? _theme.ResolveEnvironmentalNightLightCurve(_settings, isLight)
-                : palette.SliderProgress;
+                : IsSubdarkOnlyRow(monitor)
+                    ? _theme.ResolveSubdarkSliderProgress(_settings, isLight)
+                    : palette.SliderProgress;
             visuals.Slider.IndicatorColor = monitor.IsNightLight
                 ? _theme.ResolveEnvironmentalNightLightCurve(_settings, isLight)
                 : _theme.ResolveEnvironmentalBrightnessCurve(_settings, isLight);
@@ -2145,7 +2155,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
             {
                 if (!monitor.IsParticipatingInMaster || IsCurveHeldUnderManualMaster(monitor)) continue;
                 double unclamped = masterBrightness + monitor.Offset;
-                double clamped = BrightnessSliderMath.ClampPercent(unclamped);
+                double clamped = BrightnessSliderMath.ClampPercent(unclamped, SliderFloor(monitor));
                 monitor.Brightness = clamped;
                 monitor.VirtualBrightness = unclamped;
                 UpdateVisibleMonitorSliderValue(monitor, clamped);
@@ -2164,9 +2174,8 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
     {
         if (!_profilePreviewRows.TryGetValue(monitor, out ProfilePreviewRowVisuals? visuals)) return;
 
-        double clamped = Math.Clamp(value, min: 0, max: 100);
-        if (Math.Abs(visuals.Slider.Value - clamped) < 0.001) return;
-        visuals.Slider.Value = clamped;
+        if (Math.Abs(visuals.Slider.Value - value) < 0.001) return;
+        visuals.Slider.Value = value;
     }
 
     /// <summary>
@@ -3323,7 +3332,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
             RunCloseCleanup(operation: "SaveLastMasterBrightness", () =>
             {
                 _settings.LastMasterBrightness =
-                    (int)Math.Round(Math.Clamp(MasterMonitor.Brightness, min: 0, max: 100));
+                    (int)Math.Round(Math.Clamp(MasterMonitor.Brightness, -AppSettings.SubdarkMaxDepthMax, max: 100));
                 _settings.Save();
             });
         }
@@ -3368,9 +3377,9 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
         return monitor.Name;
     }
 
-    private static string ValueText(MonitorInfo monitor)
+    private string ValueText(MonitorInfo monitor)
     {
-        int value = monitor.EffectiveRoundedBrightness;
+        int value = Math.Max(monitor.EffectiveRoundedBrightness, ValueFloor(monitor));
         return value.ToString(CultureInfo.InvariantCulture);
     }
 
@@ -3434,6 +3443,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
         if (monitor.IsNightLight)
             return NightLightProvider.IsSupported() && NightLightProvider.IsEnabled();
         if (monitor.IsMaster) return true;
+        if (IsSubdarkOnlyRow(monitor)) return true;
         if (monitor.IsReadDegraded && _settings?.AllowBlindDDCWritesDuringDegradedState != true) return false;
         return monitor.IsHardwareFunctional && monitor.SliderState != SliderState.Disabled;
     }
@@ -3480,7 +3490,8 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
     {
         if (monitor.PreviewEnablementDiffers) return 0.7;
         if (monitor.IsNightLight && !_isNightLightActive) return 0.4;
-        if (monitor.IsFailed) return 0.4;
+        // A display without DDC/CI stays readable while subdark gives its slider the range below 0
+        if (monitor.IsFailed && !IsSubdarkOnlyRow(monitor)) return 0.4;
         if (monitor.SliderState == SliderState.Disabled) return 0.4;
         return 1.0;
     }

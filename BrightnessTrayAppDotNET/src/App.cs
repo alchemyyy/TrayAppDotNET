@@ -10,6 +10,7 @@ using BrightnessTrayAppDotNET.Utils;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using BrightnessTrayAppDotNET.DDCCI;
+using BrightnessTrayAppDotNET.Interop.Gamma;
 using BrightnessTrayAppDotNET.Interop.NightLight;
 using BrightnessTrayAppDotNET.UI.Flyout;
 using BrightnessTrayAppDotNET.UI.Settings;
@@ -53,6 +54,7 @@ internal sealed class BrightnessAvaloniaApp : Application
     private AppTheme? _theme;
     private AppSettings? _settings;
     private MonitorService? _monitorService;
+    private SubdarkService? _subdark;
     private DisplayEventManager? _displayEventManager;
     private DDCRecoveryService? _ddcRecoveryService;
     private MonitorBrightnessRangeProvider? _brightnessRangeProvider;
@@ -128,17 +130,17 @@ internal sealed class BrightnessAvaloniaApp : Application
             SaveSettings = static settings => settings.Save(),
             SaveSettingsOnExit = static settings => settings.SaveOnExit(),
             // A process exit outside the normal exit path still gets queued DDC writes out, and takes the gamma tint
-            // off screen; its saved on/off state stays, so the next start reapplies it
+            // and subdark dimming off screen; their saved state stays, so the next start reapplies them
             ProcessExit = OnProcessExit
         };
 
     private void OnProcessExit()
     {
         TryDrainQuickly(TimeSpan.FromMilliseconds(TimeConstants.ProcessExitDrainTimeoutMs));
-        try { GammaRampNightLight.Deactivate(); }
+        try { GammaRampWriter.Shutdown(); }
         catch (Exception ex)
         {
-            TADNLog.Log($"BrightnessAvaloniaApp: gamma tint release on process exit failed: {ex.Message}");
+            TADNLog.Log($"BrightnessAvaloniaApp: gamma ramp release on process exit failed: {ex.Message}");
         }
     }
 
@@ -160,6 +162,10 @@ internal sealed class BrightnessAvaloniaApp : Application
     private void StartServices()
     {
         if (_settings == null) return;
+
+        // A subdark ramp an earlier instance could not take off (a kill or crash) comes off before Night Light
+        // re-applies its own tint and subdark its current depths
+        RestoreGammaRampsLeftBySubdark(_settings);
 
         // Night Light re-applies a saved tint, so it starts only in tray mode
         try
@@ -199,6 +205,17 @@ internal sealed class BrightnessAvaloniaApp : Application
 
         if (_monitorService != null)
         {
+            try
+            {
+                _subdark = new SubdarkService(_settings, _monitorService);
+                _subdark.StateChanged += RequestTrayRefresh;
+                AppServices.Subdark = _subdark;
+            }
+            catch (Exception ex)
+            {
+                TADNLog.Log($"BrightnessAvaloniaApp subdark init failed: {ex}");
+            }
+
             try
             {
                 _displayEventManager = new DisplayEventManager(_monitorService, ProfileManager.GetDefaultPath());
@@ -250,6 +267,41 @@ internal sealed class BrightnessAvaloniaApp : Application
                 service.Apply(_settings.Hotkeys);
             });
         AppServices.HotkeyService = _hotkeyService;
+    }
+
+    private static void RestoreGammaRampsLeftBySubdark(AppSettings settings)
+    {
+        if (!settings.SubdarkRampsApplied) return;
+
+        try
+        {
+            GammaRampWriter.RestoreIdentityOnActiveDisplays();
+            settings.SubdarkRampsApplied = false;
+            settings.Save();
+            TADNLog.Log("BrightnessAvaloniaApp: restored displays a previous run left dimmed by subdark");
+        }
+        catch (Exception ex)
+        {
+            TADNLog.Log($"BrightnessAvaloniaApp: subdark ramp restore failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Takes every ramp this run wrote off screen, then clears the subdark marker so the next start leaves the displays
+    /// alone. Saved explicitly: the marker must not outlive a clean exit even with implicit saves off.
+    /// </summary>
+    private void ReleaseSubdarkRamps()
+    {
+        try { GammaRampWriter.Shutdown(); }
+        catch (Exception ex)
+        {
+            TADNLog.Log($"BrightnessAvaloniaApp: gamma ramp release on shutdown failed: {ex.Message}");
+            return;
+        }
+
+        if (_settings is not { SubdarkRampsApplied: true } settings) return;
+        settings.SubdarkRampsApplied = false;
+        settings.Save();
     }
 
     private void StartBrightnessRangeProvider()
@@ -443,6 +495,9 @@ internal sealed class BrightnessAvaloniaApp : Application
             case BrightnessHotkeyAction.NormalizeBrightnesses:
                 _brightnessFlyout?.SyncAllIndividualsToMaster();
                 break;
+            case BrightnessHotkeyAction.ToggleSubdark:
+                _subdark?.Toggle("hotkey");
+                break;
             case BrightnessHotkeyAction.PowerOffAllMonitors:
                 PowerOffAllMonitors();
                 break;
@@ -515,7 +570,8 @@ internal sealed class BrightnessAvaloniaApp : Application
                 flyout.IsCurveAbsoluteMode,
                 flyout.MasterMonitor,
                 monitors,
-                delta)
+                delta,
+                ManualFloor)
             : null;
 
         flyout.NotifyUserBrightnessAdjustment(false);
@@ -523,11 +579,11 @@ internal sealed class BrightnessAvaloniaApp : Application
         {
             foreach (MonitorInfo monitor in monitors)
             {
-                double target = curveReleaseTargets != null
-                                && curveReleaseTargets.TryGetValue(monitor, out int curveReleaseTarget)
+                // One step never jumps between the display's own brightness and subdark; it stops at 0 first
+                monitor.Brightness = curveReleaseTargets != null
+                                     && curveReleaseTargets.TryGetValue(monitor, out int curveReleaseTarget)
                     ? curveReleaseTarget
-                    : monitor.Brightness + delta;
-                monitor.Brightness = Math.Clamp(target, min: 0, max: 100);
+                    : SubdarkMath.StepWithZeroStop(monitor.Brightness, delta, ManualFloor(monitor));
             }
         }
         finally
@@ -535,6 +591,8 @@ internal sealed class BrightnessAvaloniaApp : Application
             flyout.CompleteUserBrightnessAdjustment();
         }
     }
+
+    private int ManualFloor(MonitorInfo monitor) => _subdark?.ManualFloor(monitor) ?? 0;
 
     /// <summary>
     /// Captures the first manual target for a tray-wheel release from absolute curve mode.
@@ -546,7 +604,8 @@ internal sealed class BrightnessAvaloniaApp : Application
         bool isCurveAbsoluteMode,
         MonitorInfo masterMonitor,
         IReadOnlyList<MonitorInfo> monitors,
-        int delta)
+        int delta,
+        Func<MonitorInfo, int> manualFloor)
     {
         if (!isBrightnessCurveEnabled) return null;
         if (!isCurveAbsoluteMode) return null;
@@ -562,7 +621,9 @@ internal sealed class BrightnessAvaloniaApp : Application
             if (monitor.SliderState != SliderState.CurveActive) continue;
             if (!monitor.HasCurveTargetBrightness) continue;
 
-            targets[monitor] = Math.Clamp(monitor.EffectiveRoundedBrightness + direction, min: 0, max: 100);
+            targets[monitor] = (int)SubdarkMath.Clamp(
+                monitor.EffectiveRoundedBrightness + direction,
+                manualFloor(monitor));
         }
 
         return targets.Count == 0 ? null : targets;
@@ -912,6 +973,7 @@ internal sealed class BrightnessAvaloniaApp : Application
         _monitorService?.NotifyTopologyEvent();
         _monitorService?.Refresh();
         NightLightProvider.Reapply();
+        _subdark?.Refresh();
         RequestTrayRefresh();
     }
 
@@ -948,7 +1010,9 @@ internal sealed class BrightnessAvaloniaApp : Application
         int brightness = monitors.Count > 0
             ? ComputeTrackedIconBrightness(monitors)
             : _settings?.LastMasterBrightness ?? 100;
-        string tooltip = string.Format(L(nameof(AppStrings.Tray_Tooltip_Brightness_Format)), brightness);
+        string tooltip = brightness < 0
+            ? string.Format(L(nameof(AppStrings.Tray_Tooltip_Subdark_Format)), -brightness)
+            : string.Format(L(nameof(AppStrings.Tray_Tooltip_Brightness_Format)), brightness);
 
         if (NightLightProvider.IsSupported() && NightLightProvider.IsEnabled())
         {
@@ -1042,8 +1106,9 @@ internal sealed class BrightnessAvaloniaApp : Application
         };
 
         if (!double.IsFinite(value)) return _settings?.LastMasterBrightness ?? 100;
-        return (int)Math.Round(Math.Clamp(value, min: 0.0, max: 100.0));
-        static int EffectiveValue(MonitorInfo monitor) => monitor.EffectiveRoundedBrightness;
+        return (int)Math.Round(Math.Clamp(value, -AppSettings.SubdarkMaxDepthMax, max: 100.0));
+        int EffectiveValue(MonitorInfo monitor) =>
+            _subdark?.VisibleValue(monitor) ?? Math.Max(monitor.EffectiveRoundedBrightness, 0);
     }
 
     private void ShowUpdateNotification(string title, string body)
@@ -1215,12 +1280,19 @@ internal sealed class BrightnessAvaloniaApp : Application
 
             TryDrainQuickly(TimeSpan.FromMilliseconds(TimeConstants.NormalShutdownDrainTimeoutMs));
 
+            // Subdark stops pushing depths before the gamma writer takes every ramp off screen
+            Safe.Dispose(_subdark);
+            _subdark = null;
+            AppServices.Subdark = null;
+
             NightLightProvider.EnabledStateChanged -= OnNightLightEnabledStateChanged;
             try { NightLightProvider.Shutdown(); }
             catch (Exception ex)
             {
                 TADNLog.Log($"BrightnessAvaloniaApp.NightLightProvider.Shutdown failed: {ex.Message}");
             }
+
+            ReleaseSubdarkRamps();
 
             if (_settings != null) _settings.Changed -= OnSettingsChanged;
 

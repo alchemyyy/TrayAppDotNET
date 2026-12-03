@@ -14,6 +14,9 @@
     <visuals:ThemeColor x:Key="BrightnessAppTheme.EnvironmentalTwilightBackdrop" LightHex="#40FF8C00" DarkHex="#40FF8C00" />
     <visuals:ThemeColor x:Key="BrightnessAppTheme.EnvironmentalNightBackdrop" LightHex="#404C5A78" DarkHex="#404C5A78" />
     <visuals:ThemeColor x:Key="BrightnessAppTheme.EnvironmentalGridLine" LightHex="#929292" DarkHex="#939393" />
+    <visuals:ThemeColor x:Key="BrightnessAppTheme.EnvironmentalSubdarkBand" LightHex="#24303A80" DarkHex="#2C6870C0" />
+    <visuals:ThemeColor x:Key="BrightnessAppTheme.SubdarkSliderTrack" LightHex="#B4B6CC" DarkHex="#2E2F40" />
+    <visuals:ThemeColor x:Key="BrightnessAppTheme.SubdarkSliderProgress" LightHex="#5A5F8C" DarkHex="#7076B0" />
     <visuals:ThemeColor x:Key="BrightnessAppTheme.CurveDisabledBandOverlay" LightHex="#08FFFFFF" DarkHex="#08FFFFFF" />
     <visuals:ThemeColor x:Key="BrightnessAppTheme.EnvironmentalPreviewTint" LightHex="#10FFFFFF" DarkHex="#10FFFFFF" />
     <visuals:ThemeColor x:Key="BrightnessAppTheme.EnvironmentalMapPin" LightHex="#E03A3A" DarkHex="#E03A3A" />
