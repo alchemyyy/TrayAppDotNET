@@ -1,4 +1,5 @@
 using BrightnessTrayAppDotNET.Models;
+using BrightnessTrayAppDotNET.Services;
 using BrightnessTrayAppDotNET.UI.Flyout;
 using TrayAppDotNETCommon.Serialization;
 using Xunit;
@@ -85,6 +86,52 @@ public sealed class CurveOverridePersistenceTests
         Assert.Equal(
             SliderState.Disabled,
             failedDisabled.ResolveHardwareRecoveredSliderState(curveEngaged: true, inDisabledPeriod: false));
+    }
+
+    [Fact]
+    public void SavedOverrideResumesOnADisplayThatFailedItsFirstProbe()
+    {
+        // Startup adds a display that misses its first probe as Failed straight away
+        MonitorInfo failedAtStart = new() { SliderState = SliderState.Failed };
+        MonitorInfo live = new() { SliderState = SliderState.CurveActive };
+
+        Assert.True(failedAtStart.ReleaseCurveAfterRecovery());
+        Assert.False(failedAtStart.ReleaseCurveAfterRecovery());
+        Assert.False(live.ReleaseCurveAfterRecovery());
+
+        Assert.Equal(SliderState.Failed, failedAtStart.SliderState);
+        Assert.True(failedAtStart.IsFailedWhileCurveReleased);
+        Assert.Equal(
+            SliderState.CurveReleased,
+            failedAtStart.ResolveHardwareRecoveredSliderState(curveEngaged: true, inDisabledPeriod: false));
+        Assert.Equal(SliderState.CurveActive, live.SliderState);
+    }
+
+    [Fact]
+    public void ProfileExclusionResumesOnADisplayThatFailedItsFirstProbe()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"BrightnessTrayAppDotNET-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using ProfileManager profiles = new(Path.Combine(directory, "profiles.xml"));
+            profiles.Profiles.Profiles[profiles.SelectedIndex].MonitorStates.Add(
+                new MonitorState { EDIDKey = "edid:A", Brightness = 30, IsSliderEnabled = false });
+            MonitorInfo failedAtStart = new() { EDIDKey = "edid:A", SliderState = SliderState.Failed };
+
+            profiles.ApplyCurrentProfile([failedAtStart], includeBrightness: true);
+
+            Assert.Equal(SliderState.Failed, failedAtStart.SliderState);
+            // An excluded display keeps its exclusion over a saved override
+            Assert.False(failedAtStart.ReleaseCurveAfterRecovery());
+            Assert.Equal(
+                SliderState.Disabled,
+                failedAtStart.ResolveHardwareRecoveredSliderState(curveEngaged: true, inDisabledPeriod: false));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Theory]

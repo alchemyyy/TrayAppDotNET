@@ -2837,10 +2837,23 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
         CurveStopwatchEntry? entry = FindCurveStopwatchEntry(monitor);
         if (!ShouldRestorePersistedCurveRelease(entry, DateTime.UtcNow)) return;
 
+        if (!ApplyPersistedCurveRelease(monitor)) return;
+
+        TADNLog.Log(
+            $"BrightnessFlyoutWindow: restored manual curve override '{CurveStopwatchKeyFor(monitor)}'"
+            + (monitor.IsFailed ? " for after hardware recovery" : ""));
+    }
+
+    /// <summary>Puts a saved manual curve override back on <paramref name="monitor"/>.</summary>
+    /// <returns>True when the row carries the override, live or for after hardware recovery.</returns>
+    private bool ApplyPersistedCurveRelease(MonitorInfo monitor)
+    {
+        // A display whose first probe failed takes its override back when it answers
+        if (monitor.ReleaseCurveAfterRecovery()) return true;
+
         SliderState engaged = SliderStateMachine.OnCurveEngaged(monitor.SliderState, _isInCurveDisabledPeriod);
         monitor.SliderState = SliderStateMachine.OnUserRelease(engaged);
-        if (monitor.IsCurveReleased)
-            TADNLog.Log($"BrightnessFlyoutWindow: restored manual curve override '{CurveStopwatchKeyFor(monitor)}'");
+        return monitor.IsCurveReleased || monitor.IsFailedWhileCurveReleased;
     }
 
     internal static bool ShouldRestorePersistedCurveRelease(CurveStopwatchEntry? entry, DateTime utcNow)
@@ -2872,7 +2885,9 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
     {
         bool changed = SetPersistedCurveReleaseState(MasterMonitor, MasterMonitor.IsCurveReleased);
         foreach (MonitorInfo monitor in Monitors)
-            changed |= SetPersistedCurveReleaseState(monitor, monitor.IsCurveReleased);
+            changed |= SetPersistedCurveReleaseState(
+                monitor,
+                monitor.IsCurveReleased || monitor.IsFailedWhileCurveReleased);
         changed |= SetPersistedCurveReleaseState(NightLightMonitor, NightLightMonitor.IsCurveReleased);
         if (changed) _settings?.Save();
     }
@@ -2937,11 +2952,7 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
             return true;
         }
 
-        if (IsCurveEnabledForStopwatch(monitor))
-        {
-            SliderState engaged = SliderStateMachine.OnCurveEngaged(monitor.SliderState, _isInCurveDisabledPeriod);
-            monitor.SliderState = SliderStateMachine.OnUserRelease(engaged);
-        }
+        if (IsCurveEnabledForStopwatch(monitor)) ApplyPersistedCurveRelease(monitor);
 
         if (!entry.IsCurveReleased)
         {

@@ -433,6 +433,8 @@ public sealed class ProfileManager : IDisposable
                     ? SliderStateMachine.OnUserToggleOn(monitor.SliderState, curveEngaged: false,
                         inDisabledPeriod: false)
                     : SliderStateMachine.OnUserToggleOff(monitor.SliderState);
+                // A Failed monitor applies the membership once it answers again
+                monitor.SetMasterMembershipAfterRecovery(state.IsSliderEnabled);
             }
         }
     }

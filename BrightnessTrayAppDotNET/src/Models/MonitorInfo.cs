@@ -689,6 +689,36 @@ public class MonitorInfo : INotifyPropertyChanged
         return true;
     }
 
+    /// <summary>
+    /// Gives a Failed row a manual curve override to resume after hardware recovery, such as one saved in the last
+    /// session for a display whose first probe failed. Restore paths only see the live Failed state, which no
+    /// transition leaves, so without this the display comes back under the curve. A row excluded from the master
+    /// stays excluded, as a live one would.
+    /// </summary>
+    /// <returns>True when the override was recorded.</returns>
+    public bool ReleaseCurveAfterRecovery()
+    {
+        if (_sliderState != SliderState.Failed
+            || _preFailureSliderState is SliderState.Disabled or SliderState.CurveReleased)
+            return false;
+
+        _preFailureSliderState = SliderState.CurveReleased;
+        return true;
+    }
+
+    /// <summary>
+    /// Applies a profile's master membership to the state a Failed row resumes after hardware recovery, the way the
+    /// row's icon toggle applies it to a live row. No-op unless the row is Failed.
+    /// </summary>
+    public void SetMasterMembershipAfterRecovery(bool included)
+    {
+        if (_sliderState != SliderState.Failed) return;
+
+        _preFailureSliderState = included
+            ? SliderStateMachine.OnUserToggleOn(_preFailureSliderState, curveEngaged: false, inDisabledPeriod: false)
+            : SliderStateMachine.OnUserToggleOff(_preFailureSliderState);
+    }
+
     /// <summary>True when this row participates in master-driven changes (not Disabled, not Failed).</summary>
     public bool IsParticipatingInMaster => _sliderState is not (SliderState.Disabled or SliderState.Failed);
 
