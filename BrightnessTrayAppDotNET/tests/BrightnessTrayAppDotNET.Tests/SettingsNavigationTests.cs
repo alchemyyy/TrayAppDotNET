@@ -31,7 +31,7 @@ public sealed class SettingsNavigationTests
             AppSettings settings = new() { UseWindows11SettingsNavigation = true };
             TrayXmlSerializer.WriteFile(settingsPath, settings);
 
-            AppSettings loaded = AppSettings.LoadOrDefault(settingsPath);
+            AppSettings loaded = AppSettings.ReadOrDefault<AppSettings>(settingsPath);
 
             Assert.True(loaded.UseWindows11SettingsNavigation);
         }
@@ -50,7 +50,7 @@ public sealed class SettingsNavigationTests
             AppSettings settings = new() { SettingsSidebarWidth = 312.5 };
             TrayXmlSerializer.WriteFile(settingsPath, settings);
 
-            AppSettings loaded = AppSettings.LoadOrDefault(settingsPath);
+            AppSettings loaded = AppSettings.ReadOrDefault<AppSettings>(settingsPath);
 
             Assert.Equal(expected: 312.5, loaded.SettingsSidebarWidth);
         }

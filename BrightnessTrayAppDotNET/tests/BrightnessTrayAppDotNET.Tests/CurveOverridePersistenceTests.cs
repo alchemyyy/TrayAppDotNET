@@ -171,7 +171,7 @@ public sealed class CurveOverridePersistenceTests
             });
             TrayXmlSerializer.WriteFile(settingsPath, settings);
 
-            AppSettings restored = AppSettings.LoadOrDefault(settingsPath);
+            AppSettings restored = AppSettings.ReadOrDefault<AppSettings>(settingsPath);
 
             CurveStopwatchEntry entry = Assert.Single(restored.CurveStopwatches);
             Assert.Equal(expected: "monitor:edid:test", entry.SliderKey);
