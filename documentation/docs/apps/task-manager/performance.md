@@ -47,7 +47,7 @@ A line format is text with values in braces. Type `{` and a list of the device's
 | Device | Values |
 | --- | --- |
 | All | `{description}`, `{status}` (e.g. `Collecting throughput...`, only while the device has no sample yet) |
-| CPU | `{utilization}`, `{speed}`, `{baseSpeed}`, `{power}`, `{highestProcessor}`, `{processes}`, `{threads}`, `{handles}`, `{uptime}` |
+| CPU | `{utilization}`, `{speed}`, `{baseSpeed}`, `{power}`, `{highestProcessor}`, `{processes}`, `{threads}`, `{handles}`, `{uptime}`, and one per [power rail](#power): `{coresPower}`, `{graphicsPower}`, `{memoryPower}`, `{socPower}`, or another channel's name in camel case with `Power` appended (`{apuPower}`) |
 | Memory | `{used}`, `{total}`, `{available}`, `{utilization}`, `{compressed}`, `{committed}`, `{cached}` |
 | GPU | `{utilization}`, `{temperature}`, `{power}`, `{clock}`, `{memoryClock}`, `{dedicatedMemory}`, `{sharedMemory}` |
 | Network | `{send}`, `{receive}`, `{linkSpeed}`, `{interface}`, `{adapter}`, `{totalSent}`, `{totalReceived}` |
@@ -89,6 +89,7 @@ Hover any graph, including the small preview graphs in the device list, and a da
 The header shows the processor name. Below the graph:
 
 - **Utilization**, **Average speed**, **Highest core speed**, **Power**, **Highest logical processor**, **Processes**, **Threads**, **Handles**, **Up time**, **Peak all core speed**, **Peak single core speed**
+- One power rail each, where the processor declares it: **Cores power**, **Graphics power**, **Memory power**, **SoC power**, or another channel's name followed by `power` (see [Power](#power))
 - **Sockets**, **Physical cores**, **Logical processors**, **Virtualization**, **L1 cache**, **L2 cache**, **L3 cache**, **Base speed**
 
 **Highest logical processor** is the busiest single logical processor right now. The average **Utilization** hides a single-threaded app pegging one core on a CPU with a lot of them; this doesn't.
@@ -108,6 +109,18 @@ When the CPU is nearly idle, **Average speed** and **Highest core speed** wait u
 ### Power
 
 **Power** is the CPU package power over the last sample, the figure HWiNFO shows as "CPU Package Power". It comes from the energy counters Windows' processor power driver publishes through its Energy Meter Interface (the `RAPL_Package0_PKG` channel, or the socket channel on AMD APUs), read the way Chromium reads them, so it needs neither administrator rights nor an extra driver. It is the processor's own estimate, not a measurement at the wall. After sleep, or a gap of more than four sample intervals (at least five seconds), the next sample only restarts the measurement. It reads `Unavailable` where Windows publishes no package channel, such as in most virtual machines.
+
+Every other channel the energy meters declare is shown as a power rail, a part of the package:
+
+| Rail | Channel |
+| --- | --- |
+| **Cores power** | Intel's and AMD's `RAPL_PackageN_PP0`; without it AMD's `VDDCR_VDD` core voltage rail; without either, the per-core `RAPL_PackageN_CoreM_CORE` channels added up |
+| **Graphics power** | `RAPL_PackageN_PP1`, the integrated graphics. It also becomes the Intel integrated GPU's **Power** (see [GPU](#gpu)) |
+| **Memory power** | `RAPL_PackageN_DRAM` |
+| **SoC power** | AMD's `VDDCR_SOC` |
+| *Name* **power** | Any other channel, named as the processor names it without the trailing `Energy` (`Apu Energy` shows as **Apu power**) |
+
+Rails on a multi-socket system are added up across the packages. A rail whose counter has not moved since the app started reads `Unavailable`: the processor declares the channel but doesn't meter it, as most laptop processors do with `DRAM`. Below 10 W power shows one decimal, and below 1 W two, so an idle rail doesn't round to zero.
 
 ### CPU Graph Views
 
@@ -175,7 +188,7 @@ Selecting a GPU shows its graphs two to a row, with dedicated memory across the 
 
 - The first two engines your GPU reports, usually **3D** and **Copy**, each on its own graph. When it doesn't report enough engines, they're filled in with **3D**, **Copy**, **Video Decode** and **Video Encode**.
 - **Video Decode / Encode**: decode as a solid line, encode as a dashed line in a lighter magenta. The header shows both, decode first.
-- **Power**: what the board draws, as a percentage of its default power limit, or in watts once you turn that on (see below).
+- **Power**: what the board draws, as a percentage of its default power limit, or in watts once you turn that on (see below). An Intel integrated GPU whose driver reports no power shows the processor's **Graphics power** rail instead, in watts.
 - **GPU clock** and **Memory clock**, in MHz. The GPU clock graph tops out at the driver's maximum clock or the highest clock seen, whichever is higher; the memory clock graph at the highest memory clock seen.
 - **Dedicated GPU memory**, against the card's installed memory, which the header shows.
 
@@ -194,7 +207,7 @@ Stats: **Utilization**, **Dedicated GPU memory**, **Shared GPU memory**, **Tempe
 
 Windows reports GPU power as a percentage of the board's default power limit, not in watts. Right-click a GPU's graphs and choose **Show power in watts** to read that limit once through the monitoring library the GPU's driver installs: `nvml.dll` for NVIDIA, `amdadlx64.dll` for AMD, `ControlLib.dll` for Intel. The read runs in a separate short-lived process, so the vendor library is never loaded into Task Manager itself. The limit is saved with the GPU and the vBIOS it was read under, and power is shown in watts from then on. Choosing the entry again switches back to the percentage.
 
-- The entry is greyed out, with the reason in its tooltip, when the driver doesn't report power, when the GPU's vendor has no supported library, or when its library isn't installed.
+- The entry is greyed out, with the reason in its tooltip, when the driver doesn't report power, when the GPU's vendor has no supported library, or when its library isn't installed. For an Intel integrated GPU whose power comes from the processor's graphics rail, it is greyed out and checked, since that power is already in watts.
 - A saved limit is dropped when the GPU's vBIOS changes, since that is what changes a board's default limit, and power goes back to a percentage until you read it again. Raising or lowering the power limit in a tool such as MSI Afterburner doesn't affect it: the percentage is always of the default limit, so the watts stay right.
 - Only NVIDIA has been checked on real hardware. On an RTX 5080, Windows' percentage times NVML's default limit matched `nvidia-smi`'s power draw within about 1.5 W, including with the limit lowered from 360 W to 300 W. Whether AMD and Intel drivers also report a percentage of the default limit is not confirmed, and the AMD reader uses ADLX's maximum total board power, which has not been confirmed to equal the default limit.
 - The **PCIe link** is read with the rest of the GPU's metadata, every five minutes. Whether Windows updates the current link speed when the GPU drops to a lower PCIe generation at idle is not confirmed.

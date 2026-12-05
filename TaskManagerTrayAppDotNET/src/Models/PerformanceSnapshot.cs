@@ -68,6 +68,13 @@ internal sealed record CPUPerformanceSnapshot(
     public double PowerWatts { get; init; }
 
     /// <summary>
+    /// Gets every other channel Windows' energy meters declare (cores, integrated graphics, memory, SoC and any
+    /// channel under its own name), in display order. A rail without <see cref="EnergyMeterRailSnapshot.HasPowerData"/>
+    /// is declared but not metered, or has no reading in this sample.
+    /// </summary>
+    public ReadOnlyMemory<EnergyMeterRailSnapshot> PowerRails { get; init; }
+
+    /// <summary>
     /// Gets the clock of the fastest logical processor while busy, from the latest collection in which any logical
     /// processor had enough busy time to measure, or zero before the first one.
     /// </summary>
@@ -105,6 +112,23 @@ internal sealed record CPUPerformanceSnapshot(
         HandleCount: 0,
         TimeSpan.Zero);
 }
+
+/// <summary>What an energy-meter rail measures; <see cref="Other"/> channels show their own name.</summary>
+internal enum EnergyMeterRailKind
+{
+    Cores,
+    Graphics,
+    Memory,
+    SoC,
+    Other
+}
+
+/// <summary>One energy-meter rail's power over the last sampling interval.</summary>
+internal readonly record struct EnergyMeterRailSnapshot(
+    EnergyMeterRailKind Kind,
+    string Name,
+    bool HasPowerData,
+    double PowerWatts);
 
 /// <summary>Physical and committed-memory values measured from kernel memory APIs.</summary>
 internal sealed record MemoryPerformanceSnapshot(

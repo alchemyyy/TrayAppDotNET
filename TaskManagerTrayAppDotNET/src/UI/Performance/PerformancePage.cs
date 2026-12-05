@@ -18,7 +18,8 @@ namespace TaskManagerTrayAppDotNET.UI.Performance;
 /// <summary>Displays direct-OS CPU, memory, GPU, network, and disk performance snapshots.</summary>
 internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
 {
-    private const int MaximumDetailStatistics = 20;
+    // The CPU's 19 statistics plus its energy-meter rails, of which client parts declare four
+    private const int MaximumDetailStatistics = 32;
     private const double BytesPerGibibyte = 1_073_741_824;
 
     private readonly AppSettings _settings;
@@ -1454,9 +1455,12 @@ internal sealed class PerformancePage : TaskManagerPageLayout, IDisposable
             _settings.GPUPowerLimits,
             identity.DeviceInstanceID);
         bool hasCurrentLimit = record != null && GPUPowerLimitCollection.IsCurrent(record, identity.VBIOSVersion);
-        bool showsWatts = hasCurrentLimit && record!.ShowWatts;
+        bool hasMeasuredWatts = GPU?.Details is { HasPowerData: false, HasPowerWattsData: true };
+        bool showsWatts = hasMeasuredWatts || (hasCurrentLimit && record!.ShowWatts);
         bool isReading = _gpuPowerLimitReads.Contains(identity.DeviceInstanceID);
-        string? disabledReason = GPU?.Details?.HasPowerData != true || identity.DeviceInstanceID.Length == 0
+        string? disabledReason = hasMeasuredWatts
+            ? L(nameof(AppStrings.Perf_GPUMenu_MeasuredPowerTip))
+            : GPU?.Details?.HasPowerData != true || identity.DeviceInstanceID.Length == 0
             ? L(nameof(AppStrings.Perf_GPUMenu_NoPowerDataTip))
             : hasCurrentLimit
                 ? null

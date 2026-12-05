@@ -381,9 +381,15 @@
   in a child process (`TaskManagerTrayAppDotNET.exe --read-gpu-power-limit`, checked in `Program.Main` before every
   mode but the elevated task start); the result is `AppSettings.GPUPowerLimits` (`Models/GPUPowerLimitRecord.cs`),
   keyed by device instance ID and invalidated by a vBIOS change. Only the NVML path is verified on hardware
-- CPU package power: `Services/CPUPowerSampler.cs` reads Windows' Energy Meter Interface (EMI) IOCTLs, as Chromium's
-  `energy_metrics_provider_win.cc` does: one EMI device per core, the package channel (`RAPL_PackageN_PKG`, or an AMD
-  APU's socket channel) on one of them; picowatt-hours over 100 ns timestamps, no elevation or driver needed
+- CPU package power and energy-meter rails: `Services/EnergyMeterSampler.cs` reads every channel of Windows' Energy
+  Meter Interface (EMI) IOCTLs, as Chromium's `energy_metrics_provider_win.cc` does: one EMI device per core repeating
+  the socket-wide channels (deduplicated by name); the package channel (`RAPL_PackageN_PKG`, or an AMD APU's socket
+  channel) becomes `CPUPerformanceSnapshot.PowerWatts`, the rest `PowerRails` (`PlanRails`: cores from `PP0`, else
+  `VDDCR_VDD`, else the per-core channels; graphics `PP1`; memory `DRAM`; SoC `VDDCR_SOC`; anything else by name). A
+  channel that never advances is unmetered and stays `Unavailable`. `PerformanceSnapshotService.ApplyGraphicsRail`
+  gives the Intel integrated GPU (vendor 8086 at PCI 00:02.0) the `PP1` rail as
+  `GPUPerformanceDetailsSnapshot.PowerWatts` when its driver reports no power percentage; picowatt-hours over 100 ns
+  timestamps, no elevation or driver needed
 - Always run as administrator (Task Manager as a setting, Fan Control always): Common's
   `TrayAppDotNETCommon/src/Services/Install/ElevatedStartTask.cs` (`TrayAppDotNETElevatedStartTask`, one instance per
   app in its `AppServices.ElevatedStart`: per-account highest-privileges scheduled task, hand-off, Fan Control's

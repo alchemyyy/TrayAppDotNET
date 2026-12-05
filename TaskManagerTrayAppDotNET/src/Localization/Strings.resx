@@ -1386,6 +1386,22 @@
   <data name="Perf_Label_Power" xml:space="preserve">
     <value>Power</value>
   </data>
+  <data name="Perf_Label_CoresPower" xml:space="preserve">
+    <value>Cores power</value>
+  </data>
+  <data name="Perf_Label_GraphicsPower" xml:space="preserve">
+    <value>Graphics power</value>
+  </data>
+  <data name="Perf_Label_MemoryPower" xml:space="preserve">
+    <value>Memory power</value>
+  </data>
+  <data name="Perf_Label_SoCPower" xml:space="preserve">
+    <value>SoC power</value>
+  </data>
+  <data name="Perf_Label_RailPower" xml:space="preserve">
+    <value>{0} power</value>
+    <comment>{0}: an energy meter channel's name as the hardware reports it, such as Apu</comment>
+  </data>
   <data name="Perf_Label_GPUClock" xml:space="preserve">
     <value>GPU clock</value>
   </data>
@@ -1426,6 +1442,9 @@
   </data>
   <data name="Perf_GPUMenu_NoPowerDataTip" xml:space="preserve">
     <value>This GPU's driver does not report power to Windows.</value>
+  </data>
+  <data name="Perf_GPUMenu_MeasuredPowerTip" xml:space="preserve">
+    <value>Power is measured in watts by the processor's energy meter, which covers its integrated graphics.</value>
   </data>
   <data name="Perf_GPUMenu_ReadFailedTip" xml:space="preserve">
     <value>The last attempt to read the power limit failed: {0}</value>

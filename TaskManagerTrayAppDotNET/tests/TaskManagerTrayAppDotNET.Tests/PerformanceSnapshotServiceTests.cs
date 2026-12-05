@@ -171,4 +171,35 @@ public sealed class PerformanceSnapshotServiceTests
             Assert.NotNull(disk.Details);
         });
     }
+
+    [Fact]
+    public void OnlyAnIntelIntegratedGPUWithoutDriverPowerTakesTheGraphicsRail()
+    {
+        EnergyMeterRailSnapshot graphics = new(EnergyMeterRailKind.Graphics, string.Empty, HasPowerData: true, PowerWatts: 4.2);
+        GPUPerformanceDetailsSnapshot integrated = DetailsAt(GPUVendorFormatting.IntelVendorID, bus: 0, device: 2);
+
+        GPUPerformanceDetailsSnapshot result = PerformanceSnapshotService.ApplyGraphicsRail(integrated, graphics);
+        Assert.True(result.HasPowerWattsData);
+        Assert.Equal(4.2, result.PowerWatts);
+
+        // A discrete Arc card, another vendor, a driver that reports power, or an unmetered rail keep their own
+        Assert.False(PerformanceSnapshotService.ApplyGraphicsRail(
+            DetailsAt(GPUVendorFormatting.IntelVendorID, bus: 3, device: 0), graphics).HasPowerWattsData);
+        Assert.False(PerformanceSnapshotService.ApplyGraphicsRail(
+            DetailsAt(GPUVendorFormatting.NVIDIAVendorID, bus: 0, device: 2), graphics).HasPowerWattsData);
+        Assert.False(PerformanceSnapshotService.ApplyGraphicsRail(
+            integrated with { HasPowerData = true, PowerPercent = 30 }, graphics).HasPowerWattsData);
+        Assert.False(PerformanceSnapshotService.ApplyGraphicsRail(
+            integrated, graphics with { HasPowerData = false }).HasPowerWattsData);
+    }
+
+    private static GPUPerformanceDetailsSnapshot DetailsAt(ushort vendorID, uint bus, uint device) =>
+        GPUPerformanceDetailsSnapshot.Empty with
+        {
+            Identity = GPUAdapterIdentity.Empty with
+            {
+                HardwareID = new GPUHardwareID(HasValue: true, vendorID, DeviceID: 0x7D55, 0, 0, Revision: 0),
+                Address = new GPUPCIAddress(HasValue: true, bus, device, Function: 0)
+            }
+        };
 }

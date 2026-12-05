@@ -15,7 +15,7 @@ internal static class PerformanceHistoryFile
 {
     private const string FileName = "performance-history.bin";
     private const int Magic = 0x48504D54; // "TMPH"
-    private const int FormatVersion = 2;
+    private const int FormatVersion = 3;
     private const int MaximumListCount = 4_096;
 
     public static string GetDefaultPath() => Path.Combine(AppSettings.GetDefaultDirectory(), FileName);
@@ -349,6 +349,8 @@ internal static class PerformanceHistoryFile
 
             writer.Write(details.HasPowerData);
             writer.Write(details.PowerPercent);
+            writer.Write(details.HasPowerWattsData);
+            writer.Write(details.PowerWatts);
             writer.Write(details.HasClockData);
             writer.Write(details.ClockHertz);
             writer.Write(details.MaximumClockHertz);
@@ -425,6 +427,8 @@ internal static class PerformanceHistoryFile
             Engines = engines,
             HasPowerData = reader.ReadBoolean(),
             PowerPercent = reader.ReadDouble(),
+            HasPowerWattsData = reader.ReadBoolean(),
+            PowerWatts = reader.ReadDouble(),
             HasClockData = reader.ReadBoolean(),
             ClockHertz = reader.ReadUInt64(),
             MaximumClockHertz = reader.ReadUInt64(),

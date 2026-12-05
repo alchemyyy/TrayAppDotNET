@@ -126,6 +126,38 @@ public sealed class PerformanceDevicePresentationTests
             "Maximum speed" or "Cores" or "Logical cores" or "Highest logical core");
     }
 
+    [Fact]
+    public void CPURailsLeadTheMetadataAndAnUnmeteredRailIsUnavailable()
+    {
+        CPUPerformanceSnapshot CPU = CPUPerformanceSnapshot.Empty with
+        {
+            PowerRails = new EnergyMeterRailSnapshot[]
+            {
+                new(EnergyMeterRailKind.Cores, string.Empty, HasPowerData: true, PowerWatts: 15.04),
+                new(EnergyMeterRailKind.Graphics, string.Empty, HasPowerData: true, PowerWatts: 0.06),
+                new(EnergyMeterRailKind.Memory, string.Empty, HasPowerData: false, PowerWatts: 0),
+                new(EnergyMeterRailKind.Other, "Apu", HasPowerData: true, PowerWatts: 21)
+            }
+        };
+        PerformanceSnapshot snapshot = PerformanceSnapshot.Empty with { CPU = CPU };
+
+        PerformanceDevicePresentation device = PerformanceDevicePresentationFactory.Create(snapshot)
+            .Single(static candidate => candidate.Kind == PerformanceDeviceKind.CPU);
+
+        Assert.Equal(
+            [
+                (L(nameof(AppStrings.Perf_Label_CoresPower)), "15 W"),
+                (L(nameof(AppStrings.Perf_Label_GraphicsPower)), 0.06.ToString("N2", CultureInfo.CurrentCulture) + " W"),
+                (L(nameof(AppStrings.Perf_Label_MemoryPower)), Unavailable),
+                (string.Format(CultureInfo.CurrentCulture, L(nameof(AppStrings.Perf_Label_RailPower)), "Apu"), "21 W")
+            ],
+            device.Statistics.ToArray().Skip(11).Take(4).Select(static statistic => (statistic.Label, statistic.Value)));
+        PerformanceCardValue[] cardValues = device.CardValues.ToArray();
+        Assert.Equal("15 W", cardValues.Single(static value => value.Name == "coresPower").Value);
+        Assert.Null(cardValues.Single(static value => value.Name == "memoryPower").Value);
+        Assert.Equal("21 W", cardValues.Single(static value => value.Name == "apuPower").Value);
+    }
+
     [Theory]
     [InlineData(true, "988", "19,241", "930,762")]
     [InlineData(false, null, null, null)]

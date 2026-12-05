@@ -23,6 +23,7 @@ internal sealed class GPUPerformanceDetailsView : Grid
     private const int MemoryClockCell = 5;
     private const int HalfWidthCellCount = 6;
     private const double MinimumPowerScalePercent = 100;
+    private const double MinimumPowerScaleWatts = 10;
 
     // Video Decode precedes Video Encode so the paired cell draws decode solid and encode dashed
     private static readonly string[] PreferredEngineNames =
@@ -74,7 +75,10 @@ internal sealed class GPUPerformanceDetailsView : Grid
     private double _powerLimitWatts = double.NaN;
     private string? _powerStatus;
     private bool _hasPowerSample;
-    private double _latestPowerPercent;
+
+    // Power history holds percent of the default limit, or watts when an energy meter supplies them
+    private bool _powerIsWatts;
+    private double _latestPower;
     private PerformanceDeviceAccent _accent;
 
     public GPUPerformanceDetailsView(
@@ -285,6 +289,7 @@ internal sealed class GPUPerformanceDetailsView : Grid
         _memoryClockHistory = CreateMetricHistory();
         _dedicatedMemoryHistory = CreateMetricHistory();
         _powerGraph.SetHistories(_powerHistory, secondaryHistory: null);
+        _powerIsWatts = false;
         _powerGraph.SetMaximumValue(MinimumPowerScalePercent);
         _clockGraph.SetHistories(_clockHistory, secondaryHistory: null);
         _memoryClockGraph.SetHistories(_memoryClockHistory, secondaryHistory: null);
@@ -308,12 +313,25 @@ internal sealed class GPUPerformanceDetailsView : Grid
         {
             AppendEngines(snapshot.CapturedTimestamp, selectedGPU);
             GPUPerformanceDetailsSnapshot? details = selectedGPU.Details;
-            _hasPowerSample = details?.HasPowerData == true;
+            bool hasPowerPercent = details?.HasPowerData == true;
+            bool hasPowerWatts = !hasPowerPercent && details?.HasPowerWattsData == true;
+            _hasPowerSample = hasPowerPercent || hasPowerWatts;
             if (_hasPowerSample)
             {
-                _latestPowerPercent = details!.PowerPercent;
-                _powerHistory.Add(snapshot.CapturedTimestamp, _latestPowerPercent);
-                _powerGraph.SetMaximumValue(Math.Max(MinimumPowerScalePercent, _powerHistory.GetMaximumValue()));
+                // Percent and watts cannot share one history or scale
+                if (hasPowerWatts != _powerIsWatts)
+                {
+                    _powerIsWatts = hasPowerWatts;
+                    _powerHistory = CreateMetricHistory();
+                    _powerHistory.AdvanceTo(snapshot.CapturedTimestamp);
+                    _powerGraph.SetHistories(_powerHistory, secondaryHistory: null);
+                }
+
+                _latestPower = hasPowerWatts ? details!.PowerWatts : details!.PowerPercent;
+                _powerHistory.Add(snapshot.CapturedTimestamp, _latestPower);
+                _powerGraph.SetMaximumValue(Math.Max(
+                    _powerIsWatts ? MinimumPowerScaleWatts : MinimumPowerScalePercent,
+                    _powerHistory.GetMaximumValue()));
             }
 
             UpdatePowerLabel();
@@ -519,17 +537,23 @@ internal sealed class GPUPerformanceDetailsView : Grid
     private static string FormatHoverPercent(double value) =>
         string.Concat(value.ToString(format: "N0", CultureInfo.CurrentCulture), "%");
 
-    private string FormatPowerValue(double percent) =>
-        PerformanceDevicePresentationFactory.FormatGPUPower(percent, _powerLimitWatts);
+    private string FormatPowerValue(double value) =>
+        _powerIsWatts
+            ? PerformanceDevicePresentationFactory.FormatWatts(value)
+            : PerformanceDevicePresentationFactory.FormatGPUPower(value, _powerLimitWatts);
 
     private void UpdatePowerLabel() =>
         _powerValueLabel.Text = _powerStatus
                                 ?? (_hasPowerSample
                                     ? ToText(
-                                        PerformanceDevicePresentationFactory.AppendGPUPower(
-                                            RentTextBuilder(),
-                                            _latestPowerPercent,
-                                            _powerLimitWatts),
+                                        _powerIsWatts
+                                            ? PerformanceDevicePresentationFactory.AppendWatts(
+                                                RentTextBuilder(),
+                                                _latestPower)
+                                            : PerformanceDevicePresentationFactory.AppendGPUPower(
+                                                RentTextBuilder(),
+                                                _latestPower,
+                                                _powerLimitWatts),
                                         _powerValueLabel.Text)
                                     : Unavailable);
 

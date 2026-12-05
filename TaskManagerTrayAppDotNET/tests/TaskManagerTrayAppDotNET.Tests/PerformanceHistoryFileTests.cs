@@ -65,6 +65,8 @@ public sealed class PerformanceHistoryFileTests
         Assert.Equal("3D", Assert.Single(gpu.Engines.ToArray()).Name);
         Assert.Equal(1_500_000_000UL, gpu.Details!.ClockHertz);
         Assert.Equal(55, gpu.Details.PowerPercent);
+        Assert.True(gpu.Details.HasPowerWattsData);
+        Assert.Equal(4.5, gpu.Details.PowerWatts);
         NetworkPerformanceSnapshot network = Assert.Single(restored.Networks.ToArray());
         Assert.Equal(1_000, network.SendBytesPerSecond);
         Assert.Equal(1_000_000_000, network.LinkSpeedBitsPerSecond);
@@ -217,6 +219,8 @@ public sealed class PerformanceHistoryFileTests
                     {
                         HasPowerData = true,
                         PowerPercent = 55,
+                        HasPowerWattsData = true,
+                        PowerWatts = 4.5,
                         HasClockData = true,
                         ClockHertz = 1_500_000_000,
                         MaximumClockHertz = 2_000_000_000

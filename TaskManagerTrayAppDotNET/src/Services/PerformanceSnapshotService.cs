@@ -41,7 +41,7 @@ internal sealed class PerformanceSnapshotService : IDisposable
     private readonly DiskPerformanceSampler _diskSampler = new();
     private readonly GPUPerformanceSampler _gpuSampler = new();
     private readonly GPUPerformanceDetailsReader _gpuDetailsReader = new();
-    private readonly CPUPowerSampler _cpuPowerSampler = new();
+    private readonly EnergyMeterSampler _energyMeterSampler = new();
     private readonly Thread _samplingThread;
     private readonly Action _notifySnapshotUpdated;
     private readonly GPUPerformanceDetailsFactory _createGPUDetails;
@@ -50,6 +50,9 @@ internal sealed class PerformanceSnapshotService : IDisposable
     private PerformanceSnapshot[] _snapshotHistory;
     private DiskDeviceMetadataSnapshot[] _diskMetadata = [];
     private PerformanceSnapshot _latestSnapshot = PerformanceSnapshot.Empty;
+
+    // The current sample's integrated-graphics rail, read with the CPU before the GPUs are sampled
+    private EnergyMeterRailSnapshot _graphicsRail;
     private int _historyStartIndex;
     private int _historyCount;
     private int _sampleIntervalMilliseconds;
@@ -506,7 +509,7 @@ internal sealed class PerformanceSnapshotService : IDisposable
                 engines,
                 hasUtilizationSample,
                 out string? error);
-            if (string.IsNullOrWhiteSpace(error)) return details;
+            if (string.IsNullOrWhiteSpace(error)) return ApplyGraphicsRail(details, _graphicsRail);
 
             _gpuDetailsFailed = true;
             if (!_gpuDetailsFailureLogged)
@@ -515,7 +518,7 @@ internal sealed class PerformanceSnapshotService : IDisposable
                 TADNLog.Log($"PerformanceSnapshotService GPU details provider: {error}");
             }
 
-            return details;
+            return ApplyGraphicsRail(details, _graphicsRail);
         }
         catch (Exception exception) when (IsRecoverableProviderException(exception))
         {
@@ -523,6 +526,26 @@ internal sealed class PerformanceSnapshotService : IDisposable
             LogFailureOnce(ref _gpuDetailsFailureLogged, provider: "GPU details", exception);
             return GPUPerformanceDetailsSnapshot.Empty;
         }
+    }
+
+    /// <summary>
+    /// Gives an Intel integrated GPU whose driver reports no power the RAPL graphics channel (<c>PP1</c>), which
+    /// meters the graphics inside the CPU package. Intel puts its integrated GPU at PCI 00:02.0; a discrete Arc card
+    /// sits behind a root port on another bus, so the address alone tells them apart.
+    /// </summary>
+    internal static GPUPerformanceDetailsSnapshot ApplyGraphicsRail(
+        GPUPerformanceDetailsSnapshot details,
+        EnergyMeterRailSnapshot graphicsRail)
+    {
+        GPUAdapterIdentity identity = details.Identity;
+        if (details.HasPowerData
+            || graphicsRail is not { Kind: EnergyMeterRailKind.Graphics, HasPowerData: true }
+            || !identity.HardwareID.HasValue
+            || identity.HardwareID.VendorID != GPUVendorFormatting.IntelVendorID
+            || identity.Address is not { HasValue: true, Bus: 0, Device: 2, Function: 0 })
+            return details;
+
+        return details with { HasPowerWattsData = true, PowerWatts = graphicsRail.PowerWatts };
     }
 
     private NetworkPerformanceSnapshot[] SampleNetworks()
@@ -608,7 +631,11 @@ internal sealed class PerformanceSnapshotService : IDisposable
         // A gap of several intervals means sleep or a stalled sampler; averaging over it would understate power
         TimeSpan maximumPowerSpan = TimeSpan.FromMilliseconds(
             Math.Max(4L * Volatile.Read(ref _sampleIntervalMilliseconds), MinimumPowerSpanMilliseconds));
-        bool hasPowerData = _cpuPowerSampler.TrySample(maximumPowerSpan, out double powerWatts);
+        bool hasPowerData = _energyMeterSampler.TrySample(
+            maximumPowerSpan,
+            out double powerWatts,
+            out ReadOnlyMemory<EnergyMeterRailSnapshot> powerRails);
+        _graphicsRail = FindGraphicsRail(powerRails.Span);
 
         return new CPUPerformanceSnapshot(
             CPUPerformanceSnapshot.StableDeviceID,
@@ -640,9 +667,20 @@ internal sealed class PerformanceSnapshotService : IDisposable
             CoreClassTopology = _cpuCoreClassTopology,
             HasPowerData = hasPowerData,
             PowerWatts = powerWatts,
+            PowerRails = powerRails,
             HighestCoreSpeedHertz = metadata.HighestCoreSpeedHertz,
             PeakSingleCoreSpeedHertz = _peakSingleCoreCPUSpeedHertz
         };
+    }
+
+    private static EnergyMeterRailSnapshot FindGraphicsRail(ReadOnlySpan<EnergyMeterRailSnapshot> rails)
+    {
+        foreach (EnergyMeterRailSnapshot rail in rails)
+        {
+            if (rail.Kind == EnergyMeterRailKind.Graphics) return rail;
+        }
+
+        return default;
     }
 
     private MemoryPerformanceSnapshot CreateMemorySnapshot(
@@ -864,11 +902,11 @@ internal sealed class PerformanceSnapshotService : IDisposable
         {
             try
             {
-                _cpuPowerSampler.Dispose();
+                _energyMeterSampler.Dispose();
             }
             catch (Exception exception)
             {
-                TADNLog.Log($"PerformanceSnapshotService CPU power disposal: {exception}");
+                TADNLog.Log($"PerformanceSnapshotService energy meter disposal: {exception}");
             }
 
             try

@@ -205,11 +205,16 @@ internal static class PerformanceDevicePresentationFactory
             : builder.Append(CultureInfo.CurrentCulture, $"{percentOfDefaultLimit:N0}%");
     }
 
-    /// <summary>Formats a power reading in whole watts.</summary>
+    /// <summary>Formats a power reading in whole watts, with more decimals below 10 W and 1 W, where rails idle.</summary>
     internal static string FormatWatts(double watts) => AppendWatts(RentTextBuilder(), watts).ToString();
 
-    private static StringBuilder AppendWatts(StringBuilder builder, double watts) =>
-        builder.Append(CultureInfo.CurrentCulture, $"{watts:N0} W");
+    internal static StringBuilder AppendWatts(StringBuilder builder, double watts) =>
+        watts switch
+        {
+            < 0.995 => builder.Append(CultureInfo.CurrentCulture, $"{watts:N2} W"),
+            < 9.95 => builder.Append(CultureInfo.CurrentCulture, $"{watts:N1} W"),
+            _ => builder.Append(CultureInfo.CurrentCulture, $"{watts:N0} W")
+        };
 
     /// <summary>Calculates the normalized network value used by cards and history graphs.</summary>
     public static bool TryGetNetworkUtilization(
@@ -252,6 +257,19 @@ internal static class PerformanceDevicePresentationFactory
         string? threads = sample.HasProcessTotals ? FormatCountValue(sample.ThreadCount) : null;
         string? handles = sample.HasProcessTotals ? FormatCountValue(sample.HandleCount) : null;
         string uptime = FormatUptime(sample.Uptime);
+        ReadOnlySpan<EnergyMeterRailSnapshot> rails = sample.PowerRails.Span;
+        PerformanceCardValue[] railCardValues = new PerformanceCardValue[rails.Length];
+        PerformanceStatistic[] railStatistics = new PerformanceStatistic[rails.Length];
+        for (int railIndex = 0; railIndex < rails.Length; railIndex++)
+        {
+            EnergyMeterRailSnapshot rail = rails[railIndex];
+            string? railPower = rail.HasPowerData && double.IsFinite(rail.PowerWatts) && rail.PowerWatts >= 0
+                ? FormatWatts(rail.PowerWatts)
+                : null;
+            railCardValues[railIndex] = new PerformanceCardValue(GetRailCardValueName(rail), railPower);
+            railStatistics[railIndex] = new PerformanceStatistic(GetRailLabel(rail), railPower ?? Unavailable);
+        }
+
         PerformanceCardValue[] cardValues =
         [
             new(PerformanceCardValueNames.Status, sample.HasUtilizationSample ? null : Unavailable),
@@ -263,7 +281,8 @@ internal static class PerformanceDevicePresentationFactory
             new(Name: "processes", processes),
             new(Name: "threads", threads),
             new(Name: "handles", handles),
-            new(Name: "uptime", uptime)
+            new(Name: "uptime", uptime),
+            .. railCardValues
         ];
         PerformanceStatistic[] statistics =
         [
@@ -290,6 +309,8 @@ internal static class PerformanceDevicePresentationFactory
                 sample.PeakSingleCoreSpeedHertz > 0
                     ? FormatHertz(sample.PeakSingleCoreSpeedHertz)
                     : Unavailable),
+            // Rails lead the metadata, after the 11 emphasized values
+            .. railStatistics,
             new(Label: L(nameof(AppStrings.Perf_Label_Sockets)), FormatCount(sample.SocketCount)),
             new(Label: L(nameof(AppStrings.Perf_Label_PhysicalCores)), FormatCount(sample.CoreCount)),
             new(Label: L(nameof(AppStrings.Perf_Label_LogicalProcessors)), FormatCount(sample.LogicalProcessorCount)),
@@ -311,6 +332,52 @@ internal static class PerformanceDevicePresentationFactory
             sample.UtilizationPercent,
             cardValues,
             statistics);
+    }
+
+    private static string GetRailLabel(EnergyMeterRailSnapshot rail) =>
+        rail.Kind switch
+        {
+            EnergyMeterRailKind.Cores => L(nameof(AppStrings.Perf_Label_CoresPower)),
+            EnergyMeterRailKind.Graphics => L(nameof(AppStrings.Perf_Label_GraphicsPower)),
+            EnergyMeterRailKind.Memory => L(nameof(AppStrings.Perf_Label_MemoryPower)),
+            EnergyMeterRailKind.SoC => L(nameof(AppStrings.Perf_Label_SoCPower)),
+            _ => F(nameof(AppStrings.Perf_Label_RailPower), rail.Name)
+        };
+
+    /// <summary>
+    /// Names a rail's card value: <c>coresPower</c>, <c>graphicsPower</c>, <c>memoryPower</c>, <c>socPower</c>, or
+    /// an other channel's name in camel case with <c>Power</c> appended (<c>Apu</c> becomes <c>apuPower</c>).
+    /// </summary>
+    internal static string GetRailCardValueName(EnergyMeterRailSnapshot rail)
+    {
+        switch (rail.Kind)
+        {
+            case EnergyMeterRailKind.Cores: return "coresPower";
+            case EnergyMeterRailKind.Graphics: return "graphicsPower";
+            case EnergyMeterRailKind.Memory: return "memoryPower";
+            case EnergyMeterRailKind.SoC: return "socPower";
+        }
+
+        StringBuilder builder = RentTextBuilder();
+        bool upperNext = false;
+        foreach (char character in rail.Name)
+        {
+            if (!char.IsAsciiLetterOrDigit(character))
+            {
+                upperNext = builder.Length > 0;
+                continue;
+            }
+
+            builder.Append(
+                builder.Length == 0
+                    ? char.ToLowerInvariant(character)
+                    : upperNext
+                        ? char.ToUpperInvariant(character)
+                        : character);
+            upperNext = false;
+        }
+
+        return builder.Append("Power").ToString();
     }
 
     private static PerformanceDevicePresentation CreateMemory(
@@ -488,7 +555,9 @@ internal static class PerformanceDevicePresentationFactory
             : Unavailable;
         string? power = details?.HasPowerData == true
             ? FormatGPUPower(details.PowerPercent, powerLimitWatts)
-            : null;
+            : details?.HasPowerWattsData == true
+                ? FormatWatts(details.PowerWatts)
+                : null;
         string? clock = details?.HasClockData == true ? FormatMegahertz(details.ClockHertz) : null;
         string? memoryClock = details?.HasMemoryClockData == true ? FormatMegahertz(details.MemoryClockHertz) : null;
         string driverVersion = details != null

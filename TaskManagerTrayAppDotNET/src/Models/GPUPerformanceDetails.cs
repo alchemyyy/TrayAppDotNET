@@ -7,7 +7,10 @@ internal readonly record struct GPUPerformanceDetailEngineSnapshot(
     bool HasUtilizationSample,
     double UtilizationPercent);
 
-/// <summary>Additional dynamic and static values shown by the GPU device detail page.</summary>
+/// <summary>
+/// Additional dynamic and static values shown by the GPU device detail page. Power comes either from the driver, as
+/// <see cref="PowerPercent"/> of the default power limit, or from an energy meter, as <see cref="PowerWatts"/>.
+/// </summary>
 internal sealed record GPUPerformanceDetailsSnapshot(
     ReadOnlyMemory<GPUPerformanceDetailEngineSnapshot> Engines,
     bool HasTemperatureData,
@@ -28,6 +31,15 @@ internal sealed record GPUPerformanceDetailsSnapshot(
     ulong HardwareReservedMemoryBytes,
     GPUAdapterIdentity Identity)
 {
+    /// <summary>Gets whether <see cref="PowerWatts"/> holds a measured power reading for this sample.</summary>
+    public bool HasPowerWattsData { get; init; }
+
+    /// <summary>
+    /// Gets the power an energy meter measured over the last sampling interval, used only when the driver reports
+    /// no <see cref="PowerPercent"/>: an Intel integrated GPU's RAPL graphics channel.
+    /// </summary>
+    public double PowerWatts { get; init; }
+
     public static GPUPerformanceDetailsSnapshot Empty { get; } = new(
         ReadOnlyMemory<GPUPerformanceDetailEngineSnapshot>.Empty,
         HasTemperatureData: false,
