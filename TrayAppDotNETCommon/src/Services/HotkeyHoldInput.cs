@@ -79,6 +79,13 @@ internal sealed class HotkeyHoldInput(uint modifiers, uint virtualKey, Func<int,
         return steps == 0 ? HotkeyHoldDecision.Swallow : Adjust(steps, StepFromModifiers());
     }
 
+    /// <summary>
+    /// Takes whole precision touchpad scroll steps, positive for fingers moving up; each steps the target like a wheel
+    /// notch. Raw input only observes touchpad scrolling, so the foreground window still sees it.
+    /// </summary>
+    public HotkeyHoldDecision OnTouchpadScroll(int steps) =>
+        steps == 0 ? HotkeyHoldDecision.PassThrough : Adjust(steps, StepFromModifiers());
+
     /// <summary>Whether Windows reports every modifier of the combination down, on either side.</summary>
     public bool AreModifiersHeld() =>
         (!Holds(HotkeyModifiers.Win) || isKeyDown(User32.VK_LWIN) || isKeyDown(User32.VK_RWIN))

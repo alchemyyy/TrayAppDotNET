@@ -3,82 +3,133 @@ using System.Runtime.InteropServices;
 namespace TrayAppDotNETCommon.Interop;
 
 /// <summary>
-/// Raw Input subscription helpers.
-/// Used by the shell tray icon host to receive WM_INPUT (mouse wheel and precision touchpad reports) only while the
-/// cursor is over the tray icon - no global hooks.
+/// Raw Input subscription helpers. Used by the shell tray icon host to receive WM_INPUT (mouse wheel and precision
+/// touchpad reports) only while the cursor is over the tray icon, and by a held hotkey for touchpad reports while it
+/// runs - no global hooks.
 /// </summary>
+/// <remarks>
+/// Windows keeps one raw input target per usage for the whole process, and removing a usage removes it for every
+/// window. Each window registers through here, so a usage goes to the window that registered it last, held-hotkey
+/// windows ahead of the rest, and returns to the next window still asking for it when that one unregisters.
+/// </remarks>
 public static class InputHelper
 {
     // x64 layout: RAWINPUTHEADER is 24 bytes, RAWHID's two counts follow it, then the report bytes
     private const int RawInputUnionOffset = 24;
     private const int RawHidDataOffset = RawInputUnionOffset + 8;
 
-    private static readonly RawInputRegistration[] RawInputRegistrations =
+    private static readonly RawInputRegistration TouchpadRegistration =
+        new(Name: "digitizer-touchpad", User32.HID_USAGE_PAGE_DIGITIZER, User32.HID_USAGE_DIGITIZER_TOUCH_PAD);
+
+    private static readonly RawInputRegistration[] MouseRegistrations =
     [
         new(Name: "generic-mouse", User32.HID_USAGE_PAGE_GENERIC, User32.HID_USAGE_GENERIC_MOUSE),
         new(Name: "generic-pointer", User32.HID_USAGE_PAGE_GENERIC, User32.HID_USAGE_GENERIC_POINTER),
         new(Name: "generic-wheel", User32.HID_USAGE_PAGE_GENERIC, User32.HID_USAGE_GENERIC_WHEEL),
-        new(Name: "digitizer-touchpad", User32.HID_USAGE_PAGE_DIGITIZER, User32.HID_USAGE_DIGITIZER_TOUCH_PAD)
+        TouchpadRegistration
     ];
 
-    public static bool RegisterForMouseInput(IntPtr handle)
-    {
-        bool anyRegistered = false;
-        foreach (RawInputRegistration registration in RawInputRegistrations)
-        {
-            User32.RAWINPUTDEVICE device = new()
-            {
-                usUsagePage = registration.UsagePage,
-                usUsage = registration.Usage,
-                dwFlags = User32.RIDEV_INPUTSINK | User32.RIDEV_DEVNOTIFY,
-                hwndTarget = handle
-            };
+    private static readonly RawInputRegistration[] TouchpadRegistrations = [TouchpadRegistration];
 
-            if (RegisterRawInputDevice(device))
+    private static readonly Lock RegistrationLock = new();
+
+    // Later entries win a usage; entries that take precedence always follow the rest
+    private static readonly List<RawInputOwner> Owners = [];
+
+    /// <summary>Routes mouse, wheel and touchpad input to <paramref name="handle"/>, even in the background.</summary>
+    public static bool RegisterForMouseInput(IntPtr handle) =>
+        Register(new RawInputOwner(
+            handle,
+            MouseRegistrations,
+            User32.RIDEV_INPUTSINK | User32.RIDEV_DEVNOTIFY,
+            TakesPrecedence: false));
+
+    /// <summary>
+    /// Routes precision touchpad reports to <paramref name="handle"/>, even in the background, ahead of
+    /// <see cref="RegisterForMouseInput"/> windows.
+    /// </summary>
+    public static bool RegisterForTouchpadInput(IntPtr handle) =>
+        Register(new RawInputOwner(handle, TouchpadRegistrations, User32.RIDEV_INPUTSINK, TakesPrecedence: true));
+
+    /// <summary>Stops routing input to <paramref name="handle"/>; its usages return to the windows still asking.</summary>
+    public static bool UnregisterRawInput(IntPtr handle)
+    {
+        lock (RegistrationLock)
+        {
+            int index = Owners.FindIndex(owner => owner.Handle == handle);
+            if (index < 0) return true;
+
+            RawInputOwner removed = Owners[index];
+            bool allApplied = true;
+            foreach (RawInputRegistration registration in removed.Registrations)
             {
-                anyRegistered = true;
-                continue;
+                // A later window holds the usage already and keeps it
+                if (!ReferenceEquals(EffectiveOwner(registration), removed)) continue;
+
+                allApplied &= Apply(registration, EffectiveOwner(registration, excluding: removed));
             }
 
-            TADNLog.LogDebug(
-                "TrayInputDiag.RawInput.Register failed: "
-                + $"{registration.Name} page=0x{registration.UsagePage:X2} usage=0x{registration.Usage:X2} "
-                + $"error={Marshal.GetLastWin32Error()}");
+            Owners.RemoveAt(index);
+            return allApplied;
         }
-
-        return anyRegistered;
     }
 
-    public static bool UnregisterForMouseInput()
+    private static bool Register(RawInputOwner owner)
     {
-        bool allUnregistered = true;
-        foreach (RawInputRegistration registration in RawInputRegistrations)
+        lock (RegistrationLock)
         {
-            User32.RAWINPUTDEVICE device = new()
+            int existing = Owners.FindIndex(o => o.Handle == owner.Handle);
+            if (existing >= 0) Owners.RemoveAt(existing);
+
+            int firstWithPrecedence = Owners.FindIndex(o => o.TakesPrecedence);
+            Owners.Insert(
+                owner.TakesPrecedence || firstWithPrecedence < 0 ? Owners.Count : firstWithPrecedence,
+                owner);
+
+            bool anyRouted = false;
+            foreach (RawInputRegistration registration in owner.Registrations)
             {
-                usUsagePage = registration.UsagePage,
-                usUsage = registration.Usage,
-                dwFlags = User32.RIDEV_REMOVE,
-                hwndTarget = IntPtr.Zero
-            };
+                // A window that takes precedence keeps the usage; this one gets it once that one unregisters
+                anyRouted |= !ReferenceEquals(EffectiveOwner(registration), owner) || Apply(registration, owner);
+            }
 
-            if (RegisterRawInputDevice(device)) continue;
-
-            allUnregistered = false;
-            TADNLog.LogDebug(
-                "TrayInputDiag.RawInput.Unregister failed: "
-                + $"{registration.Name} page=0x{registration.UsagePage:X2} usage=0x{registration.Usage:X2} "
-                + $"error={Marshal.GetLastWin32Error()}");
+            return anyRouted;
         }
-
-        return allUnregistered;
     }
 
-    private static unsafe bool RegisterRawInputDevice(User32.RAWINPUTDEVICE device) =>
-        User32.RegisterRawInputDevices(
-            (IntPtr)(&device),
-            numDevices: 1,
-            (uint)sizeof(User32.RAWINPUTDEVICE));
+    // The window a usage goes to: the last one asking for it
+    private static RawInputOwner? EffectiveOwner(RawInputRegistration registration, RawInputOwner? excluding = null)
+    {
+        for (int i = Owners.Count - 1; i >= 0; i--)
+        {
+            RawInputOwner owner = Owners[i];
+            if (!ReferenceEquals(owner, excluding) && Array.IndexOf(owner.Registrations, registration) >= 0)
+                return owner;
+        }
+
+        return null;
+    }
+
+    // Routes the usage to the owner's window, or removes it from the process without one
+    private static unsafe bool Apply(RawInputRegistration registration, RawInputOwner? owner)
+    {
+        User32.RAWINPUTDEVICE device = new()
+        {
+            usUsagePage = registration.UsagePage,
+            usUsage = registration.Usage,
+            dwFlags = owner?.Flags ?? User32.RIDEV_REMOVE,
+            hwndTarget = owner?.Handle ?? IntPtr.Zero
+        };
+
+        if (User32.RegisterRawInputDevices((IntPtr)(&device), numDevices: 1, (uint)sizeof(User32.RAWINPUTDEVICE)))
+            return true;
+
+        TADNLog.LogDebug(
+            $"TrayInputDiag.RawInput.{(owner == null ? "Unregister" : "Register")} failed: "
+            + $"{registration.Name} page=0x{registration.UsagePage:X2} usage=0x{registration.Usage:X2} "
+            + $"target=0x{device.hwndTarget:X} error={Marshal.GetLastPInvokeError()}");
+        return false;
+    }
 
     /// <summary>
     /// Copies one WM_INPUT packet into <paramref name="buffer"/>, growing it only when a packet is larger than any
@@ -108,6 +159,12 @@ public static class InputHelper
     }
 
     private sealed record RawInputRegistration(string Name, ushort UsagePage, ushort Usage);
+
+    private sealed record RawInputOwner(
+        IntPtr Handle,
+        RawInputRegistration[] Registrations,
+        uint Flags,
+        bool TakesPrecedence);
 
     /// <summary>The decoded header of one raw input packet.</summary>
     public readonly record struct RawInputPacket(

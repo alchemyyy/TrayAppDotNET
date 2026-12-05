@@ -29,8 +29,6 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
         0x00000010; // GC_PAN_WITH_INERTIA
 #endif
 
-    private const int DefaultPrecisionTouchpadUnitsPerScrollStep = 90;
-
     private readonly Guid _iconGUID;
     private readonly Win32Window _window = new();
     private readonly Action _runIconUpdate;
@@ -39,8 +37,7 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
     private readonly TrayWheelNotchAccumulator _wheelNotches = new();
     private byte[] _rawInputBuffer = new byte[RawInputBufferInitialSize];
 
-    private readonly PrecisionTouchpadScrollRecognizer _precisionTouchpadScroll = new(
-        DefaultPrecisionTouchpadUnitsPerScrollStep);
+    private readonly PrecisionTouchpadScrollRecognizer _precisionTouchpadScroll = new();
 
     private NativeIcon? _currentIcon;
     private NativeIcon? _shellIcon;
@@ -773,15 +770,7 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
 
         if (!_isPrecisionTouchpadScrollEnabled || !packet.IsHid) return;
 
-        int steps = 0;
-        long now = Environment.TickCount64;
-        for (int reportIndex = 0; reportIndex < packet.HidReportCount; reportIndex++)
-        {
-            ReadOnlySpan<byte> report = packet.HidReport(_rawInputBuffer, reportIndex);
-            if (_precisionTouchpadScroll.TryProcess(report, now, out int reportSteps))
-                steps += reportSteps;
-        }
-
+        int steps = _precisionTouchpadScroll.Process(packet, _rawInputBuffer, Environment.TickCount64);
         if (steps == 0) return;
 
         TADNLog.LogDebug($"TrayInputDiag.PrecisionTouchpad.Scroll: steps={steps}");
@@ -1218,7 +1207,7 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
         _isListeningForInput = false;
         _precisionTouchpadScroll.Reset();
         _wheelNotches.Reset();
-        _ = InputHelper.UnregisterForMouseInput();
+        _ = InputHelper.UnregisterRawInput(_window.Handle);
 #if DEBUG
         StopShotgunInputDiagnostics();
 #endif
@@ -1387,164 +1376,6 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
             _ => "0x" + msg.ToString("X")
         };
 #endif
-
-    private sealed class PrecisionTouchpadScrollRecognizer
-    {
-        private const int ReportByteCount = 12;
-        private const int ReportId = 0x04;
-        private const int MaxFrameGapMs = 200;
-        private const int ActiveContactFlags = 0x03;
-
-        private readonly bool[] _frameContactSeen = new bool[16];
-        private bool _hasFrame;
-        private ushort _frameScanTime;
-        private int _frameContactCount;
-        private double _frameYSum;
-        private bool _hasLastFrame;
-        private double _lastAverageY;
-        private long _lastFrameTick;
-        private double _accumulator;
-        private int _unitsPerScrollStep;
-
-        public PrecisionTouchpadScrollRecognizer(int unitsPerScrollStep) =>
-            UnitsPerScrollStep = unitsPerScrollStep;
-
-        public int UnitsPerScrollStep
-        {
-            get => _unitsPerScrollStep;
-            set
-            {
-                int next = Math.Max(val1: 1, value);
-                if (_unitsPerScrollStep == next) return;
-                _unitsPerScrollStep = next;
-                Reset();
-            }
-        }
-
-        public bool TryProcess(ReadOnlySpan<byte> report, long now, out int notches)
-        {
-            notches = 0;
-            if (!TryDecodeReport(report, out TouchpadContactReport contact))
-                return false;
-
-            if (!_hasFrame || contact.ScanTime != _frameScanTime)
-            {
-                notches += CompleteFrame(now);
-                StartFrame(contact.ScanTime);
-            }
-
-            AddReport(contact);
-            return true;
-        }
-
-        public void Reset()
-        {
-            ClearFrame();
-            _hasLastFrame = false;
-            _lastAverageY = 0;
-            _lastFrameTick = 0;
-            _accumulator = 0;
-        }
-
-        private void StartFrame(ushort scanTime)
-        {
-            ClearFrame();
-            _hasFrame = true;
-            _frameScanTime = scanTime;
-        }
-
-        private void AddReport(TouchpadContactReport report)
-        {
-            if (!report.Active) return;
-            if ((uint)report.ContactId >= _frameContactSeen.Length) return;
-            if (_frameContactSeen[report.ContactId]) return;
-
-            _frameContactSeen[report.ContactId] = true;
-            _frameContactCount++;
-            _frameYSum += report.Y;
-        }
-
-        private int CompleteFrame(long now)
-        {
-            if (!_hasFrame) return 0;
-
-            int notches = 0;
-            if (_frameContactCount >= 2)
-            {
-                double averageY = _frameYSum / _frameContactCount;
-                if (_hasLastFrame && now - _lastFrameTick <= MaxFrameGapMs)
-                {
-                    // Finger movement upward lowers the HID Y coordinate. Treat that as positive wheel delta.
-                    _accumulator += _lastAverageY - averageY;
-                    notches = DrainNotches();
-                }
-                else
-                    _accumulator = 0;
-
-                _hasLastFrame = true;
-                _lastAverageY = averageY;
-                _lastFrameTick = now;
-            }
-            else
-            {
-                _hasLastFrame = false;
-                _accumulator = 0;
-            }
-
-            ClearFrame();
-            return notches;
-        }
-
-        private int DrainNotches()
-        {
-            int notches = 0;
-            while (_accumulator >= _unitsPerScrollStep)
-            {
-                notches++;
-                _accumulator -= _unitsPerScrollStep;
-            }
-
-            while (_accumulator <= -_unitsPerScrollStep)
-            {
-                notches--;
-                _accumulator += _unitsPerScrollStep;
-            }
-
-            return notches;
-        }
-
-        private void ClearFrame()
-        {
-            if (_hasFrame)
-                Array.Clear(_frameContactSeen);
-
-            _hasFrame = false;
-            _frameScanTime = 0;
-            _frameContactCount = 0;
-            _frameYSum = 0;
-        }
-
-        private static bool TryDecodeReport(ReadOnlySpan<byte> bytes, out TouchpadContactReport report)
-        {
-            report = default;
-            if (bytes.Length < ReportByteCount || bytes[0] != ReportId) return false;
-
-            int contactAndFlags = bytes[1];
-            int flags = contactAndFlags & 0x0F;
-            report = new TouchpadContactReport(
-                contactAndFlags >> 4,
-                (flags & ActiveContactFlags) == ActiveContactFlags,
-                (ushort)(bytes[4] | (bytes[5] << 8)),
-                (ushort)(bytes[6] | (bytes[7] << 8)));
-            return true;
-        }
-
-        private readonly record struct TouchpadContactReport(
-            int ContactId,
-            bool Active,
-            ushort Y,
-            ushort ScanTime);
-    }
 
     public void Dispose()
     {

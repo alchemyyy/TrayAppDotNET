@@ -14,19 +14,23 @@ public enum HotkeyHoldStep
 }
 
 /// <summary>
-/// The input a held hotkey takes over until its key combination is released. The mouse wheel, Up and Down step the
-/// app's target, Page Up and Page Down step it coarsely, Left and Right move between targets, and repeats of the held
-/// key are dropped. Shift makes a wheel notch or arrow press a fine step and Ctrl a coarse one, unless the combination
-/// holds that modifier itself. Everything else reaches the foreground window as usual. Events are raised on the UI
-/// thread; <see cref="Ended"/> is raised once, and nothing is raised after it.
+/// The input a held hotkey takes over until its key combination is released. The mouse wheel, precision touchpad
+/// scrolling, Up and Down step the app's target, Page Up and Page Down step it coarsely, Left and Right move between
+/// targets, and repeats of the held key are dropped. Shift makes a wheel notch, touchpad step or arrow press a fine step
+/// and Ctrl a coarse one, unless the combination holds that modifier itself. Everything else reaches the foreground
+/// window as usual. Events are raised on the UI thread; <see cref="Ended"/> is raised once, and nothing is raised after
+/// it.
 /// </summary>
 /// <remarks>
 /// Low-level keyboard and mouse hooks exist only while a session runs, on a thread of their own: Windows holds every
 /// key press and mouse move on the desktop until a hook callback returns, so a busy UI thread would stall all input.
-/// The callbacks only classify the event and post the result. Releasing the held key or a modifier of the combination
-/// ends the session; a timer on the hook thread also ends it once Windows no longer reports every modifier down, for
-/// releases the hooks never see (an elevated foreground window, a secure desktop, a hook Windows removed after a
-/// timeout).
+/// The callbacks only classify the event and post the result. Touchpad scrolling never reaches the mouse hook, so the
+/// same thread also owns a tiny, practically invisible topmost window that follows the cursor: Windows sends touchpad
+/// scrolling to the window under the cursor, so that window takes it from the app beneath, and it receives the
+/// touchpad's raw HID reports the session steps by. The window steps aside while a mouse button is down, so clicks
+/// still land. Releasing the held key or a modifier of the combination ends the session; a timer on the hook thread
+/// also ends it once Windows no longer reports every modifier down, for releases the hooks never see (an elevated
+/// foreground window, a secure desktop, a hook Windows removed after a timeout).
 /// </remarks>
 public sealed class HotkeyHoldSession : IDisposable
 {
@@ -34,7 +38,22 @@ public sealed class HotkeyHoldSession : IDisposable
     [ThreadStatic]
     private static HotkeyHoldSession? t_hookSession;
 
+    private const int RawInputBufferInitialSize = 256;
+    private const int MoveBlockerMessage = User32.WM_APP + 1;
+
+    // Odd, so the cursor sits on the center pixel
+    private const int BlockerSize = 3;
+
     private readonly HotkeyHoldInput _input;
+
+    // Hook thread only
+    private readonly PrecisionTouchpadScrollRecognizer _touchpadScroll = new();
+    private byte[] _rawInputBuffer = new byte[RawInputBufferInitialSize];
+    private Win32Window? _blocker;
+    private User32.POINT _cursor;
+    private bool _isBlockerMovePending;
+    private bool _isBlockerSuspended;
+
     private uint _hookThreadID;
     private int _ended;
     private int _callbackFailureLogged;
@@ -95,7 +114,9 @@ public sealed class HotkeyHoldSession : IDisposable
 
     public void Dispose() => End();
 
-    /// <summary>Owns both hooks for the whole session; their callbacks arrive while it waits for messages.</summary>
+    /// <summary>
+    /// Owns both hooks and the scroll blocker for the whole session; their input arrives while it waits for messages.
+    /// </summary>
     private unsafe void RunHookThread()
     {
         // The message queue exists before the thread ID is published, so End can always post WM_QUIT to it. The
@@ -107,6 +128,7 @@ public sealed class HotkeyHoldSession : IDisposable
         IntPtr keyboardHook = IntPtr.Zero;
         IntPtr mouseHook = IntPtr.Zero;
         UIntPtr releasePoll = UIntPtr.Zero;
+        bool isTouchpadRegistered = false;
         try
         {
             // End may have run before the thread ID was visible to it
@@ -127,6 +149,33 @@ public sealed class HotkeyHoldSession : IDisposable
                 return;
             }
 
+            // Touchpad scrolling is a convenience: the session runs on without it
+            try
+            {
+                _blocker = new Win32Window();
+                _blocker.Initialize(
+                    "TrayAppDotNETCommon.HotkeyHold.ScrollBlocker",
+                    BlockerWindowProcedure,
+                    IntPtr.Zero,
+                    User32.WS_POPUP,
+                    User32.WS_EX_TOPMOST | User32.WS_EX_TOOLWINDOW | User32.WS_EX_NOACTIVATE | User32.WS_EX_LAYERED,
+                    // Without a class cursor nothing sets one over the window and Windows shows the busy cursor
+                    User32.LoadCursor(IntPtr.Zero, User32.IDC_ARROW));
+
+                // Nearly but not fully transparent: the cursor must still hit the window for it to take the scrolling
+                if (!User32.SetLayeredWindowAttributes(_blocker.Handle, crKey: 0, bAlpha: 1, User32.LWA_ALPHA))
+                    TADNLog.Log($"HotkeyHoldSession: blocker transparency failed: {Marshal.GetLastPInvokeError()}");
+
+                if (User32.GetCursorPos(out _cursor)) MoveBlocker();
+
+                isTouchpadRegistered = InputHelper.RegisterForTouchpadInput(_blocker.Handle);
+                if (!isTouchpadRegistered) TADNLog.Log("HotkeyHoldSession: touchpad raw input registration failed");
+            }
+            catch (Exception exception)
+            {
+                TADNLog.Log($"HotkeyHoldSession: scroll blocker failed: {exception.Message}");
+            }
+
             releasePoll = User32.SetTimer(
                 IntPtr.Zero,
                 UIntPtr.Zero,
@@ -138,7 +187,19 @@ public sealed class HotkeyHoldSession : IDisposable
 
             while (User32.GetMessage(out User32.MSG message, IntPtr.Zero, wMsgFilterMin: 0, wMsgFilterMax: 0) > 0)
             {
-                if (message.message != User32.WM_TIMER) continue;
+                if (message.hwnd == IntPtr.Zero && message.message == MoveBlockerMessage)
+                {
+                    _isBlockerMovePending = false;
+                    MoveBlocker();
+                    continue;
+                }
+
+                if (message.message != User32.WM_TIMER)
+                {
+                    _ = User32.DispatchMessage(in message);
+                    continue;
+                }
+
                 if (!IsActive || !_input.AreModifiersHeld()) break;
             }
         }
@@ -149,6 +210,13 @@ public sealed class HotkeyHoldSession : IDisposable
         finally
         {
             if (releasePoll != UIntPtr.Zero) _ = User32.KillTimer(IntPtr.Zero, releasePoll);
+            if (_blocker != null)
+            {
+                if (isTouchpadRegistered) _ = InputHelper.UnregisterRawInput(_blocker.Handle);
+                _blocker.Dispose();
+                _blocker = null;
+            }
+
             if (mouseHook != IntPtr.Zero && !User32.UnhookWindowsHookEx(mouseHook))
                 TADNLog.Log($"HotkeyHoldSession: removing the mouse hook failed: {Marshal.GetLastPInvokeError()}");
             if (keyboardHook != IntPtr.Zero && !User32.UnhookWindowsHookEx(keyboardHook))
@@ -190,15 +258,28 @@ public sealed class HotkeyHoldSession : IDisposable
         HotkeyHoldSession? session = t_hookSession;
         try
         {
-            if (code == User32.HC_ACTION
-                && session != null
-                && eventData != IntPtr.Zero
-                && message.ToInt64() == User32.WM_MOUSEWHEEL
-                && session.IsActive)
+            if (code == User32.HC_ACTION && session != null && eventData != IntPtr.Zero && session.IsActive)
             {
-                // The high word of mouseData is the signed wheel delta
-                short delta = unchecked((short)(((User32.MSLLHOOKSTRUCT*)eventData)->mouseData >> 16));
-                if (session.Apply(session._input.OnWheel(delta))) return 1;
+                User32.MSLLHOOKSTRUCT* data = (User32.MSLLHOOKSTRUCT*)eventData;
+                switch (message.ToInt64())
+                {
+                    case User32.WM_MOUSEWHEEL:
+                        // The high word of mouseData is the signed wheel delta
+                        short delta = unchecked((short)(data->mouseData >> 16));
+                        if (session.Apply(session._input.OnWheel(delta))) return 1;
+                        break;
+                    case User32.WM_MOUSEMOVE:
+                        session.FollowCursor(data->pt);
+                        break;
+                    case User32.WM_LBUTTONDOWN or User32.WM_RBUTTONDOWN or User32.WM_MBUTTONDOWN
+                        or User32.WM_XBUTTONDOWN:
+                        session.SuspendBlocker();
+                        break;
+                    case User32.WM_LBUTTONUP or User32.WM_RBUTTONUP or User32.WM_MBUTTONUP or User32.WM_XBUTTONUP:
+                        session._isBlockerSuspended = false;
+                        session.FollowCursor(data->pt);
+                        break;
+                }
             }
         }
         catch (Exception exception)
@@ -207,6 +288,65 @@ public sealed class HotkeyHoldSession : IDisposable
         }
 
         return User32.CallNextHookEx(IntPtr.Zero, code, message, eventData);
+    }
+
+    // Hook thread: moves are coalesced into one reposition per pass of the message loop, off the hook callback
+    private void FollowCursor(User32.POINT cursor)
+    {
+        _cursor = cursor;
+        if (_blocker == null || _isBlockerMovePending) return;
+
+        _isBlockerMovePending = User32.PostThreadMessage(
+            Kernel32.GetCurrentThreadId(),
+            MoveBlockerMessage,
+            IntPtr.Zero,
+            IntPtr.Zero);
+    }
+
+    private void MoveBlocker()
+    {
+        if (_blocker == null || _isBlockerSuspended) return;
+
+        const int offset = BlockerSize / 2;
+        _ = User32.SetWindowPos(
+            _blocker.Handle,
+            User32.HWND_TOPMOST,
+            _cursor.X - offset,
+            _cursor.Y - offset,
+            BlockerSize,
+            BlockerSize,
+            User32.SWP_NOACTIVATE | User32.SWP_SHOWWINDOW);
+    }
+
+    // Hook thread: hidden before the hook returns, so Windows hit-tests the click against the window beneath
+    private void SuspendBlocker()
+    {
+        _isBlockerSuspended = true;
+        if (_blocker == null) return;
+
+        const uint hide = User32.SWP_NOMOVE | User32.SWP_NOSIZE | User32.SWP_NOZORDER | User32.SWP_NOACTIVATE
+                          | User32.SWP_HIDEWINDOW;
+        _ = User32.SetWindowPos(_blocker.Handle, IntPtr.Zero, x: 0, y: 0, cx: 0, cy: 0, hide);
+    }
+
+    // Hook thread: takes the scrolling under the cursor and reads the touchpad's raw HID reports
+    private IntPtr BlockerWindowProcedure(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message == User32.WM_MOUSEACTIVATE)
+        {
+            handled = true;
+            return User32.MA_NOACTIVATE;
+        }
+
+        // DefWindowProc still runs for WM_INPUT, so Windows frees the raw input data, and for the wheel and pointer
+        // messages, which go no further than this window
+        if (message != User32.WM_INPUT || !IsActive) return IntPtr.Zero;
+        if (!InputHelper.TryReadRawInput(lParam, ref _rawInputBuffer, out InputHelper.RawInputPacket packet))
+            return IntPtr.Zero;
+
+        int steps = _touchpadScroll.Process(packet, _rawInputBuffer, Environment.TickCount64);
+        _ = Apply(_input.OnTouchpadScroll(steps));
+        return IntPtr.Zero;
     }
 
     // Hook thread: posts what the event means and returns whether the event is taken from the foreground window

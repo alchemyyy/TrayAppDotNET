@@ -43,13 +43,14 @@ public sealed class HotkeyHoldInputTests
     [Theory]
     [InlineData(User32.VK_SHIFT, HotkeyHoldStep.Fine)]
     [InlineData(User32.VK_CONTROL, HotkeyHoldStep.Coarse)]
-    public void ShiftAndCtrlChooseTheStepOfArrowsAndTheWheel(int modifierKey, HotkeyHoldStep expected)
+    public void ShiftAndCtrlChooseTheStepOfArrowsTheWheelAndTheTouchpad(int modifierKey, HotkeyHoldStep expected)
     {
         _keysDown.Add(modifierKey);
         HotkeyHoldInput input = Create();
 
         Assert.Equal(expected, input.OnKey(User32.VK_DOWN, isPressed: true).Step);
         Assert.Equal(expected, input.OnWheel(User32.WHEEL_DELTA).Step);
+        Assert.Equal(expected, input.OnTouchpadScroll(-2).Step);
     }
 
     [Fact]

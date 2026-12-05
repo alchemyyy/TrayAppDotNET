@@ -4,7 +4,7 @@ namespace TrayAppDotNETCommon.Interop;
 
 /// <summary>
 /// A hidden window with its own class and window procedure, for messages the Avalonia windows do not receive
-/// (device notifications, hotkeys). Create, use and dispose it on one UI thread.
+/// (device notifications, hotkeys, raw input). Create, use and dispose it on one thread that pumps its messages.
 /// </summary>
 public sealed class Win32Window : IDisposable
 {
@@ -25,7 +25,13 @@ public sealed class Win32Window : IDisposable
 
     public IntPtr Handle { get; private set; }
 
-    public void Initialize(string className, WindowProcedure wndProc, IntPtr parentWindow)
+    public void Initialize(
+        string className,
+        WindowProcedure wndProc,
+        IntPtr parentWindow,
+        int style = 0,
+        long extendedStyle = 0,
+        IntPtr cursor = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (Handle != IntPtr.Zero) return;
@@ -40,6 +46,7 @@ public sealed class Win32Window : IDisposable
             cbSize = Marshal.SizeOf<User32.WNDCLASSEX>(),
             lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProcDelegate),
             hInstance = _hInstance,
+            hCursor = cursor,
             lpszClassName = _className
         };
 
@@ -52,10 +59,10 @@ public sealed class Win32Window : IDisposable
         }
 
         Handle = User32.CreateWindowEx(
-            dwExStyle: 0,
+            (int)extendedStyle,
             _className,
             string.Empty,
-            dwStyle: 0,
+            style,
             x: 0,
             y: 0,
             nWidth: 0,
