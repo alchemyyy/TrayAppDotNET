@@ -136,6 +136,17 @@ public sealed partial class BrightnessSettingsWindow
             ],
             node: ControlMap.Settings.FlyoutPage.ShowSubdarkButton));
         stack.Children.Add(BoolCard(
+            L(nameof(AppStrings.Settings_Flyout_ShowSubdarkLimit_Title)),
+            L(nameof(AppStrings.Settings_Flyout_ShowSubdarkLimit_Description)),
+            _settings.ShowSubdarkLimit,
+            v => _settings.ShowSubdarkLimit = v,
+            p,
+            searchKeywords:
+            [
+                L(nameof(AppStrings.Settings_Flyout_ShowSubdarkLimit_SearchKeywords))
+            ],
+            node: ControlMap.Settings.FlyoutPage.ShowSubdarkLimit));
+        stack.Children.Add(BoolCard(
             L(nameof(AppStrings.Settings_Flyout_ShowNightLightKelvinLabel_Title)),
             L(nameof(AppStrings.Settings_Flyout_ShowNightLightKelvinLabel_Description)),
             _settings.ShowNightLightKelvinLabel,

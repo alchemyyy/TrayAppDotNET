@@ -19,6 +19,9 @@ public sealed partial class BrightnessFlyoutWindow
 
     private static bool IsSubdarkOn => Subdark?.IsEnabled == true;
 
+    // Windows' gamma limit stays unmarked unless asked for: past it the slider moves without dimming
+    private bool ShowsSubdarkLimit => _settings?.ShowSubdarkLimit == true;
+
     private void SubscribeSubdark()
     {
         if (Subdark is not { } subdark) return;
@@ -117,14 +120,17 @@ public sealed partial class BrightnessFlyoutWindow
         slider.TickColor = palette.SecondaryForeground;
         slider.TickValues = trackMinimum >= 0
             ? null
-            : monitor is { IsMaster: false, SubdarkAcceptedDepth: > 0 }
+            : monitor is { IsMaster: false, SubdarkAcceptedDepth: > 0 } && ShowsSubdarkLimit
                 ? [-monitor.SubdarkAcceptedDepth, 0.0]
                 : SubdarkZeroTick;
         if (SubdarkSliderTooltip(monitor) is { } tooltip) TrayAppDotNETToolTip.SetTip(slider, tooltip);
     }
 
-    /// <summary>Why this row cannot dim as deep as the others while subdark is on, or null.</summary>
-    private static string? SubdarkSliderTooltip(MonitorInfo monitor)
+    /// <summary>
+    /// Why this row cannot dim as deep as the others while subdark is on, or null. Windows' gamma limit only with
+    /// <see cref="AppSettings.ShowSubdarkLimit"/>, which also draws its tick.
+    /// </summary>
+    private string? SubdarkSliderTooltip(MonitorInfo monitor)
     {
         if (!IsSubdarkOn || monitor.IsMaster || monitor.IsNightLight) return null;
 
@@ -133,7 +139,7 @@ public sealed partial class BrightnessFlyoutWindow
             SubdarkAvailability.NoDisplayOutput => L(nameof(AppStrings.Flyout_Subdark_Unavailable_NoDisplayOutput)),
             SubdarkAvailability.AdvancedColor => L(nameof(AppStrings.Flyout_Subdark_Unavailable_AdvancedColor)),
             SubdarkAvailability.RefusesRamps => L(nameof(AppStrings.Flyout_Subdark_Unavailable_RefusesRamps)),
-            _ => monitor.SubdarkAcceptedDepth > 0
+            _ => monitor.SubdarkAcceptedDepth > 0 && ShowsSubdarkLimit
                 ? string.Format(
                     CultureInfo.CurrentCulture,
                     L(nameof(AppStrings.Flyout_Subdark_Limited_Format)),

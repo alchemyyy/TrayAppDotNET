@@ -1327,6 +1327,15 @@
   <data name="Settings_Flyout_ShowSubdarkButton_SearchKeywords" xml:space="preserve">
     <value>subdark moon button footer</value>
   </data>
+  <data name="Settings_Flyout_ShowSubdarkLimit_Title" xml:space="preserve">
+    <value>Show Windows subdark limit</value>
+  </data>
+  <data name="Settings_Flyout_ShowSubdarkLimit_Description" xml:space="preserve">
+    <value>Show a tick on a display's slider where Windows stops its subdark dimming, with the reason in the slider's tooltip. Windows stops at about half until Full subdark range on General is unlocked.</value>
+  </data>
+  <data name="Settings_Flyout_ShowSubdarkLimit_SearchKeywords" xml:space="preserve">
+    <value>subdark windows limit gamma tick mark half</value>
+  </data>
   <data name="Settings_Theme_SubdarkTrackColor_Title" xml:space="preserve">
     <value>Subdark track color</value>
   </data>

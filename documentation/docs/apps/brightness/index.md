@@ -72,7 +72,7 @@ A brightness curve can go below 0 and switch subdark on and off by itself, see [
 Limits:
 
 - **HDR and automatic color management**: Windows ignores gamma ramps there, so those displays stop at 0. The slider tooltip says why.
-- **Windows' gamma limit**: by default Windows refuses a ramp that dims the picture by more than about half. The slider then shows a tick where the dimming stops. **Settings** > **General** > **Full subdark range** > **Unlock** sets the `GdiIcmGammaRange` registry value that lifts the limit, after an administrator prompt. It applies to every user of the PC once you sign out and back in. **Restore Windows limit** removes it again; uninstalling the app leaves it.
+- **Windows' gamma limit**: by default Windows refuses a ramp that dims the picture by more than about half, so past that point the slider still moves but the picture gets no darker. **Show Windows subdark limit** on **Flyout** puts a tick there on each display's slider. **Settings** > **General** > **Full subdark range** > **Unlock** sets the `GdiIcmGammaRange` registry value that lifts the limit, after an administrator prompt. It applies to every user of the PC once you sign out and back in. **Restore Windows limit** removes it again; uninstalling the app leaves it.
 - **Calibration**: subdark replaces the display's gamma ramp while it dims, so a calibration another tool loaded into it is off until subdark lets go. When another app or a driver resets the ramp, the dimming can drop out for up to 5 seconds until the app puts it back.
 - **Banding**: an 8-bit display has about 64 grey levels left at 75% depth and about 13 at 95%, so gradients get visible steps.
 - **Night Light**: the **Gamma ramp** Night Light backend shares the ramp with subdark and both apply together. Windows Night Light stacks on top of the dimmed ramp.
@@ -217,6 +217,7 @@ Language, run on startup and rendering are shared, see [Settings Window](../../s
 | **Show individual sliders** | On | The per-display rows. |
 | **Show environmental curves button** | On | The **Environmental curves** footer button. |
 | **Show subdark button** | On | The moon footer button. |
+| **Show Windows subdark limit** | Off | A tick on each display's slider where Windows stops dimming it, see [Subdark](#subdark). |
 | **Show kelvin label on night light slider** | Off | See [Night Light](night-light.md). |
 | **Power button affects only enabled monitors** | Off | Footer power button skips excluded displays. |
 | **Number keys switch profile in flyout** | On | ++1++ to ++4++ apply profiles while the flyout has focus. |

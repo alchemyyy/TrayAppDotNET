@@ -513,6 +513,12 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, BrightnessHotkeyActi
     public bool ShowSubdarkButton { get; set; } = true;
 
     /// <summary>
+    /// Whether a display's slider shows a tick at the deepest subdark depth Windows accepted on it
+    /// (<see cref="MonitorInfo.SubdarkAcceptedDepth"/>), with the reason in its tooltip.
+    /// </summary>
+    public bool ShowSubdarkLimit { get; set; }
+
+    /// <summary>
     /// Side of 0 the brightness curve was on the last time it had authority over subdark. A crossing is a change from
     /// this side, so a restart on the same side keeps the user's own choice and a crossing that happened while the app
     /// was closed still applies.

@@ -249,6 +249,8 @@
                   Source="BrightnessSettingsWindow.BuildFlyoutPage" />
             <Leaf ID="ShowSubdarkButton" Kind="Toggle" Event="Callback"
                   Source="BrightnessSettingsWindow.BuildFlyoutPage" />
+            <Leaf ID="ShowSubdarkLimit" Kind="Toggle" Event="Callback"
+                  Source="BrightnessSettingsWindow.BuildFlyoutPage" />
             <Leaf ID="ShowNightLightKelvinLabel" Kind="Toggle" Event="Callback"
                   Source="BrightnessSettingsWindow.BuildFlyoutPage" />
             <Leaf ID="PowerButtonOnlyEnabled" Kind="Toggle" Event="Callback"
