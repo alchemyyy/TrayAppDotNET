@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using TrayAppDotNETCommon.Contracts;
 using TrayAppDotNETCommon.Interop;
 using TrayAppDotNETCommon.Models;
 using TrayAppDotNETCommon.Services.Install;
@@ -257,30 +258,83 @@ public sealed class InstallationServiceTests
     }
 
     [Fact]
-    public void InstallCopyStopsSiblingAppsOnlyForAChangedNativeDllAndCopiesTheExeLast()
+    public void InstallAndUninstallKeepTheVersionUsedByASiblingAndLeaveAppSpecificFilesAtTheRoot()
+    {
+        const string hardware = "LibreHardwareMonitorLib.dll";
+        TrayAppDotNETInstallPayload payload = TrayAppDotNETInstallPayload.NativeAOTApp("TestTrayAppDotNET");
+        using InstallationFixture fixture = new(payload with { RequiredFiles = [.. payload.RequiredFiles, new(hardware)] });
+        string source = Path.Combine(fixture.RootDirectory, "download");
+        string target = fixture.Layout.LocalAppDataInstallDirectory;
+        string sourceExe = Path.Combine(source, fixture.Layout.InstalledExecutableFileName);
+        Directory.CreateDirectory(Path.Combine(source, ".notices"));
+        File.WriteAllText(Path.Combine(source, hardware), "hardware");
+        File.WriteAllText(Path.Combine(source, "LICENSE.txt"), "license");
+        File.WriteAllText(Path.Combine(source, "NOTICE"), "notice");
+        string first = Install("12.1.0");
+        File.WriteAllText(Path.Combine(first, "OtherTrayAppDotNET.ref"), "12.1.0");
+        File.WriteAllText(Path.Combine(target, "OtherTrayAppDotNET.exe"), "other");
+
+        using FileStream inUse = File.OpenRead(Path.Combine(first, "libSkiaSharp.dll"));
+        string second = Install("12.2.0");
+
+        Assert.False(File.Exists(Path.Combine(first, "TestTrayAppDotNET.ref")));
+        Assert.Equal("12.1.0", File.ReadAllText(Path.Combine(first, "libSkiaSharp.dll")));
+        Assert.Equal("12.2.0", File.ReadAllText(Path.Combine(second, "libSkiaSharp.dll")));
+        Assert.Equal("hardware", File.ReadAllText(Path.Combine(target, hardware)));
+        Assert.False(File.Exists(Path.Combine(second, hardware)));
+        Assert.False(File.Exists(Path.Combine(target, "libSkiaSharp.dll")));
+
+        TrayAppDotNETInstallResult result = PrepareLocalUninstall(fixture);
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.False(Directory.Exists(second));
+        Assert.True(File.Exists(Path.Combine(first, "OtherTrayAppDotNET.ref")));
+        Assert.True(File.Exists(Path.Combine(target, "NOTICE")));
+        Assert.False(File.Exists(Path.Combine(target, hardware)));
+
+        string Install(string version)
+        {
+            File.WriteAllText(sourceExe, version);
+            File.WriteAllText(Path.Combine(source, "TestTrayAppDotNET.avalonia.version"), version);
+            foreach (string name in TrayAppDotNETInstallContract.SharedNativeDllNames)
+                File.WriteAllText(Path.Combine(source, name), version);
+
+            TrayAppDotNETInstallResult copy = fixture.Service.CopyInstallPayload(sourceExe, target, fixture.Layout.LocalAppDataInstallExecutable);
+            Assert.True(copy.Success, copy.ErrorMessage);
+            Assert.Equal(version, File.ReadAllText(fixture.Layout.LocalAppDataInstallExecutable));
+            return Path.Combine(target, "SharedLibs", "Avalonia", version);
+        }
+    }
+
+    [Fact]
+    public void InstallFromASuiteCopiesOnlyThisAppsStackAndRemovesTheFinalLegacyCopies()
     {
         using InstallationFixture fixture = new(TrayAppDotNETInstallPayload.NativeAOTApp("TestTrayAppDotNET"));
-        string source = Path.Combine(fixture.RootDirectory, "download");
+        string source = Path.Combine(fixture.RootDirectory, "suite");
+        string target = fixture.Layout.ProgramFilesInstallDirectory;
+        string sourceExe = Path.Combine(source, fixture.Layout.InstalledExecutableFileName);
         Directory.CreateDirectory(Path.Combine(source, ".notices"));
-        foreach (string name in new[] { "TestTrayAppDotNET.exe", "LICENSE.txt", "NOTICE", "libSkiaSharp.dll", "libHarfBuzzSharp.dll", "av_libglesv2.dll" })
-            File.WriteAllText(Path.Combine(source, name), name);
-        string destination = fixture.Layout.LocalAppDataInstallDirectory;
-        File.WriteAllText(Path.Combine(destination, "libSkiaSharp.dll"), "libSkiaSharp.dll");
+        File.WriteAllText(sourceExe, "new");
+        File.WriteAllText(Path.Combine(source, "LICENSE.txt"), "license");
+        File.WriteAllText(Path.Combine(source, "NOTICE"), "notice");
+        File.WriteAllText(fixture.Layout.ProgramFilesInstallExecutable, "legacy");
+        File.WriteAllText(Path.Combine(target, "libSkiaSharp.dll"), "loose");
+        string relativeRoot = Path.Combine("SharedLibs", "Avalonia");
+        foreach ((string owner, string version) in new[] { ("TestTrayAppDotNET", "12.1.0"), ("OtherTrayAppDotNET", "12.2.0") })
+        {
+            string directory = Path.Combine(source, relativeRoot, version);
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, owner + ".ref"), version);
+            foreach (string name in TrayAppDotNETInstallContract.SharedNativeDllNames)
+                File.WriteAllText(Path.Combine(directory, name), version);
+        }
 
-        (IReadOnlyList<string> unchangedFiles, bool unchangedStops) = fixture.Service.PlanInstallCopy(
-            Path.Combine(source, "TestTrayAppDotNET.exe"),
-            destination,
-            fixture.Layout.LocalAppDataInstallExecutable);
-        File.WriteAllText(Path.Combine(destination, "libSkiaSharp.dll"), "an older native build");
-        (_, bool changedStops) = fixture.Service.PlanInstallCopy(
-            Path.Combine(source, "TestTrayAppDotNET.exe"),
-            destination,
-            fixture.Layout.LocalAppDataInstallExecutable);
+        TrayAppDotNETInstallResult result = fixture.Service.CopyInstallPayload(sourceExe, target, fixture.Layout.ProgramFilesInstallExecutable);
 
-        Assert.False(unchangedStops);
-        Assert.True(changedStops);
-        Assert.Equal(fixture.Layout.LocalAppDataInstallExecutable, unchangedFiles[^1]);
-        Assert.All(unchangedFiles.Take(3), file => Assert.EndsWith(".dll", file, StringComparison.OrdinalIgnoreCase));
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.False(File.Exists(Path.Combine(target, "libSkiaSharp.dll")));
+        Assert.False(Directory.Exists(Path.Combine(target, relativeRoot, "12.2.0")));
+        Assert.Equal("12.1.0", File.ReadAllText(Path.Combine(target, relativeRoot, "12.1.0", "libSkiaSharp.dll")));
     }
 
     [Fact]

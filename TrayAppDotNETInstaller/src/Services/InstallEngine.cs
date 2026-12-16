@@ -396,10 +396,7 @@ public static class InstallEngine
     internal static bool IsRootInstallScript(string entryName) =>
         string.Equals(entryName, InstallScriptFileName, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Extracts into the staging folder, which runs alongside the other applications, then copies into the
-    /// portable folder one application at a time, because every package carries the same shared files.
-    /// </summary>
+    /// <summary>Extracts applications in parallel and copies them into the portable folder one at a time.</summary>
     private static async Task<AppInstallResult> InstallPortableAsync(
         ParallelRun run,
         EmbeddedPayload payload,
@@ -417,7 +414,7 @@ public static class InstallEngine
         {
             progress.Report(TrayAppDotNETInstallProgress.At(extractSlice.EndPercent, Format(nameof(AppStrings.Installer_Progress_Installing_Format), payload.ApplicationName)));
             // Once copying into the portable folder starts it finishes, so a cancel never leaves a half-copied app
-            CopyDirectory(stagingDirectory, run.Plan.TargetDirectory, CancellationToken.None);
+            CopyPortablePackage(stagingDirectory, run.Plan.TargetDirectory, payload.ApplicationName);
         }
         finally
         {
@@ -428,20 +425,56 @@ public static class InstallEngine
         return new AppInstallResult(Error: null, InstalledExecutable: null);
     }
 
-    /// <summary>Copies every directory and file under <paramref name="sourceDirectory"/> into <paramref name="destinationDirectory"/>, overwriting.</summary>
-    private static void CopyDirectory(string sourceDirectory, string destinationDirectory, CancellationToken cancellationToken)
+    /// <summary>Copies ordinary files first, then publishes the application's library reference and executable together.</summary>
+    private static void CopyPortablePackage(string sourceDirectory, string destinationRoot, string applicationName)
     {
         string sourceRoot = Path.GetFullPath(sourceDirectory).TrimEnd(Path.DirectorySeparatorChar);
-        Directory.CreateDirectory(destinationDirectory);
+        string executableName = applicationName + InstallDefaults.ExecutableExtension;
+        string sourceExecutable = Path.Combine(sourceRoot, executableName);
+        if (!File.Exists(sourceExecutable))
+            throw new InvalidDataException(Format(nameof(AppStrings.Installer_Error_PackageMissingExecutable_Format), applicationName, executableName));
+
+        AvaloniaLibraries? libraries = AvaloniaLibraries.Find(sourceRoot, applicationName);
+        using TrayAppDotNETInstallDirectoryLock directoryLock = TrayAppDotNETInstallDirectoryLock.Acquire(
+            destinationRoot, TimeSpan.FromMinutes(2), waiting: null, InstallerLog.Write)
+            ?? throw new IOException($"Timed out waiting for another installation into {destinationRoot}.");
+
+        Directory.CreateDirectory(destinationRoot);
+        string libraryPrefix = AvaloniaLibraries.RelativeRoot + Path.DirectorySeparatorChar;
         // Path.GetRelativePath does not exist on the .NET Framework; every enumerated path starts with the source root
         foreach (string directory in Directory.EnumerateDirectories(sourceRoot, SearchAllPattern, SearchOption.AllDirectories))
-            Directory.CreateDirectory(Path.Combine(destinationDirectory, directory[(sourceRoot.Length + 1)..]));
+        {
+            string relative = directory[(sourceRoot.Length + 1)..];
+            if (IsLibraryTree(relative)) continue;
+
+            Directory.CreateDirectory(Path.Combine(destinationRoot, relative));
+        }
 
         foreach (string file in Directory.EnumerateFiles(sourceRoot, SearchAllPattern, SearchOption.AllDirectories))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Copy(file, Path.Combine(destinationDirectory, file[(sourceRoot.Length + 1)..]), overwrite: true);
+            string relative = file[(sourceRoot.Length + 1)..];
+            if (IsLibraryTree(relative) || relative.Equals(executableName, StringComparison.OrdinalIgnoreCase)) continue;
+            // Single-app release zips carry the pin and DLLs at the root for older update workers.
+            if (libraries != null && (AvaloniaLibraries.IsLibrary(relative) || file.Equals(libraries.SourceReference, StringComparison.OrdinalIgnoreCase))) continue;
+
+            File.Copy(file, Path.Combine(destinationRoot, relative), overwrite: true);
         }
+
+        if (libraries != null)
+        {
+            libraries.Install(destinationRoot, InstallExecutable, InstallerLog.Write);
+            return;
+        }
+
+        InstallExecutable();
+        AvaloniaLibraries.Prune(destinationRoot, applicationName, installedVersion: null, InstallerLog.Write);
+        return;
+
+        bool IsLibraryTree(string relative) =>
+            relative.Equals(AvaloniaLibraries.RelativeRoot, StringComparison.OrdinalIgnoreCase)
+            || relative.StartsWith(libraryPrefix, StringComparison.OrdinalIgnoreCase);
+
+        void InstallExecutable() => File.Copy(sourceExecutable, Path.Combine(destinationRoot, executableName), overwrite: true);
     }
 
     /// <summary>

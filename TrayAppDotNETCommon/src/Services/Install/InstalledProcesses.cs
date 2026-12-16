@@ -5,17 +5,13 @@ using TrayAppDotNETCommon.Utils;
 namespace TrayAppDotNETCommon.Services.Install;
 
 /// <summary>
-/// Finds, stops and restarts the TrayAppDotNET apps running from one install folder. Installs, updates and
-/// uninstalls use it so that a replaced exe or shared native DLL is never in use, and so that what was stopped is
-/// started again afterwards.
+/// Finds, stops and restarts the TrayAppDotNET apps running from one install folder.
 /// </summary>
 internal static class TrayAppDotNETInstalledProcesses
 {
-    private const string AppExecutableSuffix = "TrayAppDotNET.exe";
-
     /// <summary>
     /// The exes whose processes must stop before <paramref name="targetExecutable"/> is replaced: the target itself,
-    /// plus every other app exe in its folder when <paramref name="includeSiblings"/> (the shared native DLLs change).
+    /// plus its siblings when <paramref name="includeSiblings"/> is set for a legacy update replacing loose DLLs.
     /// </summary>
     public static HashSet<string> ExecutablePaths(string targetExecutable, bool includeSiblings)
     {
@@ -28,22 +24,11 @@ internal static class TrayAppDotNETInstalledProcesses
 
         foreach (string executable in Directory.EnumerateFiles(targetDirectory, searchPattern: "*.exe"))
         {
-            if (IsAppExecutableName(Path.GetFileName(executable))) paths.Add(Path.GetFullPath(executable));
+            if (TrayAppDotNETInstallContract.IsAppExecutableName(executable)) paths.Add(Path.GetFullPath(executable));
         }
 
         return paths;
     }
-
-    /// <summary>True for the exe file name of a TrayAppDotNET app, such as <c>BatteryTrayAppDotNET.exe</c>.</summary>
-    public static bool IsAppExecutableName(string fileName) =>
-        fileName.EndsWith(AppExecutableSuffix, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(Path.GetExtension(fileName), b: ".exe", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>True when <paramref name="relativePath"/> names one of the shared native DLLs at the folder root.</summary>
-    public static bool IsSharedNativeDll(string relativePath) =>
-        string.IsNullOrEmpty(Path.GetDirectoryName(relativePath))
-        && (TrayAppDotNETInstallContract.SharedNativeDllNames.Contains(Path.GetFileName(relativePath), StringComparer.OrdinalIgnoreCase)
-            || TrayAppDotNETInstallContract.OptionalSharedNativeDllNames.Contains(Path.GetFileName(relativePath), StringComparer.OrdinalIgnoreCase));
 
     /// <summary>Captures every process, other than this one, whose image is one of <paramref name="executables"/>.</summary>
     public static List<TrayAppDotNETProcessIdentity> Find(HashSet<string> executables)

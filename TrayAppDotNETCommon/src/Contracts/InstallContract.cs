@@ -56,11 +56,11 @@ public static class TrayAppDotNETInstallContract
     /// <summary>Prefix of the line a successful headless install prints, followed by the installed exe path.</summary>
     public const string InstalledToPrefix = "Installed to ";
 
-    /// <summary>
-    /// Native DLLs every NativeAOT app loads from the shared install folder. Replacing one requires stopping every
-    /// app that runs from that folder, and they are copied before any exe so a failure never leaves a new exe beside
-    /// old native code.
-    /// </summary>
+    /// <summary>Matches installed apps, excluding helper executables, backups and pending removals.</summary>
+    internal static bool IsAppExecutableName(string path) =>
+        path.EndsWith("TrayAppDotNET.exe", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Native DLLs required in each version of the Avalonia stack.</summary>
     public static readonly string[] SharedNativeDllNames =
     [
         "av_libglesv2.dll",

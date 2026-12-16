@@ -10,10 +10,16 @@ public sealed class InstallEngineExtractionTests : IDisposable
     private const string FirstApplicationName = "FirstTrayAppDotNET";
     private const string SecondApplicationName = "SecondTrayAppDotNET";
     private const string ThirdApplicationName = "ThirdTrayAppDotNET";
+    private const string FanControlApp = "FanControlTrayAppDotNET";
+    private const string VolumeApp = "VolumeTrayAppDotNET";
+    private const string FirstLibraries = "12.2.0-skia.4.158.0-harfbuzz.15.0.0";
+    private const string SecondLibraries = "12.2.1-skia.4.158.0-harfbuzz.15.0.0";
     private const int PackageVersion = 1;
     private const string SharedEntryName = "LICENSE.txt";
     private const string SharedEntryContent = "shared license";
     private static readonly TimeSpan ConcurrencyWaitTimeout = TimeSpan.FromSeconds(30);
+    private static readonly IEnumerable<string> NativeLibraryNames =
+        TrayAppDotNETInstallContract.SharedNativeDllNames.Concat(TrayAppDotNETInstallContract.OptionalSharedNativeDllNames);
 
     private readonly string _root = Path.Combine(
         Path.GetTempPath(),
@@ -160,6 +166,120 @@ public sealed class InstallEngineExtractionTests : IDisposable
                 new InstallApplicationStatus("FakeTrayAppDotNET", InstallApplicationState.Installed)
             ],
             statuses);
+    }
+
+    [Fact]
+    public async Task RunAsync_PortableCombinesReleaseAndNativePublishWithDifferentLibraryVersions()
+    {
+        string target = Path.Combine(_root, "portable");
+        CreateNativePackage(FanControlApp, FirstLibraries);
+        CreateNativePackage(VolumeApp, SecondLibraries, nativePublish: true);
+
+        InstallOutcome outcome = await RunPortableAsync(target, FanControlApp, VolumeApp);
+
+        Assert.True(outcome.Success, outcome.ErrorMessage);
+        AssertInstalledLibraries(target, FanControlApp, FirstLibraries);
+        AssertInstalledLibraries(target, VolumeApp, SecondLibraries);
+        Assert.False(File.Exists(Path.Combine(target, FanControlApp + ".avalonia.version")));
+        foreach (string name in NativeLibraryNames)
+            Assert.False(File.Exists(Path.Combine(target, name)));
+
+        Assert.Equal("hardware", File.ReadAllText(Path.Combine(target, "LibreHardwareMonitorLib.dll")));
+        Assert.Equal("private", File.ReadAllText(Path.Combine(target, "tools", "libSkiaSharp.dll")));
+    }
+
+    [Fact]
+    public async Task RunAsync_PortablePrunesTheOldVersionOnlyAfterItsLastUserUpgrades()
+    {
+        string target = Path.Combine(_root, "portable");
+        CreateNativePackage(FanControlApp, FirstLibraries);
+        CreateNativePackage(VolumeApp, FirstLibraries);
+        InstallOutcome initial = await RunPortableAsync(target, FanControlApp, VolumeApp);
+        Assert.True(initial.Success, initial.ErrorMessage);
+        string oldDirectory = LibraryDirectory(target, FirstLibraries);
+
+        CreateNativePackage(FanControlApp, SecondLibraries);
+        InstallOutcome firstUpgrade = await RunPortableAsync(target, FanControlApp);
+
+        Assert.True(firstUpgrade.Success, firstUpgrade.ErrorMessage);
+        Assert.False(File.Exists(Path.Combine(oldDirectory, FanControlApp + ".ref")));
+        AssertInstalledLibraries(target, FanControlApp, SecondLibraries);
+        AssertInstalledLibraries(target, VolumeApp, FirstLibraries);
+
+        CreateNativePackage(VolumeApp, SecondLibraries);
+        InstallOutcome lastUpgrade = await RunPortableAsync(target, VolumeApp);
+
+        Assert.True(lastUpgrade.Success, lastUpgrade.ErrorMessage);
+        Assert.False(Directory.Exists(oldDirectory));
+        AssertInstalledLibraries(target, VolumeApp, SecondLibraries);
+        AssertInstalledLibraries(target, FanControlApp, SecondLibraries);
+    }
+
+    [Fact]
+    public async Task RunAsync_PortableReusesMatchingLibrariesWhileAnotherApplicationHoldsThemOpen()
+    {
+        string target = Path.Combine(_root, "portable");
+        CreateNativePackage(FanControlApp, FirstLibraries);
+        InstallOutcome initial = await RunPortableAsync(target, FanControlApp);
+        Assert.True(initial.Success, initial.ErrorMessage);
+        using FileStream inUse = File.OpenRead(Path.Combine(LibraryDirectory(target, FirstLibraries), "libSkiaSharp.dll"));
+        CreateNativePackage(VolumeApp, FirstLibraries, nativePublish: true);
+
+        InstallOutcome outcome = await RunPortableAsync(target, VolumeApp);
+
+        Assert.True(outcome.Success, outcome.ErrorMessage);
+        AssertInstalledLibraries(target, FanControlApp, FirstLibraries);
+        AssertInstalledLibraries(target, VolumeApp, FirstLibraries);
+    }
+
+    [Theory]
+    [InlineData(FanControlApp + ".exe")]
+    [InlineData("LibreHardwareMonitorLib.dll")]
+    public async Task RunAsync_PortableKeepsOnlyTheOriginalReferenceWhenACopyFails(string lockedFile)
+    {
+        string target = Path.Combine(_root, "portable");
+        CreateNativePackage(FanControlApp, FirstLibraries);
+        InstallOutcome initial = await RunPortableAsync(target, FanControlApp);
+        Assert.True(initial.Success, initial.ErrorMessage);
+        using FileStream inUse = File.OpenRead(Path.Combine(target, lockedFile));
+        CreateNativePackage(FanControlApp, SecondLibraries);
+
+        InstallOutcome outcome = await RunPortableAsync(target, FanControlApp);
+
+        Assert.False(outcome.Success);
+        AssertInstalledLibraries(target, FanControlApp, FirstLibraries);
+        Assert.False(File.Exists(Path.Combine(LibraryDirectory(target, SecondLibraries), FanControlApp + ".ref")));
+    }
+
+    [Fact]
+    public async Task RunAsync_PortableRejectsANestedPackageWithoutItsAppsReference()
+    {
+        string target = Path.Combine(_root, "portable");
+        CreateZip(PackageName(VolumeApp),
+            (ExecutableName(VolumeApp), "broken"),
+            ($"SharedLibs/Avalonia/{FirstLibraries}/libSkiaSharp.dll", "skia"));
+
+        InstallOutcome outcome = await RunPortableAsync(target, VolumeApp);
+
+        Assert.False(outcome.Success);
+        Assert.False(File.Exists(Path.Combine(target, ExecutableName(VolumeApp))));
+    }
+
+    [Fact]
+    public async Task RunAsync_PortableKeepsLegacyRootLibrariesBesideVersionedApplications()
+    {
+        string target = Path.Combine(_root, "portable");
+        CreateNativePackage(FanControlApp, version: null);
+        InstallOutcome legacy = await RunPortableAsync(target, FanControlApp);
+        Assert.True(legacy.Success, legacy.ErrorMessage);
+        CreateNativePackage(VolumeApp, FirstLibraries);
+
+        InstallOutcome outcome = await RunPortableAsync(target, VolumeApp);
+
+        Assert.True(outcome.Success, outcome.ErrorMessage);
+        AssertInstalledLibraries(target, VolumeApp, FirstLibraries);
+        foreach (string name in TrayAppDotNETInstallContract.SharedNativeDllNames)
+            Assert.Equal("legacy", File.ReadAllText(Path.Combine(target, name)));
     }
 
     [Fact]
@@ -398,6 +518,49 @@ public sealed class InstallEngineExtractionTests : IDisposable
         List<(string EntryName, string? Content)> entries = [(ExecutableName(applicationName), applicationName)];
         entries.AddRange(extraEntries);
         return CreateZip(PackageName(applicationName), [.. entries]);
+    }
+
+    private void CreateNativePackage(string applicationName, string? version, bool nativePublish = false)
+    {
+        string content = version ?? "legacy";
+        string prefix = nativePublish ? $"SharedLibs/Avalonia/{version}/" : string.Empty;
+        List<(string EntryName, string? Content)> entries = [(ExecutableName(applicationName), content)];
+        if (version != null)
+        {
+            string marker = nativePublish ? prefix + applicationName + ".ref" : applicationName + ".avalonia.version";
+            entries.Add((marker, version + Environment.NewLine));
+        }
+
+        foreach (string name in NativeLibraryNames)
+            entries.Add((prefix + name, content));
+
+        if (applicationName == FanControlApp)
+        {
+            entries.Add(("LibreHardwareMonitorLib.dll", "hardware"));
+            entries.Add(("tools/libSkiaSharp.dll", "private"));
+        }
+
+        CreateZip(PackageName(applicationName), [.. entries]);
+    }
+
+    private Task<InstallOutcome> RunPortableAsync(string target, params string[] applicationNames) =>
+        InstallEngine.RunAsync(
+            CreateSuitePlan(target, applicationNames),
+            payload => File.OpenRead(Path.Combine(_root, payload.FileName)),
+            new ListProgress([]),
+            new StatusListProgress([]),
+            maximumConcurrentApplications: applicationNames.Length,
+            CancellationToken.None);
+
+    private static string LibraryDirectory(string target, string version) => Path.Combine(target, "SharedLibs", "Avalonia", version);
+
+    private static void AssertInstalledLibraries(string target, string applicationName, string version)
+    {
+        string directory = LibraryDirectory(target, version);
+        Assert.Equal(version, File.ReadAllText(Path.Combine(target, ExecutableName(applicationName))));
+        Assert.Equal(version + Environment.NewLine, File.ReadAllText(Path.Combine(directory, applicationName + ".ref")));
+        foreach (string name in NativeLibraryNames)
+            Assert.Equal(version, File.ReadAllText(Path.Combine(directory, name)));
     }
 
     private static InstallPlan CreateSuitePlan(string target, IEnumerable<string> applicationNames)

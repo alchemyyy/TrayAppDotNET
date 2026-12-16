@@ -5,6 +5,7 @@ using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using TrayAppDotNETCommon.Contracts;
 using TrayAppDotNETCommon.Interop;
 using TrayAppDotNETCommon.Models;
 using TrayAppDotNETCommon.Services.Ipc;
@@ -465,6 +466,7 @@ internal static class UpdateInstaller
             switch (workerExitCode)
             {
                 case SuccessExitCode:
+                    AdoptLegacyInstall(sourceDirectory, targetExecutable, options.ApplicationName, log);
                     StartApplications(restartExecutables, targetExecutable, log);
                     ScheduleCleanup(sourceDirectory, archivePath, log);
                     return SuccessExitCode;
@@ -514,6 +516,39 @@ internal static class UpdateInstaller
         finally
         {
             options.FlushLog?.Invoke();
+        }
+    }
+
+    /// <summary>An older installed worker copied the flat DLLs but not the pin. Migrate writable installs before restart.</summary>
+    internal static void AdoptLegacyInstall(string sourceDirectory, string targetExecutable, string applicationName, Action<string> log)
+    {
+        string? target = Path.GetDirectoryName(targetExecutable);
+        if (target == null || !string.Equals(Path.GetFileName(targetExecutable), applicationName + ".exe", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        string reference = Path.Combine(target, AvaloniaLibraries.RelativeRoot, TrayAppDotNETAppCatalog.AvaloniaVersion, applicationName + AvaloniaLibraries.ReferenceExtension);
+        if (File.Exists(reference) || !File.Exists(Path.Combine(sourceDirectory, applicationName + AvaloniaLibraries.PackageExtension))) return;
+
+        try
+        {
+            using TrayAppDotNETInstallDirectoryLock? directoryLock = TrayAppDotNETInstallDirectoryLock.Acquire(
+                target, TimeSpan.FromMilliseconds(TimeConstants.InstallDirectoryLockTimeoutMs), waiting: null, log);
+            if (directoryLock == null || File.Exists(reference)) return;
+
+            // Never import files from the unelevated download. Another install may already have replaced this one.
+            if (!AvaloniaLibraries.FilesEqual(Path.Combine(sourceDirectory, applicationName + ".exe"), targetExecutable)) return;
+            AvaloniaLibraries libraries = AvaloniaLibraries.FromLooseFiles(target, applicationName);
+            foreach (string name in TrayAppDotNETInstallContract.SharedNativeDllNames)
+            {
+                if (!AvaloniaLibraries.FilesEqual(Path.Combine(sourceDirectory, name), Path.Combine(target, name))) return;
+            }
+
+            libraries.Install(target, installExecutable: null, log);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            // The unelevated restarter cannot migrate Program Files. The next update has a version-aware worker.
+            log($"Retaining loose libraries until the next install or update: {exception.Message}");
         }
     }
 

@@ -382,18 +382,13 @@ public sealed class TrayAppDotNETInstallationService(TrayAppDotNETInstallationOp
         return result;
     }
 
-    /// <summary>
-    /// Copies the payload under the install directory lock. When a shared native DLL changes, every app running
-    /// from the folder is stopped first and restarted afterwards; this app's own instances are always stopped.
-    /// Shared native DLLs are copied first and the app exe last.
-    /// </summary>
+    /// <summary>Install this app's dependencies and then its exe, without interrupting sibling apps.</summary>
     public TrayAppDotNETInstallResult CopyInstallPayload(
         string sourceExe,
         string destinationDirectory,
         string destinationExe,
         IProgress<TrayAppDotNETInstallProgress>? progress = null)
     {
-        List<string> restartAfterCopy = [];
         try
         {
             if (!File.Exists(sourceExe))
@@ -426,6 +421,13 @@ public sealed class TrayAppDotNETInstallationService(TrayAppDotNETInstallationOp
                 }
             }
 
+            AvaloniaLibraries? libraries = null;
+            if (Payload.UsesAvaloniaLibraries)
+            {
+                libraries = AvaloniaLibraries.Find(sourceDirectory, Layout.ApplicationName)
+                            ?? AvaloniaLibraries.FromLooseFiles(sourceDirectory, Layout.ApplicationName);
+            }
+
             List<InstallCopyItem> copyPlan = BuildCopyPlan(sourceExe, sourceDirectory, destinationDirectory, destinationExe);
             // Other apps write the same shared files into this folder, so concurrent installs copy one at a time
             using TrayAppDotNETInstallDirectoryLock? directoryLock = TrayAppDotNETInstallDirectoryLock.Acquire(
@@ -452,45 +454,33 @@ public sealed class TrayAppDotNETInstallationService(TrayAppDotNETInstallationOp
             if (!UpdateFileTransaction.RecoverInterrupted(destinationDirectory, Layout.ApplicationName, Identity.WriteLog))
                 return new TrayAppDotNETInstallResult(Success: false, "An interrupted update could not be rolled back.");
 
-            bool sharedNativeDllChanges = ChangesSharedNativeDlls(copyPlan);
-            HashSet<string> stopExecutables = TrayAppDotNETInstalledProcesses.ExecutablePaths(destinationExe, sharedNativeDllChanges);
-            restartAfterCopy = TrayAppDotNETInstalledProcesses.RunningExecutables(stopExecutables)
-                .Where(executable => !string.Equals(executable, Path.GetFullPath(destinationExe), StringComparison.OrdinalIgnoreCase))
-                .ToList();
             ReportStage(progress, InstallStoppingInstancesPercent, nameof(CommonStrings.Install_Progress_StoppingInstances));
             TrayAppDotNETInstalledProcesses.Stop(
-                stopExecutables,
+                TrayAppDotNETInstalledProcesses.ExecutablePaths(destinationExe, includeSiblings: false),
                 UninstallProcessStopAttempts,
                 TimeConstants.UninstallProcessRetryDelayMs,
                 Identity.WriteLog);
 
-            int copiedCount = 0;
-            foreach (InstallCopyItem item in copyPlan)
-            {
-                if (item.IsDirectory) Directory.CreateDirectory(item.Destination);
-                else CopyFileIfDifferent(item.Source, item.Destination);
-
-                copiedCount++;
-                ReportCopyProgress(progress, copiedCount, copyPlan.Count);
-            }
-
+            if (libraries == null) CopyFiles();
+            else libraries.Install(destinationDirectory, CopyFiles, Identity.WriteLog);
             return new TrayAppDotNETInstallResult(true);
+
+            void CopyFiles()
+            {
+                int copiedCount = 0;
+                foreach (InstallCopyItem item in copyPlan)
+                {
+                    if (item.IsDirectory) Directory.CreateDirectory(item.Destination);
+                    else CopyFileIfDifferent(item.Source, item.Destination);
+
+                    ReportCopyProgress(progress, ++copiedCount, copyPlan.Count);
+                }
+            }
         }
         catch (Exception ex)
         {
             Identity.WriteLog($"TrayAppDotNETInstallationService.CopyInstallPayload: {ex}");
             return new TrayAppDotNETInstallResult(Success: false, ex.Message);
-        }
-        finally
-        {
-            // The other apps were running before the shared DLLs changed; they come back whatever the outcome
-            if (restartAfterCopy.Count > 0)
-            {
-                TrayAppDotNETInstalledProcesses.Start(
-                    restartAfterCopy,
-                    _ => [TrayAppDotNETInstallContract.HiddenArgument],
-                    Identity.WriteLog);
-            }
         }
     }
 
@@ -559,38 +549,9 @@ public sealed class TrayAppDotNETInstallationService(TrayAppDotNETInstallationOp
             AddDirectoryMergePlan(copyPlan, sourcePath, Path.Combine(destinationDirectory, directory.Name));
         }
 
-        // Native DLLs first and the exe last: a failure part way never leaves a new exe beside old native code
-        List<InstallCopyItem> ordered =
-        [
-            .. copyPlan.Where(item => item.IsSharedNativeDll),
-            .. copyPlan.Where(item => !item.IsSharedNativeDll)
-        ];
-        ordered.Add(new InstallCopyItem(sourceExe, destinationExe, IsDirectory: false));
-        return ordered;
+        copyPlan.Add(new InstallCopyItem(sourceExe, destinationExe, IsDirectory: false));
+        return copyPlan;
     }
-
-    /// <summary>
-    /// The install's copy order and whether it replaces a shared native DLL that differs from the installed one,
-    /// which means every app in the folder must stop. Call it under the install directory lock.
-    /// </summary>
-    internal (IReadOnlyList<string> FileDestinations, bool ChangesSharedNativeDlls) PlanInstallCopy(
-        string sourceExe,
-        string destinationDirectory,
-        string destinationExe)
-    {
-        string sourceDirectory = Path.GetDirectoryName(sourceExe)
-                                 ?? throw new InvalidOperationException($"Cannot determine source directory for {sourceExe}");
-        List<InstallCopyItem> copyPlan = BuildCopyPlan(sourceExe, sourceDirectory, destinationDirectory, destinationExe);
-        return (
-            [.. copyPlan.Where(item => !item.IsDirectory).Select(item => item.Destination)],
-            ChangesSharedNativeDlls(copyPlan));
-    }
-
-    private static bool ChangesSharedNativeDlls(IEnumerable<InstallCopyItem> copyPlan) =>
-        copyPlan.Any(item => item.IsSharedNativeDll
-                             && File.Exists(item.Destination)
-                             && !SamePath(item.Source, item.Destination)
-                             && !DllContentsMatch(item.Source, item.Destination));
 
     private static void AddFile(
         List<InstallCopyItem> copyPlan,
@@ -600,8 +561,7 @@ public sealed class TrayAppDotNETInstallationService(TrayAppDotNETInstallationOp
         copyPlan.Add(new InstallCopyItem(
             Path.Combine(sourceDirectory, fileName),
             Path.Combine(destinationDirectory, fileName),
-            IsDirectory: false,
-            TrayAppDotNETInstalledProcesses.IsSharedNativeDll(fileName)));
+            IsDirectory: false));
 
     private static void AddDirectoryMergePlan(
         List<InstallCopyItem> copyPlan,
@@ -1091,10 +1051,12 @@ public sealed class TrayAppDotNETInstallationService(TrayAppDotNETInstallationOp
             return new TrayAppDotNETInstallResult(Success: false, exception.Message);
         }
 
+        if (Payload.UsesAvaloniaLibraries)
+            AvaloniaLibraries.Prune(installDirectory, Layout.ApplicationName, installedVersion: null, Identity.WriteLog);
+
         foreach (string executable in Directory.EnumerateFiles(installDirectory, searchPattern: "*.exe"))
         {
-            // Only another TrayAppDotNET app needs the shared files; a stray exe in the folder does not
-            if (!TrayAppDotNETInstalledProcesses.IsAppExecutableName(Path.GetFileName(executable))) continue;
+            if (!TrayAppDotNETInstallContract.IsAppExecutableName(executable)) continue;
 
             Identity.WriteLog($"PrepareUninstall: {Path.GetFileName(executable)} still uses the shared files; keeping them");
             return new TrayAppDotNETInstallResult(true);
@@ -1414,7 +1376,7 @@ public sealed class TrayAppDotNETInstallationService(TrayAppDotNETInstallationOp
         string? destinationDirectory = Path.GetDirectoryName(destinationFile);
         if (!string.IsNullOrEmpty(destinationDirectory)) Directory.CreateDirectory(destinationDirectory);
 
-        if (File.Exists(destinationFile) && IsDllFile(sourceFile) && DllContentsMatch(sourceFile, destinationFile))
+        if (File.Exists(destinationFile) && IsDllFile(sourceFile) && AvaloniaLibraries.FilesEqual(sourceFile, destinationFile))
             return;
 
         File.Copy(sourceFile, destinationFile, overwrite: true);
@@ -1423,20 +1385,8 @@ public sealed class TrayAppDotNETInstallationService(TrayAppDotNETInstallationOp
     private static bool IsDllFile(string path) =>
         string.Equals(Path.GetExtension(path), b: ".dll", StringComparison.OrdinalIgnoreCase);
 
-    private static bool DllContentsMatch(string sourceFile, string destinationFile)
-    {
-        FileInfo source = new(sourceFile);
-        FileInfo destination = new(destinationFile);
-        return source.Length == destination.Length
-               && File.ReadAllBytes(sourceFile).AsSpan().SequenceEqual(File.ReadAllBytes(destinationFile));
-    }
-
     /// <summary>One planned copy: a file to copy or a directory to create.</summary>
-    private readonly record struct InstallCopyItem(
-        string Source,
-        string Destination,
-        bool IsDirectory,
-        bool IsSharedNativeDll = false);
+    private readonly record struct InstallCopyItem(string Source, string Destination, bool IsDirectory);
 }
 
 /// <summary>Forwards progress updates and remembers whether a terminal update has been delivered.</summary>

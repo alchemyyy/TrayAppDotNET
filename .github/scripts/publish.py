@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
@@ -192,7 +193,9 @@ COMMON_RELEASE_NOTES_ROOT = "TrayAppDotNETCommon"
 INSTALL_CONTRACT_PATH = REPO_ROOT / "TrayAppDotNETCommon" / "src" / "Contracts" / "InstallContract.cs"
 # PublishAfterBuild in the shared targets prunes the same Native AOT sidecars from local publishes.
 PARENT_TARGETS_PATH = REPO_ROOT / "TrayAppDotNET.Parent.targets"
-SHARED_NATIVE_DLL_NAMES_PATTERN = re.compile(r"\bSharedNativeDllNames\s*=\s*[\[{](.*?)[\]}];", re.DOTALL)
+AVALONIA_LIBRARY_PREFIX = "SharedLibs/Avalonia/"
+AVALONIA_VERSION_SUFFIX = ".avalonia.version"
+AVALONIA_VERSION_PATTERN = re.compile(rb"([0-9][A-Za-z0-9.+-]*)(?<!\.)\r?\n")
 # Matches the endpoint updater's RELEASE_TAG_PATTERN and MINIMUM_RELEASE_VERSION in manifest.ts.
 RELEASE_TAG_PATTERN = re.compile(r"^TrayAppDotNET_(\d+)$")
 MINIMUM_RELEASE_TAG_VERSION = 100
@@ -811,7 +814,8 @@ def is_root_app_install_name(name: str) -> bool:
 
 def write_unique_zip_entry(archive: ZipFile, seen: dict[str, str], name: str, content: bytes) -> None:
     digest = hashlib.sha256(content).hexdigest()
-    existing_digest = seen.get(name)
+    key = name.replace("\\", "/").lower()
+    existing_digest = seen.get(key)
     if existing_digest == digest:
         return
     # Apps share only byte-identical files (native DLLs, legal texts), so differing content at one
@@ -821,7 +825,7 @@ def write_unique_zip_entry(archive: ZipFile, seen: dict[str, str], name: str, co
             f"Zip path collision for {name}: two inputs supply different content. "
             "Refusing to keep either copy silently."
         )
-    seen[name] = digest
+    seen[key] = digest
     archive.writestr(name, content)
 
 
@@ -867,6 +871,7 @@ def zip_directory(
     zip_path: Path,
     *,
     extra_entries: dict[str, bytes] | None = None,
+    renames: dict[str, str] | None = None,
 ) -> Path | None:
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     if zip_path.exists():
@@ -888,7 +893,8 @@ def zip_directory(
         for name, content in (extra_entries or {}).items():
             write_unique_zip_entry(archive, seen, name, content)
         for path in files:
-            write_unique_zip_entry(archive, seen, path.relative_to(source_dir).as_posix(), path.read_bytes())
+            name = path.relative_to(source_dir).as_posix()
+            write_unique_zip_entry(archive, seen, renames.get(name, name) if renames else name, path.read_bytes())
 
     return zip_path
 
@@ -1055,7 +1061,74 @@ def validate_legal_archive_entries(
         )
 
 
-def validate_legal_directory(app: App, publish_dir: Path) -> None:
+def shared_native_dll_names(contract_path: Path = INSTALL_CONTRACT_PATH, *, optional: bool = False) -> tuple[str, ...]:
+    if not contract_path.is_file():
+        raise SystemExit(f"Missing install contract with the shared native DLL list: {contract_path}")
+    field = "OptionalSharedNativeDllNames" if optional else "SharedNativeDllNames"
+    pattern = re.compile(r"\b" + field + r"\s*=\s*[\[{](.*?)[\]}];", re.DOTALL)
+    match = pattern.search(contract_path.read_text(encoding="utf-8"))
+    if match is None:
+        raise SystemExit(f"Install contract {contract_path} does not define {field}.")
+    names = tuple(re.findall(r'"([^"]+)"', match.group(1)))
+    if not names:
+        raise SystemExit(f"Install contract {contract_path} has an empty {field} list.")
+    return names
+
+
+def native_archive_renames(
+    app_name: str,
+    names: list[str],
+    read: Callable[[str], bytes],
+    *,
+    to_release: bool,
+) -> dict[str, str]:
+    """Translate between a Native AOT publish and the flat single-app zip read by older update workers."""
+    markers = [
+        name for name in names
+        if name.endswith(AVALONIA_VERSION_SUFFIX)
+        or (name.startswith(AVALONIA_LIBRARY_PREFIX) and name.endswith(".ref"))
+    ]
+    if not markers and not to_release:
+        # A carried-forward legacy app loads its own flat DLLs, not the current build's versions.
+        return {}
+    if len(markers) != 1:
+        raise SystemExit(f"{app_name} requires exactly one Avalonia version marker; found {markers}.")
+
+    marker = markers[0]
+    match = AVALONIA_VERSION_PATTERN.fullmatch(read(marker))
+    if match is None:
+        raise SystemExit(f"Invalid Avalonia version in {marker}.")
+    version = match.group(1).decode("ascii")
+    prefix = f"{AVALONIA_LIBRARY_PREFIX}{version}/"
+    reference = f"{prefix}{app_name}.ref"
+    release_marker = f"{app_name}{AVALONIA_VERSION_SUFFIX}"
+    expected = reference if to_release else release_marker
+    if marker != expected:
+        raise SystemExit(f"{app_name} has Avalonia version marker {marker}, expected {expected}.")
+
+    required = shared_native_dll_names()
+    source_prefix = prefix if to_release else ""
+    missing = [name for name in required if source_prefix + name not in names]
+    if missing:
+        raise SystemExit(f"{app_name} is missing required native DLL(s): {', '.join(missing)}.")
+
+    flat_names = (*required, *shared_native_dll_names(optional=True))
+    paths = {release_marker: reference}
+    for name in flat_names:
+        if source_prefix + name in names:
+            paths[name] = prefix + name
+    if to_release:
+        paths = {nested: flat for flat, nested in paths.items()}
+    for name in names:
+        if name not in paths and (name.startswith(AVALONIA_LIBRARY_PREFIX) or name in flat_names):
+            raise SystemExit(f"{app_name} has an unexpected native package file: {name}.")
+    return paths
+
+
+def validate_publish_dir(app: App, publish_dir: Path, profile: Profile) -> dict[str, str]:
+    expected_exe = publish_dir / f"{app.name}.exe"
+    app_dll = publish_dir / f"{app.name}.dll"
+
     entry_names = [
         path.relative_to(publish_dir).as_posix()
         for path in publish_dir.rglob("*")
@@ -1066,38 +1139,6 @@ def validate_legal_directory(app: App, publish_dir: Path) -> None:
         f"Publish directory {publish_dir}",
         third_party_notice_archive_files(app.name),
     )
-
-
-def shared_native_dll_names(contract_path: Path = INSTALL_CONTRACT_PATH) -> tuple[str, ...]:
-    if not contract_path.is_file():
-        raise SystemExit(f"Missing install contract with the shared native DLL list: {contract_path}")
-    match = SHARED_NATIVE_DLL_NAMES_PATTERN.search(contract_path.read_text(encoding="utf-8"))
-    if match is None:
-        raise SystemExit(f"Install contract {contract_path} does not define SharedNativeDllNames.")
-    names = tuple(re.findall(r'"([^"]+)"', match.group(1)))
-    if not names:
-        raise SystemExit(f"Install contract {contract_path} has an empty SharedNativeDllNames list.")
-    return names
-
-
-def validate_loose_native_aot_dlls(app: App, publish_dir: Path) -> None:
-    missing_names = [
-        name
-        for name in shared_native_dll_names()
-        if not (publish_dir / name).is_file()
-    ]
-    if missing_names:
-        raise SystemExit(
-            f"{app.name} Native AOT publish is missing required loose native DLL(s): "
-            f"{', '.join(missing_names)}. Refusing to package an incomplete publish."
-        )
-
-
-def validate_publish_dir(app: App, publish_dir: Path, profile: Profile) -> None:
-    expected_exe = publish_dir / f"{app.name}.exe"
-    app_dll = publish_dir / f"{app.name}.dll"
-
-    validate_legal_directory(app, publish_dir)
 
     if not expected_exe.exists():
         raise SystemExit(
@@ -1111,8 +1152,7 @@ def validate_publish_dir(app: App, publish_dir: Path, profile: Profile) -> None:
                 f"{app.name} Native AOT publish produced {app_dll.name}. "
                 "Refusing to package a managed publish as Native AOT."
             )
-        validate_loose_native_aot_dlls(app, publish_dir)
-        return
+        return native_archive_renames(app.name, entry_names, lambda name: (publish_dir / name).read_bytes(), to_release=True)
 
     if not app_dll.exists():
         raise SystemExit(
@@ -1132,6 +1172,7 @@ def validate_publish_dir(app: App, publish_dir: Path, profile: Profile) -> None:
             f"{app.name} {profile.display_name} publish did not contain bundled runtime files. "
             "Refusing to package a framework-dependent publish as self-contained."
         )
+    return {}
 
 
 def build_app(
@@ -1167,8 +1208,8 @@ def build_app(
             f"{app.name} {profile.display_name}: removed {removed_pdbs} PDB file(s) "
             f"({removed_publish_pdbs} publish, {removed_build_pdbs} build output)."
         )
-    validate_publish_dir(app, publish_dir, profile)
-    if zip_directory(publish_dir, zip_path, extra_entries=app_install_entries(app.name)) is None:
+    renames = validate_publish_dir(app, publish_dir, profile)
+    if zip_directory(publish_dir, zip_path, extra_entries=app_install_entries(app.name), renames=renames) is None:
         raise SystemExit(f"{app.name} {profile.display_name} publish produced no runtime files.")
     return AppPackage(app, profile, version, zip_path, profile.build_source, commit_hash)
 
@@ -1799,17 +1840,19 @@ def create_flat_aggregate(app_zips: list[tuple[str, Path]], aggregate_zip: Path)
         # legal files it was built with, which may differ from the current ones without being a conflict.
         for name, content in current_legal_entries(app_names).items():
             write_unique_zip_entry(aggregate, seen, name, content)
-        for _, zip_path in app_zips:
+        for app_name, zip_path in app_zips:
             with ZipFile(zip_path, "r") as app_zip:
-                for entry in sorted(app_zip.infolist(), key=lambda item: item.filename):
-                    if entry.is_dir():
-                        continue
+                entries = [entry for entry in app_zip.infolist() if not entry.is_dir()]
+                renames = native_archive_renames(
+                    app_name, [entry.filename for entry in entries], app_zip.read, to_release=False
+                )
+                for entry in sorted(entries, key=lambda item: item.filename):
                     if is_pdb_name(entry.filename):
                         raise SystemExit(f"Refusing to include PDB file in aggregate: {entry.filename}")
                     if is_root_app_install_name(entry.filename) or is_legal_entry_name(entry.filename):
                         continue
-                    content = app_zip.read(entry.filename)
-                    write_unique_zip_entry(aggregate, seen, entry.filename, content)
+                    name = renames.get(entry.filename, entry.filename)
+                    write_unique_zip_entry(aggregate, seen, name, app_zip.read(entry))
 
     return sha256_file(aggregate_zip)
 

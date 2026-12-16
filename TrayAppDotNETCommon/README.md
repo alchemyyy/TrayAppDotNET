@@ -44,8 +44,9 @@ adds them to Common and to every app project as analyzers (`OutputItemType="Anal
 
 `TrayAppDotNETInstaller` (the suite installer factory) is a .NET Framework 4.8 WPF app and does not reference Common.
 It compiles a few Common files as linked source instead (`<Compile Include … Link=…>` in its csproj):
-`src/Contracts/*.cs` (the install command line, folder names, shared native DLL list and progress wire format),
-`src/Utils/DetachedCleanup.cs` and `src/Utils/ElevationPolicy.cs`. Keep those files .NET Framework 4.8 compatible.
+`src/Contracts/*.cs` (the install command line, versioned native libraries and progress wire format),
+`src/Services/Install/InstallDirectoryLock.cs`, `src/Utils/PathNormalization.cs`, `src/Utils/DetachedCleanup.cs`
+and `src/Utils/ElevationPolicy.cs`. Keep those files .NET Framework 4.8 compatible.
 The generated `TrayAppDotNETCommon.Contracts.TrayAppDotNETAppCatalog` (the app list from `TrayAppDotNET.Apps.props`)
 is emitted into both projects.
 

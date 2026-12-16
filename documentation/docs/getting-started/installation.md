@@ -38,6 +38,8 @@ Apps that are already installed get a label at the end of their row, e.g. **Inst
 
 Local and System put every app's exe side by side in that one folder, and the **Install location** box just shows it. For Portable the box becomes editable and **Browse...** turns on. The default is a `TrayAppDotNET` folder (or `<App>` for a single-app installer) inside the folder the installer was started from. It has to be a full path, otherwise you get **Enter a full folder path for the portable copy.**
 
+The installer puts native rendering libraries in `SharedLibs\Avalonia\<version>` under the install location. Apps that need the same version share a copy. Keep the `SharedLibs` folder and its `.ref` files with the apps when moving a portable installation. Fan Control's `LibreHardwareMonitorLib.dll` stays beside its exe.
+
 If you decline the UAC prompt for a System install, nothing gets installed and the status reads **Installation was cancelled because administrator approval was declined.**
 
 A System install needs administrator rights for your own account. If Windows would ask for a different administrator's credentials, the installer refuses up front and says so, because the install would then run as that account. The System files are unpacked inside `C:\Program Files\TrayAppDotNET` itself, never in your temp folder, so nothing outside that protected folder runs elevated.
@@ -99,6 +101,8 @@ You can also run `<App>.exe --installer` to get a small **Install &lt;App&gt;** 
 ## Running Portable
 
 Extract `<App>_<version>.zip` (or use the installer's **Portable** type) wherever you like and run the exe. To these apps, there isn't much difference between running portable and being installed. Settings and logs go to the same `%LocalAppData%\TrayAppDotNET\<App>` folder either way, and updates replace the portable exe in place.
+
+Use the suite zip or the installer's **Portable** option to put several apps in the same folder. Individual release zips keep DLLs beside the exe for older updaters, so don't extract different single-app zips over each other.
 
 What you don't get: no entry in Windows Settings > Apps, no Start Menu entry, and the bundle installer won't know the copy exists.
 

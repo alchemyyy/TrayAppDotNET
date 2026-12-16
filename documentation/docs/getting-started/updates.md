@@ -41,7 +41,9 @@ After **Install update**:
 2. If the install folder needs administrator rights, Windows shows a UAC prompt. That's the case for `C:\Program Files` (i.e. System installs) and any other folder you can't write to. Local installs and portable copies in your own folders update without one. Declining the prompt leaves the running app untouched. The update needs administrator rights for your own account: if Windows would ask for a different administrator's password, the update is refused with an explanation.
 3. The app closes, its files get replaced, and it starts again.
 
-If the update includes a file that the other TADN apps in the same folder also use, those apps get stopped and restarted along with it.
+Updating one app to a different Avalonia, SkiaSharp or HarfBuzzSharp version leaves the other apps running on their own versions. Installs, updates and uninstalls remove unused copies from `SharedLibs\Avalonia` once the last app using them has moved on.
+
+An older updater can still try to replace the DLLs beside the exe on its first update. If a file in use blocks that step, run the new installer for just that app. It leaves the loose DLLs alone while older apps still need them.
 
 If the download fails, you get **Update failed** / **The update could not be downloaded. Check the log for details.** and the app keeps running as before. If the same app is already installing an update (say from a second click), you get **Another update of this app is already being installed** instead. Updates of different apps in the same folder don't block each other.
 

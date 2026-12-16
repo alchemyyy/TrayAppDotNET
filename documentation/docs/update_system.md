@@ -95,15 +95,19 @@ release again at once.
    copies the downloaded zip into `.tadn-update-<App>-<guid>\` inside the install folder while hashing that copy,
    extracts it there and plans only the app's payload files (`TrayAppDotNETInstallPayload`).
 3. Restarter: the extracted exe runs `--update-restart` unelevated; the parent writes the list of apps to restart
-   (the target, plus every app in the folder when a shared native DLL changes). It waits on the worker through a
+   (only the target unless backdating to a legacy package that changes loose DLLs). It waits on the worker through a
    handle with only `SYNCHRONIZE` and `PROCESS_QUERY_LIMITED_INFORMATION`, all an unelevated process gets on an
    elevated worker, and checks the worker's start time on that handle.
-4. Commit: the worker stops the apps through the graceful exit request, takes the install-directory mutex, writes
-   the journal `.tadn-update-<App>.journal`, then for each file renames the old one to a `.bak` and moves the new
-   one into place (shared native DLLs first, the exe last). Success appends a `committed` line to the journal and
+4. Commit: the worker stops the apps through the graceful exit request and takes the install-directory mutex.
+   It installs the incoming package's native libraries in `SharedLibs\Avalonia\<version>` without replacing existing copies.
+   The version includes the Avalonia, SkiaSharp and HarfBuzzSharp package versions. The worker writes
+   `.tadn-update-<App>.journal`, then renames each old file to a `.bak` and moves the new one into place.
+   The app's `.ref` in its version folder is journaled with the exe, which moves last.
+   Success appends a `committed` line to the journal and
    then deletes it (if neither works the transaction rolls back while it still knows every step), refreshes
    `DisplayVersion`, and leaves its own exe backup and the staging folder to `DetachedCleanup` after it exits.
    A journal ending in `committed` is never rolled back; recovery only deletes it and the backups.
+   Cleanup checks the remaining apps' references before removing unused versions. Apps without a reference keep the loose DLLs.
 5. Recovery: `UpdateFileTransaction.RecoverInterrupted` replays the journal backwards. It runs at the start of the
    next worker, before every install copy, and in the restarter when the worker ended with an unknown exit code;
    an unknown code that cannot be recovered never restarts the apps.

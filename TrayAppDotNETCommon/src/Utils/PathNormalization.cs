@@ -7,7 +7,7 @@ public static class PathNormalization
 {
     public static string Normalize(string? path)
     {
-        if (string.IsNullOrEmpty(path)) return string.Empty;
+        if (path is null or "") return string.Empty;
 
         try
         {

@@ -1,20 +1,21 @@
+using System.Security.Principal;
+using System.Text;
+#if NETFRAMEWORK
+using System.Security.AccessControl;
+using TrayAppDotNETInstaller;
+#else
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Security.Principal;
-using System.Text;
 using Microsoft.Win32.SafeHandles;
 using TrayAppDotNETCommon.Interop;
 using TrayAppDotNETCommon.Utils;
+#endif
 
 namespace TrayAppDotNETCommon.Services.Install;
 
 /// <summary>
-/// Cross-process lock on one install directory. Every app installs into the same flat folder and writes the
-/// same shared files there (native rendering DLLs, legal files, .notices), so two installs copying at once
-/// would hit sharing violations. The bundle installer runs several apps' installers concurrently and relies
-/// on this to serialize only their copy phase; in-app updates take it around their file transaction, since
-/// several apps updating to one release at once write the same files.
+/// Serializes shared file changes and version cleanup across installs, portable copies, updates and uninstalls.
 /// The lock is advisory: only code that takes it is excluded. Its mutex grants only SYSTEM, Administrators and the
 /// installing user, so another signed-in user cannot hold it to stall an install.
 /// </summary>
@@ -23,28 +24,34 @@ public sealed partial class TrayAppDotNETInstallDirectoryLock : IDisposable
     // Global so a system install in one session excludes one in another; the path hash keeps the name short
     // and free of the backslashes a kernel object name cannot carry
     private const string MutexNamePrefix = @"Global\TrayAppDotNET.InstallDirectory.";
+#if !NETFRAMEWORK
     private const uint SddlRevision1 = 1;
     // SYNCHRONIZE | MUTEX_MODIFY_STATE: wait and release, nothing else
     private const uint MutexAccess = 0x00100000 | 0x0001;
     private const int ErrorAccessDenied = 5;
+#endif
 
-    private readonly Mutex? _mutex;
+    private readonly Mutex _mutex;
 
-    private TrayAppDotNETInstallDirectoryLock(Mutex? mutex) => _mutex = mutex;
+    private TrayAppDotNETInstallDirectoryLock(Mutex mutex) => _mutex = mutex;
 
     /// <summary>Mutex name for <paramref name="directory"/>; equal for every spelling of the same full path.</summary>
     public static string MutexName(string directory)
     {
         string normalized = PathNormalization.Normalize(directory).ToUpperInvariant();
+#if NETFRAMEWORK
+        byte[] hash = FrameworkCompatibility.ComputeSHA256(Encoding.UTF8.GetBytes(normalized));
+        return MutexNamePrefix + FrameworkCompatibility.ToHexString(hash);
+#else
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
         return MutexNamePrefix + Convert.ToHexString(hash);
+#endif
     }
 
     /// <summary>
     /// Waits up to <paramref name="timeout"/> for the directory. Returns null on timeout.
     /// <paramref name="waiting"/> runs once, before blocking, when another process holds the lock.
-    /// A mutex this process cannot open (created by an elevated install while this one is not) is logged and
-    /// skipped, which is the unlocked behaviour every install had before the lock existed.
+    /// An inaccessible mutex also returns null. Pruning without exclusion could remove a concurrent install's files.
     /// </summary>
     public static TrayAppDotNETInstallDirectoryLock? Acquire(
         string directory,
@@ -52,7 +59,7 @@ public sealed partial class TrayAppDotNETInstallDirectoryLock : IDisposable
         Action? waiting,
         Action<string> log)
     {
-        ArgumentNullException.ThrowIfNull(log);
+        if (log == null) throw new ArgumentNullException(nameof(log));
 
         string name = MutexName(directory);
         Mutex mutex;
@@ -62,8 +69,8 @@ public sealed partial class TrayAppDotNETInstallDirectoryLock : IDisposable
         }
         catch (UnauthorizedAccessException exception)
         {
-            log($"TrayAppDotNETInstallDirectoryLock: cannot open {name} for {directory}; copying unlocked: {exception.Message}");
-            return new TrayAppDotNETInstallDirectoryLock(mutex: null);
+            log($"TrayAppDotNETInstallDirectoryLock: cannot open {name} for {directory}: {exception.Message}");
+            return null;
         }
 
         try
@@ -87,8 +94,6 @@ public sealed partial class TrayAppDotNETInstallDirectoryLock : IDisposable
 
     public void Dispose()
     {
-        if (_mutex == null) return;
-
         _mutex.ReleaseMutex();
         _mutex.Dispose();
     }
@@ -117,6 +122,11 @@ public sealed partial class TrayAppDotNETInstallDirectoryLock : IDisposable
         string userSid = identity.User?.Value
                          ?? throw new InvalidOperationException("The current Windows identity carries no user SID.");
         string sddl = $"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{userSid})";
+#if NETFRAMEWORK
+        MutexSecurity security = new();
+        security.SetSecurityDescriptorSddlForm(sddl);
+        return new Mutex(false, name, out _, security);
+#else
         if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, SddlRevision1, out IntPtr descriptor, IntPtr.Zero))
             throw new Win32Exception(Marshal.GetLastPInvokeError());
 
@@ -147,8 +157,10 @@ public sealed partial class TrayAppDotNETInstallDirectoryLock : IDisposable
         {
             _ = Kernel32.LocalFree(descriptor);
         }
+#endif
     }
 
+#if !NETFRAMEWORK
     [StructLayout(LayoutKind.Sequential)]
     private struct SecurityAttributes
     {
@@ -169,4 +181,5 @@ public sealed partial class TrayAppDotNETInstallDirectoryLock : IDisposable
     [LibraryImport("kernel32.dll", EntryPoint = "CreateMutexExW", StringMarshalling = StringMarshalling.Utf16,
         SetLastError = true)]
     private static partial SafeWaitHandle CreateMutexEx(ref SecurityAttributes attributes, string name, uint flags, uint desiredAccess);
+#endif
 }

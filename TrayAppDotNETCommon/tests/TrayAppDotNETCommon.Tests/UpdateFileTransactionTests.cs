@@ -9,7 +9,7 @@ public sealed class UpdateFileTransactionTests
     private const string ExecutableName = ApplicationName + ".exe";
 
     [Fact]
-    public void BuildPlanReplacesOnlyThePayloadAndOrdersNativeDllsFirstAndTheExeLast()
+    public void LegacyRollbackReplacesOnlyThePayloadAndOrdersNativeDllsFirstAndTheExeLast()
     {
         using TestDirectories directories = new();
         directories.WritePayload(skiaContent: "same native file", glesContent: "new native file");
@@ -32,7 +32,7 @@ public sealed class UpdateFileTransactionTests
     }
 
     [Fact]
-    public void BuildPlanKeepsSiblingAppsRunningWhenNoNativeDllChanges()
+    public void LegacyRollbackKeepsSiblingAppsRunningWhenNoNativeDllChanges()
     {
         using TestDirectories directories = new();
         directories.WritePayload(skiaContent: "same", glesContent: "same");
@@ -44,6 +44,162 @@ public sealed class UpdateFileTransactionTests
         UpdateFilePlan plan = BuildPlan(directories, targetExecutable);
 
         Assert.False(plan.StopSiblingApps);
+    }
+
+    [Fact]
+    public void BackdatingToAnUnmarkedPackageRetiresOnlyTheTargetsPinAndKeepsItsLooseLibraries()
+    {
+        using TestDirectories directories = new();
+        directories.WritePayload("legacy skia", "legacy gles");
+        string executable = directories.WriteTarget(ExecutableName, "current");
+        string stack = Path.Combine("SharedLibs", "Avalonia", "12.2.0");
+        string reference = directories.WriteTarget(Path.Combine(stack, ApplicationName + ".ref"), "12.2.0");
+        directories.WriteTarget("OtherTrayAppDotNET.exe", "sibling");
+        directories.WriteTarget(Path.Combine(stack, "OtherTrayAppDotNET.ref"), "12.2.0");
+        string siblingLibrary = directories.WriteTarget(Path.Combine(stack, "libSkiaSharp.dll"), "current skia");
+
+        UpdateFileTransactionResult result = UpdateFileTransaction.Apply(BuildPlan(directories, executable), static _ => { });
+
+        Assert.Equal(UpdateFileTransactionStatus.Succeeded, result.Status);
+        Assert.False(File.Exists(reference));
+        Assert.Equal("current skia", File.ReadAllText(siblingLibrary));
+        Assert.Equal("legacy skia", File.ReadAllText(Path.Combine(directories.Target, "libSkiaSharp.dll")));
+    }
+
+    [Fact]
+    public void UpdatingOneAppKeepsTheOlderStackUntilTheOtherAppUpgrades()
+    {
+        const string firstVersion = "12.2.0-skia.4.157.0-harfbuzz.15.0.0";
+        const string nextVersion = "12.2.0-skia.4.158.0-harfbuzz.15.0.0";
+        const string sibling = "OtherTrayAppDotNET";
+        using TestDirectories directories = new();
+        string oldStack = Path.Combine("SharedLibs", "Avalonia", firstVersion);
+        string newStack = Path.Combine("SharedLibs", "Avalonia", nextVersion);
+        string firstExecutable = directories.WriteTarget(ExecutableName, "old");
+        string secondExecutable = directories.WriteTarget(sibling + ".exe", "old sibling");
+        directories.WriteTarget(Path.Combine(oldStack, ApplicationName + ".ref"), firstVersion);
+        directories.WriteTarget(Path.Combine(oldStack, sibling + ".ref"), firstVersion);
+        string oldSkia = directories.WriteTarget(Path.Combine(oldStack, "libSkiaSharp.dll"), "old skia");
+        string privateFile = directories.WriteTarget(Path.Combine("SharedLibs", "Other", "1.0", "libSkiaSharp.dll"), "private");
+        directories.WritePayload("new skia", "new gles");
+        directories.WriteSource(ApplicationName + ".avalonia.version", nextVersion);
+
+        using (File.OpenRead(oldSkia))
+        {
+            UpdateFilePlan first = BuildPlan(directories, firstExecutable);
+            Assert.False(first.StopSiblingApps);
+            Assert.Equal(UpdateFileTransactionStatus.Succeeded, UpdateFileTransaction.Apply(first, static _ => { }).Status);
+            Assert.Equal("old skia", File.ReadAllText(oldSkia));
+            Assert.Equal("old sibling", File.ReadAllText(secondExecutable));
+            Assert.False(File.Exists(Path.Combine(directories.Target, oldStack, ApplicationName + ".ref")));
+        }
+
+        string currentSkia = Path.Combine(directories.Target, newStack, "libSkiaSharp.dll");
+        Assert.Equal("new skia", File.ReadAllText(currentSkia));
+        Assert.False(File.Exists(Path.Combine(directories.Target, "libSkiaSharp.dll")));
+        directories.WritePayload("new skia", "new gles");
+        directories.WriteSource(sibling + ".exe", "new sibling");
+        directories.WriteSource(sibling + ".avalonia.version", nextVersion);
+        using FileStream locked = File.OpenRead(currentSkia);
+        UpdateFilePlan second = BuildPlan(directories, secondExecutable);
+        Assert.False(second.StopSiblingApps);
+        Assert.Equal(UpdateFileTransactionStatus.Succeeded, UpdateFileTransaction.Apply(second, static _ => { }).Status);
+
+        Assert.False(Directory.Exists(Path.Combine(directories.Target, oldStack)));
+        Assert.Equal("new sibling", File.ReadAllText(secondExecutable));
+        Assert.True(File.Exists(Path.Combine(directories.Target, newStack, sibling + ".ref")));
+        Assert.True(File.Exists(Path.Combine(directories.Target, newStack, ApplicationName + ".ref")));
+        Assert.Equal("private", File.ReadAllText(privateFile));
+    }
+
+    [Fact]
+    public void UpdateRepopulatesAStackRetiredByAnotherAppBetweenPlanningAndCommit()
+    {
+        using TestDirectories directories = new();
+        directories.WritePayload("new skia", "gles");
+        directories.WriteSource(ApplicationName + ".avalonia.version", "12.2.0");
+        string executable = directories.WriteTarget(ExecutableName, "old");
+        string path = directories.WriteTarget(Path.Combine("SharedLibs", "Avalonia", "12.2.0", "libSkiaSharp.dll"), "new skia");
+
+        UpdateFilePlan plan = BuildPlan(directories, executable);
+        File.Delete(path);
+        UpdateFileTransactionResult result = UpdateFileTransaction.Apply(plan, static _ => { });
+
+        Assert.Equal(UpdateFileTransactionStatus.Succeeded, result.Status);
+        Assert.Equal("new skia", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void ConflictingContentsForTheSameVersionCannotReplaceASiblingsLibraries()
+    {
+        using TestDirectories directories = new();
+        directories.WritePayload("different", "gles");
+        directories.WriteSource(ApplicationName + ".avalonia.version", "12.2.0");
+        string executable = directories.WriteTarget(ExecutableName, "old");
+        string path = directories.WriteTarget(Path.Combine("SharedLibs", "Avalonia", "12.2.0", "libSkiaSharp.dll"), "original");
+        directories.WriteTarget("OtherTrayAppDotNET.exe", "other");
+        directories.WriteTarget(Path.Combine("SharedLibs", "Avalonia", "12.2.0", "OtherTrayAppDotNET.ref"), "12.2.0");
+
+        UpdateFileTransactionResult result = UpdateFileTransaction.Apply(BuildPlan(directories, executable), static _ => { });
+
+        Assert.Equal(UpdateFileTransactionStatus.FailedRolledBack, result.Status);
+        Assert.Equal("old", File.ReadAllText(executable));
+        Assert.Equal("original", File.ReadAllText(path));
+    }
+
+    [Theory]
+    [InlineData("../escape")]
+    [InlineData(@"C:\bad")]
+    [InlineData("12.2.0.")]
+    [InlineData("")]
+    public void RejectsMalformedLibraryPinsBeforeReplacingFiles(string version)
+    {
+        using TestDirectories directories = new();
+        directories.WritePayload("skia", "gles");
+        directories.WriteSource(ApplicationName + ".avalonia.version", version);
+        string executable = directories.WriteTarget(ExecutableName, "old");
+
+        Assert.Throws<InvalidDataException>(() => BuildPlan(directories, executable));
+        Assert.Equal("old", File.ReadAllText(executable));
+    }
+
+    [Fact]
+    public void InterruptedSiblingUpdateProtectsRollbackDependencies()
+    {
+        using TestDirectories directories = new();
+        directories.WritePayload("new skia", "gles");
+        directories.WriteSource(ApplicationName + ".avalonia.version", "12.2.0");
+        string executable = directories.WriteTarget(ExecutableName, "old");
+        string path = directories.WriteTarget(Path.Combine("SharedLibs", "Avalonia", "12.1.0", "libSkiaSharp.dll"), "old skia");
+        string oldReference = directories.WriteTarget(Path.Combine("SharedLibs", "Avalonia", "12.1.0", ApplicationName + ".ref"), "12.1.0");
+        string siblingReference = directories.WriteTarget(Path.Combine("SharedLibs", "Avalonia", "12.1.0", "OtherTrayAppDotNET.ref"), "12.1.0");
+        directories.WriteTarget(".tadn-update-OtherTrayAppDotNET.journal", "uncommitted");
+
+        UpdateFileTransactionResult result = UpdateFileTransaction.Apply(BuildPlan(directories, executable), static _ => { });
+
+        Assert.Equal(UpdateFileTransactionStatus.Succeeded, result.Status);
+        Assert.Equal("old skia", File.ReadAllText(path));
+        Assert.False(File.Exists(oldReference));
+        Assert.True(File.Exists(siblingReference));
+    }
+
+    [Fact]
+    public void RollbackRestoresTheOldReferenceAndDoesNotPublishTheNewOne()
+    {
+        using TestDirectories directories = new();
+        directories.WritePayload("new skia", "gles");
+        directories.WriteSource(ApplicationName + ".avalonia.version", "12.2.0");
+        string executable = directories.WriteTarget(ExecutableName, "old");
+        string originalReference = directories.WriteTarget(Path.Combine("SharedLibs", "Avalonia", "12.1.0", ApplicationName + ".ref"), "12.1.0");
+        UpdateFilePlan plan = BuildPlan(directories, executable);
+        UpdateFileOperation failed = new(ExecutableName, Path.Combine(directories.Source, ExecutableName), executable, "invalid\0path");
+
+        UpdateFileTransactionResult result = UpdateFileTransaction.Apply(plan with { Files = [.. plan.Files.SkipLast(1), failed] }, static _ => { });
+
+        Assert.Equal(UpdateFileTransactionStatus.FailedRolledBack, result.Status);
+        Assert.Equal("old", File.ReadAllText(executable));
+        Assert.Equal("12.1.0", File.ReadAllText(originalReference));
+        Assert.False(File.Exists(Path.Combine(directories.Target, "SharedLibs", "Avalonia", "12.2.0", ApplicationName + ".ref")));
     }
 
     [Fact]
@@ -187,7 +343,7 @@ public sealed class UpdateFileTransactionTests
             directories.Source,
             directories.Target,
             targetExecutable,
-            TrayAppDotNETInstallPayload.NativeAOTApp(ApplicationName),
+            TrayAppDotNETInstallPayload.NativeAOTApp(Path.GetFileNameWithoutExtension(targetExecutable)),
             directories.Source,
             static _ => { });
 

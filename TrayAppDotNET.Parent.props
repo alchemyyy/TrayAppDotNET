@@ -39,6 +39,7 @@
          projects that render through Avalonia reference both to lift it onto the SkiaSharp 4 release. -->
     <TrayAppDotNETSkiaSharpVersion>4.158.0</TrayAppDotNETSkiaSharpVersion>
     <TrayAppDotNETHarfBuzzSharpVersion>15.0.0</TrayAppDotNETHarfBuzzSharpVersion>
+    <TrayAppDotNETAvaloniaNativeVersion>$(TrayAppDotNETAvaloniaVersion)-skia.$(TrayAppDotNETSkiaSharpVersion)-harfbuzz.$(TrayAppDotNETHarfBuzzSharpVersion)</TrayAppDotNETAvaloniaNativeVersion>
     <TrayAppDotNETRoslynVersion>4.14.0</TrayAppDotNETRoslynVersion>
     <TrayAppDotNETTestSdkVersion>18.6.0</TrayAppDotNETTestSdkVersion>
     <TrayAppDotNETXunitVersion>2.9.3</TrayAppDotNETXunitVersion>

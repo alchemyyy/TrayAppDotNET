@@ -117,7 +117,7 @@ def fake_installer_run(
     return commands, run
 
 
-def write_fake_native_aot_publish(publish_dir: Path, app: PUBLISH.App) -> None:
+def write_fake_native_aot_publish(publish_dir: Path, app: PUBLISH.App, version: str = "1.0") -> Path:
     legal_names = [
         *PUBLISH.REQUIRED_LEGAL_ARCHIVE_FILES,
         *PUBLISH.third_party_notice_archive_files(app.name),
@@ -127,8 +127,24 @@ def write_fake_native_aot_publish(publish_dir: Path, app: PUBLISH.App) -> None:
         legal_path.parent.mkdir(parents=True, exist_ok=True)
         legal_path.write_bytes(b"legal")
     (publish_dir / f"{app.name}.exe").write_bytes(b"exe")
+    native_dir = publish_dir / "SharedLibs" / "Avalonia" / version
+    native_dir.mkdir(parents=True)
+    (native_dir / f"{app.name}.ref").write_bytes(f"{version}\r\n".encode("ascii"))
     for dll_name in PUBLISH.shared_native_dll_names():
-        (publish_dir / dll_name).write_bytes(b"dll")
+        (native_dir / dll_name).write_bytes(f"{dll_name} {version}".encode("ascii"))
+    return native_dir
+
+
+def package_native_app(root: Path, app: PUBLISH.App, version: str) -> Path:
+    publish_dir = root / app.name
+    native_dir = write_fake_native_aot_publish(publish_dir, app, version)
+    if app.name == "FanControlTrayAppDotNET":
+        (native_dir / "libMonoPosixHelper.dll").write_bytes(b"optional")
+        (publish_dir / "LibreHardwareMonitorLib.dll").write_bytes(b"fan")
+    zip_path = root / f"{app.name}.zip"
+    renames = PUBLISH.validate_publish_dir(app, publish_dir, PUBLISH.PROFILES["release"])
+    PUBLISH.zip_directory(publish_dir, zip_path, renames=renames, extra_entries=PUBLISH.app_install_entries(app.name))
+    return zip_path
 
 
 def write_collected_app_manifest(
@@ -2156,22 +2172,113 @@ class PublishScriptTests(unittest.TestCase):
             ],
         )
 
-    def test_native_aot_publish_requires_loose_native_dlls(self) -> None:
+    def test_native_aot_publish_requires_native_dlls_in_the_referenced_version(self) -> None:
         app = PUBLISH.APPS[0]
         profile = PUBLISH.PROFILES["release"]
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             publish_dir = Path(temporary_directory)
-            write_fake_native_aot_publish(publish_dir, app)
+            native_dir = write_fake_native_aot_publish(publish_dir, app)
             PUBLISH.validate_publish_dir(app, publish_dir, profile)
 
-            (publish_dir / "libSkiaSharp.dll").unlink()
+            (native_dir / "libSkiaSharp.dll").rename(publish_dir / "libSkiaSharp.dll")
             with self.assertRaisesRegex(SystemExit, r"libSkiaSharp\.dll") as context:
                 PUBLISH.validate_publish_dir(app, publish_dir, profile)
 
         self.assertNotIn("libHarfBuzzSharp.dll", str(context.exception))
         self.assertNotIn("av_libglesv2.dll", str(context.exception))
 
+    def test_publish_requires_one_marker_matching_the_version_directory(self) -> None:
+        app = PUBLISH.APPS[0]
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            native_dir = write_fake_native_aot_publish(root, app, "1.2")
+            reference = native_dir / f"{app.name}.ref"
+            extra_marker = root / f"{app.name}.avalonia.version"
+            extra_marker.write_bytes(b"1.2\n")
+            with self.assertRaisesRegex(SystemExit, "exactly one Avalonia version marker"):
+                PUBLISH.validate_publish_dir(app, root, PUBLISH.PROFILES["release"])
+            extra_marker.unlink()
+            reference.write_bytes(b"1.3\n")
+            with self.assertRaisesRegex(SystemExit, "expected SharedLibs/Avalonia/1.3/"):
+                PUBLISH.validate_publish_dir(app, root, PUBLISH.PROFILES["release"])
+            reference.unlink()
+            with self.assertRaisesRegex(SystemExit, "exactly one Avalonia version marker"):
+                PUBLISH.validate_publish_dir(app, root, PUBLISH.PROFILES["release"])
+
+    def test_single_app_zip_keeps_flat_dlls_for_old_updaters_without_changing_publish(self) -> None:
+        app = PUBLISH.app_by_name("FanControlTrayAppDotNET")
+        version = "1.2-rc.1+build-skia.3-harfbuzz.4"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            with ZipFile(package_native_app(root, app, version)) as archive:
+                self.assertEqual(f"{version}\r\n".encode("ascii"), archive.read(f"{app.name}.avalonia.version"))
+                self.assertFalse(any(name.startswith("SharedLibs/") for name in archive.namelist()))
+                for name in PUBLISH.shared_native_dll_names():
+                    self.assertEqual(f"{name} {version}".encode("ascii"), archive.read(name))
+                self.assertEqual(b"optional", archive.read("libMonoPosixHelper.dll"))
+                self.assertEqual(b"fan", archive.read("LibreHardwareMonitorLib.dll"))
+            native_dir = root / app.name / "SharedLibs" / "Avalonia" / version
+            self.assertTrue((native_dir / f"{app.name}.ref").is_file())
+            self.assertFalse((root / app.name / "libSkiaSharp.dll").exists())
+
+    def test_aggregate_groups_native_dlls_by_version_and_preserves_legacy_apps(self) -> None:
+        apps = [
+            (PUBLISH.app_by_name("BatteryTrayAppDotNET"), "1.0"),
+            (PUBLISH.app_by_name("FanControlTrayAppDotNET"), "1.0"),
+            (PUBLISH.app_by_name("NetworkTrayAppDotNET"), "2.0"),
+        ]
+        legacy = "VolumeTrayAppDotNET"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            app_zips = [(app.name, package_native_app(root, app, version)) for app, version in apps]
+            legacy_zip = root / f"{legacy}.zip"
+            with ZipFile(legacy_zip, "w") as archive:
+                archive.writestr(f"{legacy}.exe", b"legacy")
+                archive.writestr("libSkiaSharp.dll", b"legacy dll")
+            aggregate_zip = root / "aggregate.zip"
+            PUBLISH.create_flat_aggregate([*app_zips, (legacy, legacy_zip)], aggregate_zip)
+
+            with ZipFile(aggregate_zip) as archive:
+                names = archive.namelist()
+                for app, version in apps:
+                    prefix = f"SharedLibs/Avalonia/{version}/"
+                    self.assertEqual(f"{version}\r\n".encode("ascii"), archive.read(f"{prefix}{app.name}.ref"))
+                    self.assertNotIn(f"{app.name}.avalonia.version", names)
+                    for name in PUBLISH.shared_native_dll_names():
+                        self.assertEqual(1, names.count(prefix + name))
+                        self.assertEqual(f"{name} {version}".encode("ascii"), archive.read(prefix + name))
+                self.assertEqual(b"optional", archive.read("SharedLibs/Avalonia/1.0/libMonoPosixHelper.dll"))
+                self.assertNotIn("libMonoPosixHelper.dll", names)
+                self.assertEqual(b"fan", archive.read("LibreHardwareMonitorLib.dll"))
+                self.assertEqual(b"legacy dll", archive.read("libSkiaSharp.dll"))
+                self.assertFalse(any(name.endswith(f"/{legacy}.ref") for name in names))
+
+    def test_aggregate_refuses_different_binaries_for_the_same_version(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            app_zips = []
+            for app in PUBLISH.APPS[:2]:
+                path = root / f"{app.name}.zip"
+                with ZipFile(path, "w") as archive:
+                    archive.writestr(f"{app.name}.avalonia.version", b"1.2\n")
+                    for name in PUBLISH.shared_native_dll_names():
+                        archive.writestr(name, app.name if name == "libSkiaSharp.dll" else "common")
+                app_zips.append((app.name, path))
+            with self.assertRaisesRegex(SystemExit, "collision for SharedLibs/Avalonia/1.2/libSkiaSharp.dll"):
+                PUBLISH.create_flat_aggregate(app_zips, root / "aggregate.zip")
+
+    def test_aggregate_rejects_unsafe_versions_and_missing_dlls_in_marked_zips(self) -> None:
+        app = PUBLISH.APPS[0]
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            path = root / f"{app.name}.zip"
+            for version in ("../1", "1/2", "1\\2", "1.", "v1", "１２", "1\n2", "1.2"):
+                with ZipFile(path, "w") as archive:
+                    archive.writestr(f"{app.name}.avalonia.version", f"{version}\n")
+                error = "libSkiaSharp.dll" if version == "1.2" else "Invalid Avalonia version"
+                with self.subTest(version=version), self.assertRaisesRegex(SystemExit, error):
+                    PUBLISH.create_flat_aggregate([(app.name, path)], root / "aggregate.zip")
 
     def test_app_install_script_is_generated_for_the_app_exe(self) -> None:
         for app in PUBLISH.APPS:

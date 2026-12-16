@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using TrayAppDotNETCommon.Contracts;
 
 namespace TrayAppDotNETCommon.Services.Install;
 
@@ -28,7 +29,11 @@ internal sealed record UpdateFilePlan(
     bool StopSiblingApps,
     string TargetDirectory,
     string ApplicationName,
-    string StagingDirectory);
+    string StagingDirectory)
+{
+    public bool UsesAvaloniaLibraries { get; init; }
+    public AvaloniaLibraries? Libraries { get; init; }
+}
 
 internal sealed class UpdateFileOperation(
     string relativePath,
@@ -53,7 +58,6 @@ internal sealed class UpdateFileOperation(
 internal static class UpdateFileTransaction
 {
     private const int FileOperationAttempts = 40;
-    private const int CopyBufferSize = 128 * 1024;
     private const string ArtifactMarker = ".tadn-update-";
     private const string JournalHeader = "TrayAppDotNET update journal 2";
     // Appended once every file was replaced; a journal that ends with it is never rolled back
@@ -74,8 +78,7 @@ internal static class UpdateFileTransaction
 
     /// <summary>
     /// Plans the replacement of the app's installed payload, and nothing else of the package, from
-    /// <paramref name="payloadDirectory"/>. Unchanged shared files are skipped; shared native DLLs come first and
-    /// the app exe last, so a failure never leaves a new exe beside old native code.
+    /// <paramref name="payloadDirectory"/>. The incoming pin travels with the plan; the app exe moves last.
     /// </summary>
     public static UpdateFilePlan BuildPlan(
         string payloadDirectory,
@@ -100,6 +103,21 @@ internal static class UpdateFileTransaction
             throw new DirectoryNotFoundException($"Extracted update directory not found: {sourceRoot}");
         if (string.Equals(sourceRoot, targetRoot, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The update source and destination cannot be the same directory.");
+
+        AvaloniaLibraries? libraries = null;
+        if (payload.UsesAvaloniaLibraries)
+        {
+            libraries = AvaloniaLibraries.Find(sourceRoot, applicationName);
+            // A rollback to a pre-versioning release still needs its flat payload
+            if (libraries == null)
+            {
+                payload = payload with
+                {
+                    RequiredFiles = [.. payload.RequiredFiles, .. TrayAppDotNETInstallContract.SharedNativeDllNames.Select(LegacyLibrary)],
+                    OptionalFiles = [.. payload.OptionalFiles, .. TrayAppDotNETInstallContract.OptionalSharedNativeDllNames.Select(LegacyLibrary)]
+                };
+            }
+        }
 
         string transactionToken = $"{applicationName}-{Guid.NewGuid():N}";
         List<(string RelativePath, bool Shared)> candidates = [];
@@ -142,7 +160,7 @@ internal static class UpdateFileTransaction
             {
                 try
                 {
-                    if (FilesEqual(sourcePath, destinationPath))
+                    if (AvaloniaLibraries.FilesEqual(sourcePath, destinationPath))
                     {
                         log($"Update: shared file is unchanged; skipping {relativePath}");
                         continue;
@@ -154,14 +172,12 @@ internal static class UpdateFileTransaction
                 }
             }
 
-            if (TrayAppDotNETInstalledProcesses.IsSharedNativeDll(relativePath)) stopSiblingApps = true;
-
-            files.Add(new UpdateFileOperation(
-                relativePath,
-                sourcePath,
-                destinationPath,
-                destinationPath + ArtifactMarker + transactionToken + "-" + (fileIndex++).ToString(CultureInfo.InvariantCulture) + ".bak"));
+            if (AvaloniaLibraries.IsLibrary(relativePath)) stopSiblingApps = true;
+            AddOperation(relativePath, sourcePath, destinationPath);
         }
+
+        if (libraries != null)
+            AddOperation(libraries.RelativeReference, libraries.SourceReference, Path.Combine(targetRoot, libraries.RelativeReference));
 
         List<UpdateFileOperation> orderedFiles =
         [
@@ -169,7 +185,20 @@ internal static class UpdateFileTransaction
                 .OrderBy(file => OrderKey(file, normalizedTargetExecutable))
                 .ThenBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase)
         ];
-        return new UpdateFilePlan(orderedFiles, stopSiblingApps, targetRoot, applicationName, Path.GetFullPath(stagingDirectory));
+        return new UpdateFilePlan(orderedFiles, stopSiblingApps, targetRoot, applicationName, Path.GetFullPath(stagingDirectory))
+        {
+            UsesAvaloniaLibraries = payload.UsesAvaloniaLibraries,
+            Libraries = libraries
+        };
+
+        static TrayAppDotNETInstallFile LegacyLibrary(string name) => new(name, RemoveOnlyWhenInstallRootHasNoExe: true);
+
+        void AddOperation(string relativePath, string sourcePath, string destinationPath) =>
+            files.Add(new UpdateFileOperation(
+                relativePath,
+                sourcePath,
+                destinationPath,
+                destinationPath + ArtifactMarker + transactionToken + "-" + (fileIndex++).ToString(CultureInfo.InvariantCulture) + ".bak"));
     }
 
     /// <summary>Applies every planned replacement, or restores every destination already changed.</summary>
@@ -181,11 +210,11 @@ internal static class UpdateFileTransaction
         string journalPath = JournalPath(plan.TargetDirectory, plan.ApplicationName);
         try
         {
+            // A sibling may have installed or retired this version since the plan was built
+            plan.Libraries?.InstallFiles(plan.TargetDirectory);
             WriteJournal(journalPath, plan);
             CommitFiles(plan.Files, log);
             SealJournal(journalPath, log);
-            List<string> leftovers = DeleteBackups(plan.Files, log);
-            return new UpdateFileTransactionResult(UpdateFileTransactionStatus.Succeeded, LeftoverPaths: leftovers);
         }
         catch (Exception exception)
         {
@@ -205,6 +234,11 @@ internal static class UpdateFileTransaction
                 exception.Message,
                 leftovers);
         }
+
+        List<string> backups = DeleteBackups(plan.Files, log);
+        if (plan.UsesAvaloniaLibraries)
+            AvaloniaLibraries.Prune(plan.TargetDirectory, plan.ApplicationName, plan.Libraries?.Version, log);
+        return new UpdateFileTransactionResult(UpdateFileTransactionStatus.Succeeded, LeftoverPaths: backups);
     }
 
     /// <summary>
@@ -266,7 +300,7 @@ internal static class UpdateFileTransaction
     private static int OrderKey(UpdateFileOperation file, string targetExecutable)
     {
         if (string.Equals(file.DestinationPath, targetExecutable, StringComparison.OrdinalIgnoreCase)) return 2;
-        return TrayAppDotNETInstalledProcesses.IsSharedNativeDll(file.RelativePath) ? 0 : 1;
+        return AvaloniaLibraries.IsLibrary(file.RelativePath) ? 0 : 1;
     }
 
     private static void WriteJournal(string journalPath, UpdateFilePlan plan)
@@ -462,40 +496,6 @@ internal static class UpdateFileTransaction
         {
             if (!file.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)) continue;
             TryDelete(file, log);
-        }
-    }
-
-    private static bool FilesEqual(string firstPath, string secondPath)
-    {
-        FileInfo firstInfo = new(firstPath);
-        FileInfo secondInfo = new(secondPath);
-        if (firstInfo.Length != secondInfo.Length) return false;
-
-        using FileStream first = new(
-            firstPath,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            CopyBufferSize,
-            FileOptions.SequentialScan);
-        using FileStream second = new(
-            secondPath,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            CopyBufferSize,
-            FileOptions.SequentialScan);
-        byte[] firstBuffer = new byte[CopyBufferSize];
-        byte[] secondBuffer = new byte[CopyBufferSize];
-
-        while (true)
-        {
-            int firstRead = first.ReadAtLeast(firstBuffer, firstBuffer.Length, throwOnEndOfStream: false);
-            int secondRead = second.ReadAtLeast(secondBuffer, secondBuffer.Length, throwOnEndOfStream: false);
-            if (firstRead != secondRead) return false;
-            if (firstRead == 0) return true;
-            if (!firstBuffer.AsSpan(start: 0, firstRead).SequenceEqual(secondBuffer.AsSpan(start: 0, secondRead)))
-                return false;
         }
     }
 

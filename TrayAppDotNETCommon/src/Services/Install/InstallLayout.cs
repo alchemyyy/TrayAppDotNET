@@ -109,22 +109,13 @@ public sealed record TrayAppDotNETInstallPayload(
             ToDirectories(optionalDirectories ?? []));
     }
 
-    private static TrayAppDotNETInstallFile SharedFile(string name) =>
-        new(name, RemoveOnlyWhenInstallRootHasNoExe: true);
+    internal bool UsesAvaloniaLibraries { get; private init; }
 
     public static TrayAppDotNETInstallPayload NativeAOTApp(
         string applicationName,
         IEnumerable<string>? requiredDirectories = null,
         IEnumerable<string>? optionalDirectories = null)
     {
-        TrayAppDotNETInstallFile[] requiredFiles =
-        [
-            .. TrayAppDotNETInstallContract.SharedNativeDllNames.Select(SharedFile),
-            .. CreateLegalFiles()
-        ];
-
-        TrayAppDotNETInstallFile[] optionalFiles =
-            [.. TrayAppDotNETInstallContract.OptionalSharedNativeDllNames.Select(SharedFile)];
         TrayAppDotNETInstallDirectory[] resolvedRequiredDirectories =
         [
             new(ThirdPartyNoticesDirectoryName, RemoveOnlyWhenInstallRootHasNoExe: true),
@@ -132,10 +123,13 @@ public sealed record TrayAppDotNETInstallPayload(
         ];
 
         return new TrayAppDotNETInstallPayload(
-            requiredFiles,
-            optionalFiles,
+            CreateLegalFiles(),
+            [],
             resolvedRequiredDirectories,
-            ToDirectories(optionalDirectories ?? []));
+            ToDirectories(optionalDirectories ?? []))
+        {
+            UsesAvaloniaLibraries = true
+        };
     }
 
     private static TrayAppDotNETInstallFile[] CreateLegalFiles() =>

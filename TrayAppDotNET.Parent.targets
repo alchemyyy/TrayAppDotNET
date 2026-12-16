@@ -284,10 +284,17 @@
     </ItemGroup>
   </Target>
 
+  <Target Name="ValidateTrayAppDotNETAvaloniaNativeVersion">
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(TrayAppDotNETAvaloniaNativeVersion)', '\A[0-9][A-Za-z0-9.+-]*(?&lt;!\.)\z'))"
+           Text="Invalid Avalonia native library version: $(TrayAppDotNETAvaloniaNativeVersion)" />
+  </Target>
+
   <!-- The app catalog as C# (TrayAppDotNETCommon.Contracts.TrayAppDotNETAppCatalog) for the projects that set
        TrayAppDotNETEmbedAppCatalog: Common and the installer, which cannot reference Common. The block namespace keeps
        the file valid for the .NET Framework installer. -->
-  <Target Name="EmbedTrayAppDotNETAppCatalog" BeforeTargets="GenerateAssemblyInfo" Condition="'$(TrayAppDotNETEmbedAppCatalog)' == 'true'">
+  <Target Name="EmbedTrayAppDotNETAppCatalog" BeforeTargets="GenerateAssemblyInfo"
+          DependsOnTargets="ValidateTrayAppDotNETAvaloniaNativeVersion"
+          Condition="'$(TrayAppDotNETEmbedAppCatalog)' == 'true'">
     <PropertyGroup>
       <_TrayAppDotNETAppCatalogFile>$(IntermediateOutputPath)TrayAppDotNETAppCatalog.g.cs</_TrayAppDotNETAppCatalogFile>
       <_TrayAppDotNETAppCatalogNames>@(TrayAppDotNETApp->'&quot;%(Identity)&quot;', ', ')</_TrayAppDotNETAppCatalogNames>
@@ -299,6 +306,7 @@
       <_TrayAppDotNETAppCatalogLine Include="%20%20%20%20/// &lt;summary&gt;Every TrayAppDotNET app, generated from TrayAppDotNET.Apps.props.&lt;/summary&gt;" />
       <_TrayAppDotNETAppCatalogLine Include="%20%20%20%20public static class TrayAppDotNETAppCatalog" />
       <_TrayAppDotNETAppCatalogLine Include="%20%20%20%20{" />
+      <_TrayAppDotNETAppCatalogLine Include="%20%20%20%20%20%20%20%20internal const string AvaloniaVersion = &quot;$(TrayAppDotNETAvaloniaNativeVersion)&quot;%3B" />
       <_TrayAppDotNETAppCatalogLine Include="%20%20%20%20%20%20%20%20/// &lt;summary&gt;Project, folder and executable names of the apps, in catalog order.&lt;/summary&gt;" />
       <_TrayAppDotNETAppCatalogLine Include="%20%20%20%20%20%20%20%20public static readonly string[] ApplicationNames = { $(_TrayAppDotNETAppCatalogNames) }%3B" />
       <_TrayAppDotNETAppCatalogLine Include="%20%20%20%20}" />
@@ -360,6 +368,44 @@
           RetryDelayMilliseconds="$(CopyRetryDelayMilliseconds)" />
   </Target>
 
+  <!-- Read the same two plain string arrays as publish.py without loading or rebuilding Common. -->
+  <Target Name="ReadTrayAppDotNETNativeDllNames" DependsOnTargets="ValidateTrayAppDotNETAvaloniaNativeVersion">
+    <PropertyGroup>
+      <_NativeDllContract>$([System.IO.File]::ReadAllText('$(TrayAppDotNETCommonRoot)\src\Contracts\InstallContract.cs'))</_NativeDllContract>
+      <_RequiredNativeDllList>$([System.Text.RegularExpressions.Regex]::Match($(_NativeDllContract), '\bSharedNativeDllNames\s*=\s*[\[{]([^\]}]+)').Groups[1].Value)</_RequiredNativeDllList>
+      <_OptionalNativeDllList>$([System.Text.RegularExpressions.Regex]::Match($(_NativeDllContract), '\bOptionalSharedNativeDllNames\s*=\s*[\[{]([^\]}]+)').Groups[1].Value)</_OptionalNativeDllList>
+    </PropertyGroup>
+    <ItemGroup>
+      <_RequiredNativeDll Include="$([System.Text.RegularExpressions.Regex]::Split('$(_RequiredNativeDllList)', '[\s,&quot;]+'))" />
+      <_OptionalNativeDll Include="$([System.Text.RegularExpressions.Regex]::Split('$(_OptionalNativeDllList)', '[\s,&quot;]+'))" />
+    </ItemGroup>
+    <Error Condition="'@(_RequiredNativeDll)' == '' or '@(_OptionalNativeDll)' == ''"
+           Text="Could not read the shared native DLL names from InstallContract.cs." />
+  </Target>
+
+  <!-- Only the single-app CI zip needs flat DLLs for already deployed update workers. -->
+  <Target Name="VersionTrayAppDotNETNativePublish"
+          AfterTargets="Publish"
+          DependsOnTargets="ReadTrayAppDotNETNativeDllNames"
+          Condition="'$(TrayAppDotNETIsAppProject)' == 'true' and '$(PublishAot)' == 'true'">
+    <PropertyGroup>
+      <_NativePublishDirectory>$([MSBuild]::EnsureTrailingSlash('$(PublishDir)'))</_NativePublishDirectory>
+      <_AvaloniaNativeDirectory>$(_NativePublishDirectory)SharedLibs\Avalonia\$(TrayAppDotNETAvaloniaNativeVersion)\</_AvaloniaNativeDirectory>
+      <_AvaloniaNativeReference>$(_AvaloniaNativeDirectory)$(MSBuildProjectName).ref</_AvaloniaNativeReference>
+    </PropertyGroup>
+    <ItemGroup>
+      <_PublishedNativeDll Include="@(_RequiredNativeDll->'$(_NativePublishDirectory)%(Identity)')" />
+      <_PublishedNativeDll Include="$(_NativePublishDirectory)%(_OptionalNativeDll.Identity)" Condition="Exists('$(_NativePublishDirectory)%(_OptionalNativeDll.Identity)')" />
+    </ItemGroup>
+    <Move SourceFiles="@(_PublishedNativeDll)" DestinationFolder="$(_AvaloniaNativeDirectory)">
+      <Output TaskParameter="MovedFiles" ItemName="FileWrites" />
+    </Move>
+    <WriteLinesToFile File="$(_AvaloniaNativeReference)" Lines="$(TrayAppDotNETAvaloniaNativeVersion)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(_AvaloniaNativeReference)" />
+    </ItemGroup>
+  </Target>
+
   <!-- A Release or ReleaseWithDebugging build of an app publishes the Native AOT app into
        $(IntermediateOutputPath)native-publish\ and copies it into the output folder. The publish folder is also the
        installer payload, so the sidecars below are pruned there; .github/scripts/publish.py reads these two item lists
@@ -372,18 +418,21 @@
 
   <Target Name="PublishAfterBuild"
           AfterTargets="Build"
+          DependsOnTargets="ReadTrayAppDotNETNativeDllNames"
           Condition="'$(TrayAppDotNETIsAppProject)' == 'true' and '$(SkipPublishAfterBuild)' != 'true' and ('$(Configuration)' == 'Release' or '$(Configuration)' == 'ReleaseWithDebugging') and '$(RuntimeIdentifier)' == ''">
     <PropertyGroup>
       <_PublishOutputPath>$(IntermediateOutputPath)native-publish\</_PublishOutputPath>
+      <_NativePublishVersions>-p:TrayAppDotNETAvaloniaVersion=$(TrayAppDotNETAvaloniaVersion) -p:TrayAppDotNETSkiaSharpVersion=$(TrayAppDotNETSkiaSharpVersion) -p:TrayAppDotNETHarfBuzzSharpVersion=$(TrayAppDotNETHarfBuzzSharpVersion)</_NativePublishVersions>
     </PropertyGroup>
     <Message Importance="High" Text="Publishing Native AOT release..." />
     <RemoveDir Directories="$(_PublishOutputPath)" Condition="Exists('$(_PublishOutputPath)')" ContinueOnError="WarnAndContinue" />
     <MakeDir Directories="$(_PublishOutputPath)" />
-    <Exec Command="dotnet publish &quot;$(MSBuildProjectFullPath)&quot; -c $(Configuration) -r win-x64 --no-restore -o &quot;$(_PublishOutputPath).&quot; -p:SkipPublishAfterBuild=true -p:TrayAppDotNETBuildSharedProjectReferences=false $(TrayAppDotNETPublishAggregateProperties) -p:SkipKillRunningInstance=$(SkipKillRunningInstance)" />
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectFullPath)&quot; -c $(Configuration) -r win-x64 --no-restore -o &quot;$(_PublishOutputPath).&quot; -p:SkipPublishAfterBuild=true -p:TrayAppDotNETBuildSharedProjectReferences=false $(_NativePublishVersions) $(TrayAppDotNETPublishAggregateProperties) -p:SkipKillRunningInstance=$(SkipKillRunningInstance)" />
     <Delete Files="@(TrayAppDotNETPublishPruneFile->'$(_PublishOutputPath)%(Identity)')" ContinueOnError="WarnAndContinue" />
     <RemoveDir Directories="@(TrayAppDotNETPublishPruneDirectory->'$(_PublishOutputPath)%(Identity)')" ContinueOnError="WarnAndContinue" />
     <ItemGroup>
       <_TrayAppDotNETPublishedFile Include="$(_PublishOutputPath)**\*" Exclude="$(_PublishOutputPath)native\**\*" />
+      <TrayAppDotNETPublishOutputStaleFile Include="@(_RequiredNativeDll);@(_OptionalNativeDll)" />
     </ItemGroup>
     <Copy SourceFiles="@(_TrayAppDotNETPublishedFile)"
           DestinationFiles="@(_TrayAppDotNETPublishedFile->'$(OutputPath)%(RecursiveDir)%(Filename)%(Extension)')"

@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using TrayAppDotNETCommon.Contracts;
 using TrayAppDotNETCommon.Services;
 using TrayAppDotNETCommon.Services.Install;
 using TrayAppDotNETCommon.Services.Ipc;
@@ -20,6 +21,36 @@ public sealed class UpdateInstallerTests : IDisposable
 
     // Created by the test or the code under test, so a test can also start from a missing folder
     private string TestRoot => _temp.Combine("root");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RestarterMigratesOnlyTheFlatFilesJustInstalledByAnOlderWorker(bool replaced)
+    {
+        const string application = "TestTrayAppDotNET";
+        string download = Directory.CreateDirectory(Path.Combine(TestRoot, "download")).FullName;
+        string target = Directory.CreateDirectory(Path.Combine(TestRoot, "installed")).FullName;
+        string executable = Path.Combine(target, application + ".exe");
+        string version = TrayAppDotNETAppCatalog.AvaloniaVersion;
+        File.WriteAllText(Path.Combine(download, application + ".avalonia.version"), version);
+        File.WriteAllText(Path.Combine(download, application + ".exe"), "new app");
+        File.WriteAllText(executable, replaced ? "different app" : "new app");
+        foreach (string name in TrayAppDotNETInstallContract.SharedNativeDllNames)
+        {
+            File.WriteAllText(Path.Combine(download, name), name);
+            File.WriteAllText(Path.Combine(target, name), name);
+        }
+
+        UpdateInstaller.AdoptLegacyInstall(download, executable, application, static _ => { });
+
+        string stack = Path.Combine(target, "SharedLibs", "Avalonia", version);
+        Assert.Equal(!replaced, File.Exists(Path.Combine(stack, application + ".ref")));
+        foreach (string name in TrayAppDotNETInstallContract.SharedNativeDllNames)
+        {
+            Assert.Equal(replaced, File.Exists(Path.Combine(target, name)));
+            Assert.Equal(!replaced, File.Exists(Path.Combine(stack, name)));
+        }
+    }
 
     [Fact]
     public void AnOlderParentsCommandLineIsTheTransitionalInvocation()

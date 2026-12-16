@@ -1,9 +1,13 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Xml;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
+using TrayAppDotNETCommon.Contracts;
 using TrayAppDotNETCommon.Models;
 using TrayAppDotNETCommon.Services;
 
@@ -17,11 +21,34 @@ public static class TrayAppDotNETAvalonia
     public static AppBuilder Configure<TApp>(Func<AppBuilder, AppBuilder>? configureAfterPlatformDetect = null)
         where TApp : Application, new()
     {
+        if (!RuntimeFeature.IsDynamicCodeSupported) BindNativeLibraries();
         AppBuilder builder = AppBuilder.Configure<TApp>().UsePlatformDetect();
         if (configureAfterPlatformDetect != null)
             builder = configureAfterPlatformDetect(builder);
 
         return builder.With(DefaultFontOptions());
+    }
+
+    /// <summary>Bind the three native imports before Avalonia can probe loose DLLs belonging to an older app.</summary>
+    private static void BindNativeLibraries()
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, AvaloniaLibraries.RelativeRoot, TrayAppDotNETAppCatalog.AvaloniaVersion);
+        // A single-app download or a copy installed by a legacy worker still has loose DLLs
+        if (!Directory.Exists(directory)) return;
+
+        Bind(typeof(Win32PlatformOptions).Assembly, "av_libglesv2.dll");
+        Bind(typeof(SkiaSharp.SKObject).Assembly, "libSkiaSharp.dll");
+        Bind(typeof(HarfBuzzSharp.Buffer).Assembly, "libHarfBuzzSharp.dll");
+
+        void Bind(Assembly assembly, string fileName)
+        {
+            string stem = Path.GetFileNameWithoutExtension(fileName);
+            Lazy<IntPtr> module = new(() => NativeLibrary.Load(Path.Combine(directory, fileName)));
+            NativeLibrary.SetDllImportResolver(assembly, (name, _, _) =>
+                name.Equals(stem, StringComparison.OrdinalIgnoreCase) || name.Equals(fileName, StringComparison.OrdinalIgnoreCase)
+                    ? module.Value
+                    : IntPtr.Zero);
+        }
     }
 
     public static int StartWithExplicitShutdown<TApp>(

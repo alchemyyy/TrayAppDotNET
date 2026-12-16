@@ -71,6 +71,8 @@
     <Compile Include="..\..\TrayAppDotNETCommon\src\Contracts\*.cs" Link="Linked\Contracts\%(Filename)%(Extension)" />
     <Compile Include="..\..\TrayAppDotNETCommon\src\Utils\DetachedCleanup.cs" Link="Linked\DetachedCleanup.cs" />
     <Compile Include="..\..\TrayAppDotNETCommon\src\Utils\ElevationPolicy.cs" Link="Linked\ElevationPolicy.cs" />
+    <Compile Include="..\..\TrayAppDotNETCommon\src\Utils\PathNormalization.cs" Link="Linked\PathNormalization.cs" />
+    <Compile Include="..\..\TrayAppDotNETCommon\src\Services\Install\InstallDirectoryLock.cs" Link="Linked\InstallDirectoryLock.cs" />
   </ItemGroup>
 
   <!-- Every catalog app's icon plus the suite icon travels in the factory. A stamped installer picks its window icon
