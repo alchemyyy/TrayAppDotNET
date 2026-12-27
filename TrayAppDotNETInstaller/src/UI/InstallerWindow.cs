@@ -36,6 +36,9 @@ public sealed class InstallerWindow : Window
 
     // Theme.xaml resource keys
     private const string WindowStyleKey = "InstallerTheme.WindowStyle";
+    private const string WindowWidthKey = "InstallerTheme.WindowWidth";
+    private const string WorkAreaInsetKey = "InstallerTheme.WorkAreaInset";
+    private const string StatusMaxHeightKey = "InstallerTheme.StatusMaxHeight";
     private const string TitleTextStyleKey = "InstallerTheme.TitleTextStyle";
     private const string SectionHeaderTextStyleKey = "InstallerTheme.SectionHeaderTextStyle";
     private const string SecondaryTextStyleKey = "InstallerTheme.SecondaryTextStyle";
@@ -46,7 +49,9 @@ public sealed class InstallerWindow : Window
     private const string AccentButtonStyleKey = "InstallerTheme.AccentButtonStyle";
     private const string HyperlinkButtonStyleKey = "InstallerTheme.HyperlinkButtonStyle";
     private const string OuterMarginKey = "InstallerTheme.OuterMargin";
+    private const string CompactOuterMarginKey = "InstallerTheme.CompactOuterMargin";
     private const string SectionSpacingKey = "InstallerTheme.SectionSpacing";
+    private const string CompactSectionSpacingKey = "InstallerTheme.CompactSectionSpacing";
     private const string ItemSpacingKey = "InstallerTheme.ItemSpacing";
     private const string DescriptionSpacingKey = "InstallerTheme.DescriptionSpacing";
     private const string InlineSpacingKey = "InstallerTheme.InlineSpacing";
@@ -79,7 +84,9 @@ public sealed class InstallerWindow : Window
     private readonly List<PayloadSelection> _payloadSelections = [];
     private readonly List<ApplicationIcon> _applicationIcons = [];
     private readonly List<Control> _inputs = [];
-    private readonly StackPanel _root = new();
+    private readonly Grid _page = new();
+    private readonly StackPanel _overview = new();
+    private readonly StackPanel _choices = new();
     private readonly RadioButton _localRadioButton;
     private readonly RadioButton _systemRadioButton;
     private readonly RadioButton _portableRadioButton;
@@ -103,6 +110,9 @@ public sealed class InstallerWindow : Window
     private readonly bool _isExample;
     private readonly bool _exampleFails;
     private readonly List<BitmapFrame> _iconFrames = [];
+    private IntPtr _windowHandle;
+    private IntPtr _monitor;
+    private Rect _windowBounds = Rect.Empty;
     private Image? _captionIcon;
     private InstallApplicationTracker? _applicationTracker;
     private bool _installRunning;
@@ -201,18 +211,12 @@ public sealed class InstallerWindow : Window
             L(nameof(AppStrings.Installer_Type_Portable_Description)),
             isChecked: false);
 
-        _root.Margin = ThicknessResource(OuterMarginKey);
-        _root.Children.Add(CreateHeader(catalog));
-        if (!windhawk.IsInstalled) _root.Children.Add(CreateWindhawkNotice());
-        if (catalog.IsBundle) _root.Children.Add(CreateAppSelection(catalog, hasSystemBattery));
-        if (installations.Count > 0) _root.Children.Add(CreateInstalledNotice(catalog, installations, initialMode));
-        _root.Children.Add(CreateInstallTypeSection());
-        _root.Children.Add(CreateLocationSection());
-        _root.Children.Add(CreateOptionsSection());
-        _root.Children.Add(CreateProgressSection());
-        _root.Children.Add(CreateButtonRow());
-        ApplyStackSpacing(_root, ThicknessResource(SectionSpacingKey));
-        Content = _root;
+        _overview.Children.Add(CreateHeader(catalog));
+        if (!windhawk.IsInstalled) _overview.Children.Add(CreateWindhawkNotice());
+        if (catalog.IsBundle) _overview.Children.Add(CreateAppSelection(catalog, hasSystemBattery));
+        if (installations.Count > 0) _overview.Children.Add(CreateInstalledNotice(catalog, installations, initialMode));
+        BuildPage();
+        Content = _page;
 
         _localRadioButton.Checked += OnModeChecked;
         _systemRadioButton.Checked += OnModeChecked;
@@ -239,6 +243,51 @@ public sealed class InstallerWindow : Window
     private InstallMode SelectedMode { get; set; } = InstallMode.Local;
 
     // Section builders
+
+    /// <summary>Only the form scrolls. Progress and the action buttons stay below the viewport.</summary>
+    private void BuildPage()
+    {
+        _choices.Children.Add(CreateInstallTypeSection());
+        _choices.Children.Add(CreateLocationSection());
+        _choices.Children.Add(CreateOptionsSection());
+
+        DockPanel form = new();
+        form.Children.Add(_overview);
+        form.Children.Add(_choices);
+        _page.RowDefinitions.Add(new RowDefinition());
+        _page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        StackPanel buttons = CreateButtonRow();
+        Grid.SetRow(_progressPanel, value: 1);
+        Grid.SetRow(buttons, value: 2);
+        _page.Children.Add(CreateScrollViewer(form));
+        _page.Children.Add(CreateProgressSection());
+        _page.Children.Add(buttons);
+        ArrangeSections(Dock.Top);
+    }
+
+    private void ArrangeSections(Dock overviewDock)
+    {
+        bool sideBySide = overviewDock == Dock.Left;
+        _page.Margin = ThicknessResource(sideBySide ? CompactOuterMarginKey : OuterMarginKey);
+        Thickness spacing = ThicknessResource(sideBySide ? CompactSectionSpacingKey : SectionSpacingKey);
+        ApplyStackSpacing(_overview, spacing);
+        ApplyStackSpacing(_choices, spacing);
+        ApplyStackSpacing(_page, spacing);
+
+        DockPanel.SetDock(_overview, overviewDock);
+        _overview.Margin = sideBySide ? new Thickness(0, 0, ThicknessResource(SectionSpacingKey).Bottom, 0) : spacing;
+        _overview.Width = sideBySide ? DoubleResource(WindowWidthKey) - _page.Margin.Left - _page.Margin.Right : double.NaN;
+    }
+
+    private static ScrollViewer CreateScrollViewer(UIElement content) => new()
+    {
+        Content = content,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        PanningMode = PanningMode.VerticalOnly,
+        IsTabStop = false
+    };
 
     private static string ResolveTitle(EmbeddedPayloadCatalog catalog)
     {
@@ -273,7 +322,7 @@ public sealed class InstallerWindow : Window
     /// <summary>The caution card shown only when Windhawk was not found, with the two links it advertises.</summary>
     private Border CreateWindhawkNotice()
     {
-        StackPanel links = new() { Orientation = Orientation.Horizontal };
+        WrapPanel links = new();
         links.Children.Add(CreateLinkButton(L(nameof(AppStrings.Installer_Windhawk_GetLink)), WindhawkURL));
         links.Children.Add(CreateLinkButton(L(nameof(AppStrings.Installer_Windhawk_ModLink)), WindhawkModURL));
         ApplyStackSpacing(links, ThicknessResource(InlineSpacingKey));
@@ -381,7 +430,7 @@ public sealed class InstallerWindow : Window
                 continue;
             }
 
-            StackPanel checkBoxWithHint = new() { Orientation = Orientation.Horizontal };
+            WrapPanel checkBoxWithHint = new();
             checkBoxWithHint.Children.Add(checkBox);
             TextBlock hint = CreateSecondaryText(L(nameof(AppStrings.Installer_Apps_NoBatteryHint)));
             hint.VerticalAlignment = VerticalAlignment.Center;
@@ -543,7 +592,10 @@ public sealed class InstallerWindow : Window
     private StackPanel CreateProgressSection()
     {
         _progressPanel.Children.Add(_progressBar);
-        _progressPanel.Children.Add(_statusTextBlock);
+        // A long path or error must not push the buttons out of the window
+        ScrollViewer status = CreateScrollViewer(_statusTextBlock);
+        status.MaxHeight = DoubleResource(StatusMaxHeightKey);
+        _progressPanel.Children.Add(status);
         ApplyStackSpacing(_progressPanel, ThicknessResource(ItemSpacingKey));
         return _progressPanel;
     }
@@ -710,6 +762,7 @@ public sealed class InstallerWindow : Window
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);
+        if (_windowHandle != IntPtr.Zero) UpdateWorkArea(newDpi);
         UpdateCaptionIcon(newDpi);
         UpdateApplicationIcons(newDpi);
     }
@@ -756,12 +809,85 @@ public sealed class InstallerWindow : Window
 
     private void OnSourceInitialized(object? sender, EventArgs eventArgs)
     {
-        WindowInteropHelper interopHelper = new(this);
-        SystemTheme.ApplyWindowChrome(interopHelper.Handle);
-        // The handle now exists, so the monitor's scaling is known for certain
+        _windowHandle = new WindowInteropHelper(this).Handle;
+        SystemTheme.ApplyWindowChrome(_windowHandle);
         DpiScale dpi = VisualTreeHelper.GetDpi(this);
+        UpdateWorkArea(dpi);
         UpdateCaptionIcon(dpi);
         UpdateApplicationIcons(dpi);
+
+        // SizeToContent can raise Loaded before SourceInitialized. Center once the new layout has settled.
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            Left = _windowBounds.Left + (_windowBounds.Width - ActualWidth) / 2;
+            Top = _windowBounds.Top + (_windowBounds.Height - ActualHeight) / 2;
+        }));
+
+        // Moving between monitors need not change the DPI
+        LocationChanged += (_, _) =>
+        {
+            if (InstallerWorkArea.MonitorForWindow(_windowHandle) != _monitor)
+                UpdateWorkArea(VisualTreeHelper.GetDpi(this));
+        };
+        SizeChanged += (_, _) => KeepWindowInWorkArea();
+        HwndSource.FromHwnd(_windowHandle).AddHook(OnWindowMessage);
+    }
+
+    private IntPtr OnWindowMessage(IntPtr handle, int message, IntPtr parameter, IntPtr data, ref bool handled)
+    {
+        const int WM_DISPLAYCHANGE = 0x007E;
+        const int WM_SETTINGCHANGE = 0x001A;
+        const int SPI_SETWORKAREA = 0x002F;
+        if (message == WM_DISPLAYCHANGE || (message == WM_SETTINGCHANGE && parameter == (IntPtr)SPI_SETWORKAREA))
+        {
+            UpdateWorkArea(VisualTreeHelper.GetDpi(this));
+            KeepWindowInWorkArea();
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private void UpdateWorkArea(DpiScale dpi)
+    {
+        _monitor = InstallerWorkArea.MonitorForWindow(_windowHandle);
+        ApplyWindowBounds(InstallerWorkArea.GetBounds(_monitor, dpi, DoubleResource(WorkAreaInsetKey)));
+    }
+
+    private void ApplyWindowBounds(Rect bounds)
+    {
+        if (bounds == _windowBounds) return;
+
+        _windowBounds = bounds;
+        MaxWidth = bounds.Width;
+        MaxHeight = bounds.Height;
+        if (!_catalog.IsBundle) return;
+
+        // Measure the normal page first. A short, wide screen can show the entire suite in two columns.
+        if (DockPanel.GetDock(_overview) == Dock.Left) ArrangeSections(Dock.Top);
+        double width = DoubleResource(WindowWidthKey);
+        Thickness margin = ThicknessResource(CompactOuterMarginKey);
+        double wideWidth = 2 * width - margin.Left - margin.Right + ThicknessResource(SectionSpacingKey).Bottom;
+        if (wideWidth <= MaxWidth)
+        {
+            _page.Measure(new Size(width, double.PositiveInfinity));
+            if (_page.DesiredSize.Height + DoubleResource(CaptionHeightKey) > MaxHeight)
+            {
+                ArrangeSections(Dock.Left);
+                width = wideWidth;
+            }
+        }
+
+        Width = width;
+    }
+
+    /// <summary>SizeToContent grows downwards when progress or a wrapped status appears after centering.</summary>
+    private void KeepWindowInWorkArea()
+    {
+        if (!IsLoaded) return;
+
+        Point position = InstallerWorkArea.FitPosition(_windowBounds, new Point(Left, Top), RenderSize);
+        if (Left != position.X) Left = position.X;
+        if (Top != position.Y) Top = position.Y;
     }
 
     private void OnModeChecked(object sender, RoutedEventArgs eventArgs)

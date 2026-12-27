@@ -16,7 +16,9 @@
 
     <!-- Window geometry -->
     <system:Double x:Key="InstallerTheme.WindowWidth">560</system:Double>
+    <system:Double x:Key="InstallerTheme.WorkAreaInset">16</system:Double>
     <Thickness x:Key="InstallerTheme.OuterMargin">24</Thickness>
+    <Thickness x:Key="InstallerTheme.CompactOuterMargin">24,16</Thickness>
 
     <!-- Title bar. The window draws its own, because the one Windows draws cannot be made taller for a single
          window. Windows gives this non-resizable window a 30 unit bar, measured; this one is 4 taller. -->
@@ -38,6 +40,7 @@
 
     <!-- Stack spacing, applied as a bottom or right margin on every child but the last -->
     <Thickness x:Key="InstallerTheme.SectionSpacing">0,0,0,20</Thickness>
+    <Thickness x:Key="InstallerTheme.CompactSectionSpacing">0,0,0,12</Thickness>
     <Thickness x:Key="InstallerTheme.ItemSpacing">0,0,0,8</Thickness>
     <Thickness x:Key="InstallerTheme.DescriptionSpacing">0,0,0,2</Thickness>
     <Thickness x:Key="InstallerTheme.InlineSpacing">0,0,12,0</Thickness>
@@ -72,6 +75,7 @@
 
     <!-- Progress -->
     <system:Double x:Key="InstallerTheme.ProgressBarHeight">4</system:Double>
+    <system:Double x:Key="InstallerTheme.StatusMaxHeight">96</system:Double>
     <CornerRadius x:Key="InstallerTheme.ProgressBarCornerRadius">2</CornerRadius>
 
     <!-- Notice cards: the Windhawk, installed and run as administrator notices -->
@@ -648,6 +652,58 @@
                                     Value="{DynamicResource InstallerTheme.DisabledTextBrush}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Vertical scrolling for the form and long status messages. Keep the entire track clickable. -->
+    <Style x:Key="InstallerTheme.ScrollPageStyle" TargetType="RepeatButton">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RepeatButton">
+                    <Border Background="Transparent" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="ScrollBar">
+        <Setter Property="Width" Value="16" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
+                        <Track.DecreaseRepeatButton>
+                            <RepeatButton Command="{x:Static ScrollBar.PageUpCommand}"
+                                          Style="{StaticResource InstallerTheme.ScrollPageStyle}" />
+                        </Track.DecreaseRepeatButton>
+                        <Track.Thumb>
+                            <Thumb>
+                                <Thumb.Template>
+                                    <ControlTemplate TargetType="Thumb">
+                                        <Border Background="Transparent">
+                                            <Border x:Name="Indicator" Width="4"
+                                                    Background="{DynamicResource InstallerTheme.ControlStrongBorderBrush}"
+                                                    CornerRadius="{DynamicResource InstallerTheme.ControlCornerRadius}" />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Indicator" Property="Width" Value="8" />
+                                                <Setter TargetName="Indicator" Property="Background"
+                                                        Value="{DynamicResource InstallerTheme.SecondaryTextBrush}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Thumb.Template>
+                            </Thumb>
+                        </Track.Thumb>
+                        <Track.IncreaseRepeatButton>
+                            <RepeatButton Command="{x:Static ScrollBar.PageDownCommand}"
+                                          Style="{StaticResource InstallerTheme.ScrollPageStyle}" />
+                        </Track.IncreaseRepeatButton>
+                    </Track>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

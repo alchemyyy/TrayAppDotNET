@@ -19,6 +19,7 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <!-- The extraction and payload tests build zips; the framework assembly is not referenced by default -->
     <Reference Include="System.IO.Compression" />
+    <Reference Include="WindowsBase" />
     <ProjectReference Include="..\..\src\TrayAppDotNETInstaller.csproj" />
   </ItemGroup>
 </Project>
