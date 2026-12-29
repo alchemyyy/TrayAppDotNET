@@ -94,6 +94,22 @@ public sealed class FanProfileTests
     }
 
     [Fact]
+    public void DetectionStaysWithTheHardwareWhenSwappingSettingsAndSwitchingProfiles()
+    {
+        Fan detected = new() { DataSourceKey = "Fan_1", CurrentRPM = 800, UserDefinedName = "Front" };
+        Fan unknown = new() { DataSourceKey = "Fan_2" };
+        detected.CurrentRPM = 0;
+        Fan.SwapUserSettings(detected, unknown);
+        Assert.Equal("Front", unknown.UserDefinedName);
+
+        AppSettings settings = new();
+        settings.SelectFanProfile(1, [detected, unknown]);
+        settings.SelectFanProfile(0, [detected, unknown]);
+        Assert.True(settings.FindPersistedFan("Fan_1")!.HasReportedPositiveRPM);
+        Assert.False(settings.FindPersistedFan("Fan_2")!.HasReportedPositiveRPM);
+    }
+
+    [Fact]
     public void LayoutChangesPersistIndependentlyOfControlAutosave()
     {
         Fan fan = CreateFan();

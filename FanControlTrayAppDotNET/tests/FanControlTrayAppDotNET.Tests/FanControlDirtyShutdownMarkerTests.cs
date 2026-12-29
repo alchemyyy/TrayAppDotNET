@@ -66,6 +66,10 @@ public sealed class FanControlDirtyShutdownMarkerTests
         clean.MarkSoftwareControl(Boot);
         Assert.True(File.Exists(path));
 
+        // Disposing an unstarted service must not clear a running instance's marker
+        new FanControlDirtyShutdownMarker(path).ClearAfterCleanRestore();
+        Assert.True(File.Exists(path));
+
         FanControlDirtyShutdownMarker afterCrash = new(path);
         afterCrash.Load(Boot.AddSeconds(2));
         Assert.False(afterCrash.FirmwareDefaultsTrusted);

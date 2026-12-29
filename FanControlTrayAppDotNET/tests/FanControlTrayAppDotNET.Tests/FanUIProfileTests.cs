@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FanControlTrayAppDotNET.Models;
+using FanControlTrayAppDotNET.Services;
 using FanControlTrayAppDotNET.UI.Curves;
 using FanControlTrayAppDotNET.UI.Flyout;
 using FanControlTrayAppDotNET.UI.Settings;
@@ -395,6 +396,61 @@ public sealed class FanUIProfileTests
         {
             DataSource.Unregister(clockKey);
             window?.Close();
+        }
+    });
+
+    [Fact]
+    public void FlyoutKeepsDetectedFansVisibleWhenTheyStop() => RunUI(() =>
+    {
+        AppSettings settings = new() { ShowNonFunctioningFans = false };
+        using LHMService service = new(Dispatcher.UIThread, settings);
+        Fan first = new() { DataSourceKey = "GPU.Control.GPU_Fan_1", FansName = "GPU Fan 1", HasRPMSensor = true };
+        Fan second = new() { DataSourceKey = "GPU.Control.GPU_Fan_2", FansName = "GPU Fan 2", HasRPMSensor = true };
+        service.Fans.Add(first);
+        service.Fans.Add(second);
+        FanFlyoutWindow window = new(service, settings, static _ => { });
+        try
+        {
+            window.Show();
+            AssertVisibleFans();
+            foreach (int dutyCycle in new[] { 30, 0, 30, 0 })
+            {
+                foreach (Fan fan in service.Fans) fan.CurrentDutyCycle = dutyCycle;
+                AssertVisibleFans();
+            }
+
+            second.CurrentControlMode = FanControlMode.Manual;
+            AssertVisibleFans();
+            first.CurrentRPM = 900;
+            AssertVisibleFans(first);
+            first.CurrentRPM = 0;
+            AssertVisibleFans(first);
+            first.CurrentDutyCycle = 30;
+            AssertVisibleFans(first);
+
+            first.ForcedNonFunctioning = true;
+            AssertVisibleFans();
+            first.ForcedNonFunctioning = false;
+            AssertVisibleFans(first);
+
+            settings.ShowNonFunctioningFans = true;
+            settings.RaiseChanged();
+            AssertVisibleFans(first, second);
+            settings.ShowNonFunctioningFans = false;
+            settings.RaiseChanged();
+            AssertVisibleFans(first);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        void AssertVisibleFans(params Fan[] expected)
+        {
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(expected, window.GetVisualDescendants().OfType<TextBlock>()
+                .Where(text => text.IsEffectivelyVisible && text.Tag is Fan)
+                .Select(text => (Fan)text.Tag!));
         }
     });
 

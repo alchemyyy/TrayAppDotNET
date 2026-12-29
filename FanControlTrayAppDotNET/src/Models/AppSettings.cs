@@ -697,6 +697,14 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, HotkeyAction>, IFlyo
         return null;
     }
 
+    /// <summary>Coalesces first readings from the same poll without reapplying settings or fan controls.</summary>
+    internal void RecordFanRotation(string dataSourceKey)
+    {
+        if (FindPersistedFan(dataSourceKey) is not { } fan) return;
+        fan.HasReportedPositiveRPM = true;
+        RequestSave();
+    }
+
     public void UpsertPersistedFan(Fan fan)
     {
         if (string.IsNullOrEmpty(fan.DataSourceKey)) return;

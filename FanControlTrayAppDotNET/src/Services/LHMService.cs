@@ -28,8 +28,6 @@ namespace FanControlTrayAppDotNET.Services;
 //     DataSource registry, Fans and AppSettings are UI-thread state: a hardware walk only collects
 //     DiscoveredSource records, which ApplyDiscovery registers on the UI thread.
 //   * Resume: firmware may re-initialize the fan chip, so the hardware is reset and every fan written again.
-//
-// Not done yet: Disabled/Detached state classification beyond a naive check.
 public sealed class LHMService : IDisposable
 {
     private readonly Dispatcher _dispatcher;
@@ -411,7 +409,7 @@ public sealed class LHMService : IDisposable
     /// UI thread: registers a DataSource for every discovered sensor and a Fan for every Control sensor, then saves
     /// when discovery changed the settings.
     /// </summary>
-    private void ApplyDiscovery(IReadOnlyList<DiscoveredSource> discovered)
+    internal void ApplyDiscovery(IReadOnlyList<DiscoveredSource> discovered)
     {
         _dispatcher.VerifyAccess();
 
@@ -426,7 +424,7 @@ public sealed class LHMService : IDisposable
         }
 
         foreach (Fan fan in Fans)
-            UpdateFanFunctionalState(fan);
+            fan.IsControlAvailable = _availableControlKeys.Contains(fan.DataSourceKey);
 
         foreach (DiscoveredSource found in discovered)
         {
@@ -623,7 +621,7 @@ public sealed class LHMService : IDisposable
         existingSource.EnsureDisplayMetadata();
     }
 
-    private void PushSensorReadings(IReadOnlyList<SensorReading> readings, long nowMs)
+    internal void PushSensorReadings(IReadOnlyList<SensorReading> readings, long nowMs)
     {
         foreach (SensorReading reading in readings)
         {
@@ -641,22 +639,19 @@ public sealed class LHMService : IDisposable
                 case SensorType.Control:
                 {
                     Fan? fan = FindFanByControlKey(reading.Key);
-                    if (fan != null)
-                    {
-                        fan.CurrentDutyCycle = reading.Value;
-                        UpdateFanFunctionalState(fan);
-                    }
-
+                    if (fan != null) fan.CurrentDutyCycle = reading.Value;
                     break;
                 }
                 case SensorType.Fan:
                 {
+                    double rpm = Math.Round(reading.Value);
+                    if (rpm is not (>= 0 and <= int.MaxValue)) break;
+
                     Fan? fan = FindFanByFanSensor(reading.HardwareName, reading.SensorName);
                     if (fan != null)
                     {
                         fan.HasRPMSensor = true;
-                        fan.CurrentRPM = (int)Math.Round(reading.Value);
-                        UpdateFanFunctionalState(fan);
+                        fan.CurrentRPM = (int)rpm;
                     }
 
                     break;
@@ -678,9 +673,12 @@ public sealed class LHMService : IDisposable
             ControlsName = "Controls",
             FansName = controlSensor.Name
         };
-        ApplyDefaultsToNewFan(fan);
-        if (_settings?.FindPersistedFan(key) is { } persisted) fan.ApplyUserSettings(persisted);
-        UpdateFanFunctionalState(fan);
+        if (_settings?.FindPersistedFan(key) is { } persisted)
+        {
+            fan.HasReportedPositiveRPM = persisted.HasReportedPositiveRPM;
+            fan.ApplyUserSettings(persisted);
+        }
+        else ApplyDefaultsToNewFan(fan);
 
         fan.PropertyChanged += OnFanPropertyChanged;
         Fans.Add(fan);
@@ -710,9 +708,13 @@ public sealed class LHMService : IDisposable
     {
         if (sender is not Fan fan) return;
         if (string.IsNullOrEmpty(e.PropertyName)) return;
+        if (e.PropertyName == nameof(Fan.HasReportedPositiveRPM))
+        {
+            _settings?.RecordFanRotation(fan.DataSourceKey);
+            return;
+        }
         if (!PersistedFanProperties.Contains(e.PropertyName)) return;
 
-        UpdateFanFunctionalState(fan);
         if (IsControlWriteProperty(e.PropertyName))
             QueueFanControlWriteForCurrentState(fan);
         _settings?.UpsertPersistedFan(fan);
@@ -937,29 +939,6 @@ public sealed class LHMService : IDisposable
         return (float)Math.Clamp(value, min: 0.0, max: 100.0);
     }
 
-    private void UpdateFanFunctionalState(Fan fan) =>
-        fan.CurrentState = ResolveFanState(
-            _availableControlKeys.Contains(fan.DataSourceKey),
-            fan.ForcedNonFunctioning,
-            fan.CurrentDutyCycle,
-            fan.CurrentRPM);
-
-    /// <summary>
-    /// Disabled when the fan's control sensor is gone (for example a controller that did not come back after
-    /// resume), Detached when forced or when it reports duty without RPM, Normal otherwise.
-    /// </summary>
-    internal static FanState ResolveFanState(
-        bool controlAvailable,
-        bool forcedNonFunctioning,
-        double dutyCycle,
-        int rpm)
-    {
-        if (!controlAvailable) return FanState.Disabled;
-        if (forcedNonFunctioning) return FanState.Detached;
-
-        return dutyCycle > 0.001 && rpm <= 0 ? FanState.Detached : FanState.Normal;
-    }
-
     public void PersistLiveState(bool save = true)
     {
         if (_settings == null) return;
@@ -1094,7 +1073,7 @@ public sealed class LHMService : IDisposable
             new(dataSourceKey, DutyCyclePercent: 0.0, UseDefault: true);
     }
 
-    private readonly record struct SensorReading(
+    internal readonly record struct SensorReading(
         string Key,
         string HardwareName,
         string SensorName,
@@ -1102,7 +1081,7 @@ public sealed class LHMService : IDisposable
         float Value);
 
     /// <summary>One sensor, or app-built synthetic source, found by a hardware walk; no live LHM object.</summary>
-    private sealed record DiscoveredSource(
+    internal sealed record DiscoveredSource(
         string Key,
         string HardwareName,
         string HardwareType,

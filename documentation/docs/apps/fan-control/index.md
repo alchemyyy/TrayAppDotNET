@@ -205,7 +205,7 @@ The settings window works like in every TADN app, see [Settings Window](../../sh
 
 **Fan reassignment** lists every live fan as a slot. Drag the cards (or focus one and press ++ctrl+up++ / ++ctrl+down++) to reorder them, then click **Apply swaps**. Each fan's settings (name, group, mode, curve, speed, and the Fan Properties values) move to the slot you dropped them on. Handy when you moved fans to different headers and want the settings to follow the fan, not the header.
 
-**Manually tag fans as non-functioning** has one toggle per live fan. A tagged fan is treated as **Detached**: it's handed back to hardware control and hidden from the flyout when **Show non-functioning fans** is off. The app also flags a fan as non-functioning on its own when the header reports a duty cycle above 0 but 0 RPM (e.g. nothing plugged in).
+**Manually tag fans as non-functioning** has one toggle per live fan. A tagged fan is treated as **Detached**: it's handed back to hardware control and hidden from the flyout when **Show non-functioning fans** is off. Removing the tag restores the normal visibility rule without forgetting whether the fan has spun.
 
 ### Flyout
 
@@ -214,7 +214,7 @@ The settings window works like in every TADN app, see [Settings Window](../../sh
 | **Restore undock state on startup** | On | See [Tray Icon and Flyouts](../../shared/tray-and-flyouts.md). |
 | **Show undock button** | On | Shows the undock button. |
 | **Keep undocked flyout on screen** | On | Only shown while undocking is allowed. |
-| **Show non-functioning fans** | On | Include detached or tagged fans in the flyout. |
+| **Show non-functioning fans** | On | Include unavailable or manually tagged fans and fans that have never reported a speed above 0 RPM. Once a fan spins, the app remembers its hardware channel across profiles and restarts. Later readings of 0 RPM no longer hide it. |
 | **Show multiple slider values** | Only in manual | **Disabled**, **Enabled**, or **Only in manual**. See [Control Modes](#control-modes). |
 
 Under **Layout**:

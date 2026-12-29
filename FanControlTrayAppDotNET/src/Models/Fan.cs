@@ -6,13 +6,8 @@ using System.Xml.Serialization;
 
 namespace FanControlTrayAppDotNET.Models;
 
-// Reflects whether the fan is currently controllable and reporting believable telemetry.
-// - Normal: LHM sees the Controls entry and the fan is reporting a non-zero RPM for a non-zero
-//   duty cycle (or zero RPM for zero duty cycle).
-// - Detached: LHM sees the Controls entry but reports 0 RPM despite a non-zero duty cycle.
-//   The fan is plugged in to LHM's view but the header isn't physically driving anything we
-//   can read back.
-// - Disabled: user has disabled LHM control (or our control) for this fan entirely.
+// Disabled: missing control sensor. Detached: manually tagged or never seen spinning.
+// Normal: this channel has reported positive RPM, even if it is currently stopped.
 public enum FanState
 {
     Disabled,
@@ -508,6 +503,10 @@ public class Fan : INotifyPropertyChanged
 
     private int _observedMaxRPM;
 
+    // Detection belongs to the hardware channel, not the profile or swappable user settings
+    [XmlAttribute]
+    public bool HasReportedPositiveRPM { get; set; }
+
     // Live telemetry from LHM. Not persisted.
     [XmlIgnore]
     public int CurrentRPM
@@ -520,6 +519,12 @@ public class Fan : INotifyPropertyChanged
             _lastUpdated = DateTime.UtcNow;
             bool observedMaxChanged = value > _observedMaxRPM;
             if (observedMaxChanged) _observedMaxRPM = value;
+            if (value > 0 && !HasReportedPositiveRPM)
+            {
+                HasReportedPositiveRPM = true;
+                OnPropertyChanged(nameof(HasReportedPositiveRPM));
+                OnPropertyChanged(nameof(CurrentState));
+            }
             OnPropertyChanged();
             OnPropertyChanged(nameof(LastUpdated));
             if (observedMaxChanged) OnPropertyChanged(nameof(FanSliderMaximum));
@@ -555,16 +560,21 @@ public class Fan : INotifyPropertyChanged
     }
 
     [XmlIgnore]
-    public FanState CurrentState
+    internal bool IsControlAvailable
     {
         get;
         set
         {
             if (field == value) return;
             field = value;
-            OnPropertyChanged();
+            OnPropertyChanged(nameof(CurrentState));
         }
-    } = FanState.Normal;
+    } = true;
+
+    [XmlIgnore]
+    public FanState CurrentState => !IsControlAvailable
+        ? FanState.Disabled
+        : ForcedNonFunctioning || !HasReportedPositiveRPM ? FanState.Detached : FanState.Normal;
 
     // True once LHM has paired an RPM sensor with this fan. RPM-unit warnings stay quiet without one,
     // since CurrentRPM would read 0 forever.
@@ -598,9 +608,7 @@ public class Fan : INotifyPropertyChanged
         }
     }
 
-    // User override that forces this fan into a non-functioning state even if LHM still exposes
-    // the control. This is persisted separately from CurrentState because CurrentState is live
-    // telemetry-derived status.
+    // The manual override hides a known fan without erasing its detection history
     [XmlAttribute]
     public bool ForcedNonFunctioning
     {
@@ -611,7 +619,7 @@ public class Fan : INotifyPropertyChanged
             field = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(ForceNonFunctional));
-            if (value) CurrentState = FanState.Detached;
+            OnPropertyChanged(nameof(CurrentState));
         }
     }
 
@@ -784,7 +792,8 @@ public class Fan : INotifyPropertyChanged
             DataSourceKey = DataSourceKey,
             ControllerModel = ControllerModel,
             ControlsName = ControlsName,
-            FansName = FansName
+            FansName = FansName,
+            HasReportedPositiveRPM = HasReportedPositiveRPM
         };
         clone.ApplyUserSettings(SnapshotUserSettings());
         return clone;

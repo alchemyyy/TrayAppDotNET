@@ -129,7 +129,7 @@ internal sealed class FanControlDirtyShutdownMarker(string path, string? legacyP
     {
         lock (_lock)
         {
-            if (!FirmwareDefaultsTrusted) return;
+            if (!_written || !FirmwareDefaultsTrusted) return;
 
             TryDelete(_path);
             _written = false;

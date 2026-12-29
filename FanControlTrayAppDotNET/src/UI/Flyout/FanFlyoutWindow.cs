@@ -64,7 +64,6 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
     private ProbeCard? _draggedProbeCard;
     private double _dragStartY;
     private PixelPoint _dragWindowBasePosition;
-    private bool _showNonFunctioningFans;
     private int _dragWindowBaseHeight;
     private bool _showFanDragDebugVisuals = EnableFanDragDebugOverlay;
     private bool _suppressFanRebuild;
@@ -87,7 +86,6 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
         _lhmService = lhmService;
         _settings = settings;
         _openSettings = openSettings;
-        _showNonFunctioningFans = settings.ShowNonFunctioningFans;
         _subscribedUpdateCheckService = AppServices.UpdateCheckService;
 
         try
@@ -190,7 +188,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
 
     public new event PropertyChangedEventHandler? PropertyChanged;
 
-    private Glyph NonFunctioningFansGlyph => _showNonFunctioningFans ? GlyphCatalog.VIEW : GlyphCatalog.HIDE;
+    private Glyph NonFunctioningFansGlyph => _settings.ShowNonFunctioningFans ? GlyphCatalog.VIEW : GlyphCatalog.HIDE;
 
     private Glyph FanDragDebugVisualsGlyph =>
         _showFanDragDebugVisuals ? GlyphCatalog.VIEW : GlyphCatalog.HIDE;
@@ -248,10 +246,15 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
         {
             if (_lhmService != null)
             {
-                List<Fan> visibleFans = [.. _lhmService.Fans.Where(IsFanVisibleInFlyout)];
+                // Track filter membership even for fans in collapsed groups, which have no rendered rows
+                foreach (Fan fan in _lhmService.Fans)
+                {
+                    if (IsFanVisibleInFlyout(fan)) generation.FanRowRefs.Add(fan, []);
+                }
+
                 generation.Cells.AddRange(
                     BuildCellsForVisualOrder(
-                        OrderFansForFlyout(visibleFans),
+                        OrderFansForFlyout(generation.FanRowRefs.Keys),
                         fan => fan.Group,
                         resources,
                         generation.GroupStage));
@@ -1302,7 +1305,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
 
         if (generation != null && interactive)
         {
-            RegisterFanRowRefs(generation, fan,
+            generation.FanRowRefs[fan].Add(
                 new FanRowVisualRefs(grouped, name, rpm, warning, subtitle, valueText, slider, modeGlyph, mode));
             if (grouped)
                 row.PointerPressed += OnCardPointerPressed;
@@ -1607,20 +1610,6 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
             _capturedSliderPointer = null;
     }
 
-    private static void RegisterFanRowRefs(
-        FanFlyoutVisualGeneration generation,
-        Fan fan,
-        FanRowVisualRefs refs)
-    {
-        if (!generation.FanRowRefs.TryGetValue(fan, out List<FanRowVisualRefs>? list))
-        {
-            list = [];
-            generation.FanRowRefs[fan] = list;
-        }
-
-        list.Add(refs);
-    }
-
     private static void RegisterGroupHeaderRefs(
         FanFlyoutVisualGeneration generation,
         FanFlyoutCell cell,
@@ -1709,6 +1698,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
 
     private void RefreshFanRowVisuals(Fan fan, string? propertyName)
     {
+        if (IsRebuildPending && !IsFanVisibleInFlyout(fan)) return;
         Dictionary<Fan, List<FanRowVisualRefs>>? fanRowRefs = FanRowRefs;
         if (fanRowRefs == null || !fanRowRefs.TryGetValue(fan, out List<FanRowVisualRefs>? refsList)) return;
 
@@ -2506,8 +2496,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
             return;
         }
 
-        _showNonFunctioningFans = !_showNonFunctioningFans;
-        _settings.ShowNonFunctioningFans = _showNonFunctioningFans;
+        _settings.ShowNonFunctioningFans = !_settings.ShowNonFunctioningFans;
         UpdateNonFunctioningFansButtonVisual();
         _settings.Save();
         _settings.RaiseChanged();
@@ -2641,7 +2630,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
     }
 
     private bool IsFanVisibleInFlyout(Fan fan) =>
-        _showNonFunctioningFans || fan.CurrentState == FanState.Normal;
+        _settings.ShowNonFunctioningFans || fan.CurrentState == FanState.Normal;
 
     private static List<Fan> OrderFansForFlyout(IEnumerable<Fan> fans) =>
     [
@@ -4196,6 +4185,14 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
         if (WindowResources.IsDisposed) return;
         if (_suppressFanRebuild) return;
 
+        if (sender is Fan changedFan && e.PropertyName == nameof(Fan.CurrentState))
+        {
+            if (!_settings.ShowNonFunctioningFans
+                && _activeVisualGeneration?.FanRowRefs.ContainsKey(changedFan) != IsFanVisibleInFlyout(changedFan))
+                QueueRebuild();
+            return;
+        }
+
         if (sender is Fan fan
             && e.PropertyName is nameof(Fan.CurrentRPM)
                 or nameof(Fan.CurrentDutyCycle)
@@ -4206,9 +4203,9 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
                 or nameof(Fan.SpeedWarning)
                 or nameof(Fan.CurveFallback))
         {
-            if (!IsVisible) return;
+            if (!IsVisible || _activeVisualGeneration is not { } generation) return;
+            if (!generation.FanRowRefs.TryGetValue(fan, out List<FanRowVisualRefs>? rows) || rows.Count == 0) return;
             string? propertyName = e.PropertyName;
-            FanFlyoutVisualGeneration? generation = _activeVisualGeneration;
             Dispatcher.UIThread.Post(() =>
             {
                 if (WindowResources.IsDisposed
@@ -4227,7 +4224,6 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
         }
 
         if (e.PropertyName is not nameof(Fan.Group)
-            and not nameof(Fan.CurrentState)
             and not nameof(Fan.DisplayName)
             and not nameof(Fan.FlyoutDisplayOrder)
             and not nameof(Fan.RPMMode)
@@ -4259,7 +4255,6 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
 
         if (Docking.RedockIfUndockingDisabled()) return;
 
-        _showNonFunctioningFans = _settings.ShowNonFunctioningFans;
         LoadGroupCatalog();
         UpdateNonFunctioningFansButtonVisual();
         QueueRebuild();

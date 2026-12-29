@@ -86,7 +86,7 @@
     <value>Show multiple slider values</value>
   </data>
   <data name="Settings_Flyout_ShowNonFunctioningFans_Description" xml:space="preserve">
-    <value>Include detached or forced non-functioning fans in the flyout.</value>
+    <value>Include unavailable fans, manually tagged fans, and fans that have never reported a speed above 0 RPM.</value>
   </data>
   <data name="Settings_Flyout_ShowNonFunctioningFans_Title" xml:space="preserve">
     <value>Show non-functioning fans</value>
