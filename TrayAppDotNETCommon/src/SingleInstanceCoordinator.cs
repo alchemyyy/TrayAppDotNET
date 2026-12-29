@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
+using TrayAppDotNETCommon.Interop;
 
 namespace TrayAppDotNETCommon;
 
@@ -165,9 +166,9 @@ public sealed class SingleInstanceCoordinator : IDisposable
         if (!WaitForMutex(mutex, TimeConstants.SingleInstanceMutexAcquireTimeoutMs))
             throw new InvalidOperationException("Timed out waiting for single-instance mutex.");
 
-        // A killed watcher can die after CreateProcess but before it publishes the child PID. Sweep same-name
-        // processes only after owning the mutex, when the old watcher can no longer spawn.
-        StopUnrecordedApplicationProcesses(identity.ApplicationName, log);
+        // A watcher can die between CreateProcess and publishing its child PID.
+        // Only its children belong to this takeover; debug instances use the same executable.
+        if (oldWatcherPID > 0) StopUnrecordedApplicationProcesses(identity.ApplicationName, oldWatcherPID, log);
     }
 
     private static bool WaitForMutex(Mutex mutex, int timeoutMs)
@@ -207,7 +208,7 @@ public sealed class SingleInstanceCoordinator : IDisposable
             Path.GetFileNameWithoutExtension(applicationName),
             StringComparison.OrdinalIgnoreCase);
 
-    private static void StopUnrecordedApplicationProcesses(string applicationName, Action<string>? log)
+    private static void StopUnrecordedApplicationProcesses(string applicationName, int watcherPID, Action<string>? log)
     {
         string processName = Path.GetFileNameWithoutExtension(applicationName);
         if (string.IsNullOrWhiteSpace(processName)) return;
@@ -234,6 +235,7 @@ public sealed class SingleInstanceCoordinator : IDisposable
                 try
                 {
                     if (process.Id == Environment.ProcessId || process.SessionId != currentSessionID) continue;
+                    if (NtDll.ReadParentProcessID(process.Handle) != watcherPID) continue;
 
                     TrayAppDotNETProcessIdentity? captured = TrayAppDotNETProcessIdentity.TryCapture(process.Id);
                     if (captured != null && IsApplicationImage(captured, applicationName)) unrecorded.Add(captured);
@@ -248,7 +250,6 @@ public sealed class SingleInstanceCoordinator : IDisposable
 
         if (unrecorded.Count == 0) return;
 
-        // A transient launcher can be the current watcher's parent, so never kill its tree.
         IReadOnlyList<TrayAppDotNETProcessIdentity> remaining = TrayAppDotNETExitRequest.StopProcesses(
             unrecorded,
             TimeConstants.GracefulExitRequestTimeoutMs,

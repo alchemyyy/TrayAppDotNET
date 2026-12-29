@@ -18,6 +18,15 @@ public sealed class TaskManagerReplacementTests
     }
 
     [Fact]
+    public void DebugInstanceNeverHandsOffToTheRunningOrElevatedTaskManager()
+    {
+        string[] arguments = [@"C:\Windows\System32\taskmgr.exe", "--DEBUG-INSTANCE"];
+
+        Assert.False(TaskManagerReplacement.IsRedirectedLaunch(arguments));
+        Assert.False(TaskManagerActivationServer.TryHandOffPlainLaunch(arguments));
+    }
+
+    [Fact]
     public void IsRedirectedLaunchIgnoresNonRedirectArguments()
     {
         Assert.False(TaskManagerReplacement.IsRedirectedLaunch([]));

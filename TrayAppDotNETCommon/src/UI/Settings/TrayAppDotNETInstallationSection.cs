@@ -335,7 +335,7 @@ public sealed class TrayAppDotNETInstallationSection
     {
         try
         {
-            TrayAppDotNETAppLifetime.Restart(executablePath, TrayAppDotNETProgram.SettingsDirectoryCommandLine());
+            TrayAppDotNETAppLifetime.Restart(executablePath, TrayAppDotNETProgram.RestartCommandLine());
         }
         catch (Exception ex)
         {

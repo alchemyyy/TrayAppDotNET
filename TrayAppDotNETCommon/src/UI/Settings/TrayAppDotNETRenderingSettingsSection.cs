@@ -207,7 +207,7 @@ public static class TrayAppDotNETRestartPrompt
             if (string.IsNullOrWhiteSpace(executablePath))
                 throw new FileNotFoundException(message: "Current executable was not found.", executablePath);
 
-            TrayAppDotNETAppLifetime.Restart(executablePath, TrayAppDotNETProgram.SettingsDirectoryCommandLine());
+            TrayAppDotNETAppLifetime.Restart(executablePath, TrayAppDotNETProgram.RestartCommandLine());
         }
         catch (Exception ex)
         {

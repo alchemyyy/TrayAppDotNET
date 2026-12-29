@@ -10,7 +10,6 @@ internal static unsafe class NativeProcessInfo
     public const string Unavailable = "Unavailable";
 
     private const int ErrorInsufficientBuffer = 122;
-    private const int ProcessBasicInformation = 0;
     private const int ProcessBreakOnTermination = 29;
     private const int ProcessProtectionInformation = 61;
     private const int ProcessIOPriority = 33;
@@ -64,22 +63,6 @@ internal static unsafe class NativeProcessInfo
         creationTimeTicks = unchecked(
             (long)(((ulong)creationTime.HighDateTime << 32) | creationTime.LowDateTime));
         return creationTimeTicks > 0;
-    }
-
-    /// <summary>Reads the kernel creator PID when the bulk system snapshot is unavailable.</summary>
-    public static int ReadParentProcessID(IntPtr processHandle)
-    {
-        PROCESS_BASIC_INFORMATION information;
-        int status = NtDll.NtQueryInformationProcess(
-            processHandle,
-            ProcessBasicInformation,
-            &information,
-            sizeof(PROCESS_BASIC_INFORMATION),
-            returnLength: null);
-        if (status < 0) return -1;
-
-        long parentProcessID = information.InheritedFromUniqueProcessID.ToInt64();
-        return parentProcessID is >= 0 and <= int.MaxValue ? (int)parentProcessID : -1;
     }
 
     public static bool TryReadMemoryCounters(IntPtr processHandle, out ProcessMemoryCounters counters)
@@ -669,17 +652,6 @@ internal static unsafe class NativeProcessInfo
     private struct TOKEN_USER
     {
         public SID_AND_ATTRIBUTES User;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PROCESS_BASIC_INFORMATION
-    {
-        public IntPtr Reserved1;
-        public IntPtr PebBaseAddress;
-        public IntPtr Reserved2A;
-        public IntPtr Reserved2B;
-        public IntPtr UniqueProcessID;
-        public IntPtr InheritedFromUniqueProcessID;
     }
 
     [StructLayout(LayoutKind.Sequential)]

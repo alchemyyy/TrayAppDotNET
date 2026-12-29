@@ -55,6 +55,12 @@ internal static class TrayAppDotNETAppLauncher
             }
 
             // explorer.exe still drops the elevation, but it passes no arguments to what it opens
+            if (arguments.Contains(TrayAppDotNETProgram.DebugInstanceArgument))
+            {
+                log($"TrayAppDotNETAppLauncher: cannot restart a debug instance without its arguments: {errorMessage}");
+                return false;
+            }
+
             log(
                 $"TrayAppDotNETAppLauncher: the desktop shell could not start {executablePath} "
                 + $"({errorCode}: {errorMessage}); starting it through {ExplorerExecutableName} without \"{commandLine}\"");

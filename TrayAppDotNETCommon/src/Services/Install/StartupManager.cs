@@ -50,11 +50,10 @@ public sealed class TrayAppDotNETStartupManager(TrayAppDotNETStartupOptions opti
             {
                 string exe = ResolveStartupTarget();
                 if (string.IsNullOrEmpty(exe)) return;
-                // Sign-in launches use the settings folder of the instance that turned this on
-                string? settingsDirectoryArguments = TrayAppDotNETProgram.SettingsDirectoryCommandLine();
-                string arguments = settingsDirectoryArguments == null
-                    ? TrayAppDotNETProgram.AutostartArgument
-                    : TrayAppDotNETProgram.AutostartArgument + " " + settingsDirectoryArguments;
+                // Sign-in keeps the settings folder, never the debug instance mode.
+                string arguments = TrayAppDotNETProgram.AutostartArgument;
+                if (TrayAppDotNETProgram.SettingsDirectoryOverride is { } directory)
+                    arguments += " " + TrayAppDotNETProgram.SettingsDirectoryArgument + " " + TrayAppDotNETProgram.QuoteCommandLineArgument(directory);
                 CreateShortcut(ShortcutPath, exe, arguments);
             }
             else if (File.Exists(ShortcutPath)) File.Delete(ShortcutPath);

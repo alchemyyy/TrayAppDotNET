@@ -41,6 +41,9 @@ public static class TrayAppDotNETProgram
     /// <summary>Marks a launch from the sign-in startup shortcut, as opposed to a manual start.</summary>
     public const string AutostartArgument = "--autostart";
 
+    /// <summary>Runs alongside the regular instance without participating in single-instance coordination.</summary>
+    public const string DebugInstanceArgument = "--debug-instance";
+
     /// <summary>
     /// Followed by a folder path, replaces the per-app folder under %LOCALAPPDATA%\TrayAppDotNET that holds
     /// settings.xml, the theme, logs and the other per-app data files.
@@ -50,7 +53,8 @@ public static class TrayAppDotNETProgram
     private const int UsageErrorExitCode = 2;
 
     // The launch arguments the watcher passes on to every monitored process it starts, in this order
-    private static readonly string[] ForwardedLaunchArguments = [AutostartArgument, TrayAppDotNETInstallContract.HiddenArgument];
+    private static readonly string[] ForwardedLaunchArguments =
+        [AutostartArgument, TrayAppDotNETInstallContract.HiddenArgument, DebugInstanceArgument];
 
     // Characters Windows rejects in a path, wildcards and control characters included
     private static readonly SearchValues<char> InvalidSettingsDirectoryCharacters = SearchValues.Create(
@@ -62,6 +66,9 @@ public static class TrayAppDotNETProgram
     private static TrayAppDotNETProgramOptions? _installerProgramOptions;
 
     public static int? WatcherPID { get; private set; }
+
+    /// <summary>Whether this launch opted out of single-instance ownership and activation.</summary>
+    public static bool IsDebugInstance { get; private set; }
 
     /// <summary>Gets whether this process was started, directly or through the watcher, by the startup shortcut.</summary>
     public static bool IsStartupLaunch { get; private set; }
@@ -100,14 +107,20 @@ public static class TrayAppDotNETProgram
     public static string AppLocalAppDataDirectory(string applicationName, string sharedRootFolderName) =>
         SettingsDirectoryOverride ?? Path.Combine(LocalAppDataRoot(sharedRootFolderName), applicationName);
 
-    /// <summary>
-    /// Builds the arguments that carry the settings folder override into a relaunch of this app, or null when
-    /// there is no override.
-    /// </summary>
-    public static string? SettingsDirectoryCommandLine() =>
-        SettingsDirectoryOverride == null
-            ? null
-            : SettingsDirectoryArgument + " " + QuoteCommandLineArgument(SettingsDirectoryOverride);
+    /// <summary>Restarts keep the instance mode and settings folder, but not sign-in or hidden startup.</summary>
+    internal static IReadOnlyList<string> RestartArguments() => (IsDebugInstance, SettingsDirectoryOverride) switch
+    {
+        (true, null) => [DebugInstanceArgument],
+        (true, string directory) => [DebugInstanceArgument, SettingsDirectoryArgument, directory],
+        _ => HelperProcessArguments()
+    };
+
+    /// <summary>Builds the command line for a restart from Settings.</summary>
+    public static string? RestartCommandLine()
+    {
+        IReadOnlyList<string> arguments = RestartArguments();
+        return arguments.Count == 0 ? null : string.Join(' ', arguments.Select(QuoteCommandLineArgument));
+    }
 
     /// <summary>
     /// Returns the arguments a helper process this app starts (outside <see cref="Run"/>) must receive, so it uses
@@ -165,26 +178,19 @@ public static class TrayAppDotNETProgram
         Action? watcherGaveUp = null)
     {
         ResetState();
+        IsDebugInstance = HasArg(args, DebugInstanceArgument);
         if (!ApplySettingsDirectoryArgument(args, applicationName)) return UsageErrorExitCode;
-        IReadOnlyList<string> launchArguments = SelectForwardedLaunchArguments(args, SettingsDirectoryOverride);
 
-        if (HasArg(args, flag: "--watcher"))
+        bool isWatcher = HasArg(args, flag: "--watcher");
+        if (isWatcher || ShouldLaunchWatcherBeforeConfiguring(args))
         {
             CrashHandler.Configure(new CrashHandlerOptions(
                 applicationName,
                 new SingleInstanceIdentity(applicationName, appGuid),
                 NoopLog,
                 NoopFlush) { WatcherGaveUp = watcherGaveUp });
-            return CrashHandler.RunWatcher(launchArguments);
-        }
-
-        if (ShouldLaunchWatcherBeforeConfiguring(args))
-        {
-            CrashHandler.Configure(new CrashHandlerOptions(
-                applicationName,
-                new SingleInstanceIdentity(applicationName, appGuid),
-                NoopLog,
-                NoopFlush));
+            IReadOnlyList<string> launchArguments = SelectForwardedLaunchArguments(args, SettingsDirectoryOverride);
+            if (isWatcher) return CrashHandler.RunWatcher(launchArguments);
             return CrashHandler.LaunchWatcherDetached(launchArguments) ? 0 : 1;
         }
 
@@ -261,12 +267,12 @@ public static class TrayAppDotNETProgram
         bool isMonitored = HasArg(args, flag: "--monitored");
         IsStartupLaunch = HasArg(args, AutostartArgument);
         IsHiddenLaunch = HasArg(args, TrayAppDotNETInstallContract.HiddenArgument);
-        IReadOnlyList<string> launchArguments = SelectForwardedLaunchArguments(args, SettingsDirectoryOverride);
 
         if (!isMonitored && !Debugger.IsAttached && !NoWatcherRequested())
-            return !CrashHandler.LaunchWatcherDetached(launchArguments) ? 1 : 0;
+            return CrashHandler.LaunchWatcherDetached(SelectForwardedLaunchArguments(args, SettingsDirectoryOverride)) ? 0 : 1;
 
         WatcherPID = ParseWatcherPID(args);
+        if (IsDebugInstance) return options.RunApplication(args);
         bool shouldOwnSingleInstance =
             !isMonitored ||
             WatcherPID is null;

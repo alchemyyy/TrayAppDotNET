@@ -87,11 +87,14 @@ internal sealed class TaskManagerAvaloniaApp : Application
             () => Dispatcher.UIThread.Post(ShowTaskManagerFromShortcut),
             TADNLog.Log);
         _windowsTaskManagerHotkeyOverride.SetEnabled(settings.OverrideWindowsTaskManagerHotkey);
-        // Answer hand-off requests from taskmgr.exe launches redirected here while this instance runs
-        _taskManagerActivationServer = new TaskManagerActivationServer(
-            () => Dispatcher.UIThread.Post(ShowTaskManagerFromShortcut),
-            TADNLog.Log);
-        _taskManagerActivationServer.Start();
+        // Only the regular instance answers plain and redirected launches.
+        if (!TrayAppDotNETProgram.IsDebugInstance)
+        {
+            _taskManagerActivationServer = new TaskManagerActivationServer(
+                () => Dispatcher.UIThread.Post(ShowTaskManagerFromShortcut),
+                TADNLog.Log);
+            _taskManagerActivationServer.Start();
+        }
         // Runs priority/affinity on protected processes through the elevated broker, consented once on demand
         _elevatedActionCoordinator = new ElevatedActionCoordinator(ConfirmEnableElevatedActionsAsync, TADNLog.Log);
         AppServices.ElevatedActions = _elevatedActionCoordinator;

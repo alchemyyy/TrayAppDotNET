@@ -67,9 +67,10 @@ internal static class TaskManagerReplacement
 
         // The redirect passes the original image path ("C:\Windows\System32\Taskmgr.exe") as our first argument
         return string.Equals(
-            Path.GetFileName(firstArgument.Trim('"')),
-            TaskManagerImageName,
-            StringComparison.OrdinalIgnoreCase);
+                   Path.GetFileName(firstArgument.Trim('"')),
+                   TaskManagerImageName,
+                   StringComparison.OrdinalIgnoreCase)
+               && !arguments.Contains(TrayAppDotNETProgram.DebugInstanceArgument, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>

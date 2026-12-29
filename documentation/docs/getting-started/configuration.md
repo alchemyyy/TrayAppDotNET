@@ -70,7 +70,7 @@ To these apps, there is not much difference between running portable and being i
 - Both update themselves in place, see [Updates](updates.md).
 - Only installed copies get an entry in Windows Settings > Apps, Start Menu entries, the optional desktop shortcut, and show up in the installer.
 - [Run on startup](#run-on-startup) prefers an installed copy over the one you're running.
-- Only one copy of an app runs at a time, no matter where it's installed. See [One Copy at a Time](#one-copy-at-a-time).
+- By default only one copy of an app runs at a time, no matter where it's installed. See [One Copy at a Time](#one-copy-at-a-time).
 
 Installing a portable copy is covered in [Installation](installation.md#installing-from-a-portable-copy).
 
@@ -116,8 +116,14 @@ The full list of arguments is in [Launch Arguments](launch-arguments.md).
 
 ## One Copy at a Time
 
-Each app runs once per Windows session. Starting it again, from any copy, replaces the running one: the old copy is ended and the new one takes over. That includes a second copy with a different `--settings-dir`, so you can't run two sets of settings side by side. (The install and uninstall arguments are the exception, they run alongside without replacing anything.)
+By default each app runs once per Windows session. Starting it again replaces the running copy, even with a different `--settings-dir`. A plain start of Task Manager (no arguments) brings the running window forward instead. The two processes you normally see are the app and its [crash watcher](../shared/crash-recovery.md).
 
-Task Manager is the exception for a plain start (no arguments, like opening it from the Start menu or a shortcut): if it's already running, the running copy's window comes forward and nothing gets replaced. Starts with arguments, `--settings-dir` included, still replace it.
+For debugging, start a separate copy without replacing or activating the regular one:
 
-You'll still see two processes per app in Task Manager. That's the crash watcher and the app itself, see [Crash Recovery](../shared/crash-recovery.md).
+```text
+VolumeTrayAppDotNET.exe --debug-instance --settings-dir "%TEMP%\VolumeDebug"
+```
+
+The debug copy gets its own tray icon and doesn't answer launches meant for the regular copy. The crash watcher and restarts from Settings keep `--debug-instance`; the Run on startup shortcut doesn't. As with `--settings-dir`, this launch doesn't use the scheduled task to run as administrator.
+
+Without `--settings-dir` both copies use the same files. Even with separate folders, global hotkeys and hardware are shared. Don't let two copies control the same fans or displays.

@@ -76,7 +76,8 @@ public sealed class TrayAppDotNETShellTrayIcon : IDisposable
 
     public TrayAppDotNETShellTrayIcon(string trayIconGUID, string messageWindowClassPrefix)
     {
-        _iconGUID = new Guid(trayIconGUID);
+        // The first add deletes any existing icon with this GUID.
+        _iconGUID = TrayAppDotNETProgram.IsDebugInstance ? Guid.NewGuid() : new Guid(trayIconGUID);
         _runIconUpdate = RunIconUpdate;
         _runMouseInputRefresh = RunMouseInputRefresh;
         _runTooltipShow = RunTooltipShow;

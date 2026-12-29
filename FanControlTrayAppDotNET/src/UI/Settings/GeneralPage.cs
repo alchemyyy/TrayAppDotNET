@@ -98,7 +98,7 @@ public sealed partial class FanSettingsWindow
 
         try
         {
-            TrayAppDotNETAppLifetime.Restart(executablePath, TrayAppDotNETProgram.SettingsDirectoryCommandLine());
+            TrayAppDotNETAppLifetime.Restart(executablePath, TrayAppDotNETProgram.RestartCommandLine());
         }
         catch (Exception exception)
         {

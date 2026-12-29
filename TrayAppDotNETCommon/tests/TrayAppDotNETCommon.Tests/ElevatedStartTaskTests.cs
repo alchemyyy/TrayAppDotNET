@@ -28,6 +28,7 @@ public sealed class ElevatedStartTaskTests
         "--broker-pipe", "planted")]
     [InlineData("--elevated-start-task", "--set-taskmgr-replacement", "on")]
     [InlineData("--elevated-start-task", "--set-elevated-start", "on")]
+    [InlineData("--elevated-start-task", "--debug-instance")]
     [InlineData("--elevated-start-task", "--settings-dir", @"C:\Users\Public\planted")]
     [InlineData("--elevated-start-task", "--uninstall-prepare", "--scope", "system")]
     [InlineData("--elevated-start-task", "--autostart", "--autostart")]
@@ -86,6 +87,7 @@ public sealed class ElevatedStartTaskTests
     }
 
     [Theory]
+    [InlineData("--debug-instance")]
     [InlineData("--settings-dir", @"D:\TaskManagerData")]
     [InlineData("--autostart", "--settings-dir", @"D:\TaskManagerData")]
     [InlineData("--watcher")]

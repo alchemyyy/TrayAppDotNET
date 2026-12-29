@@ -115,12 +115,74 @@ public sealed class ProgramStartupTests
     [Fact]
     public void ForwardedLaunchArgumentsKeepOnlyTheLaunchFlagsInAFixedOrder()
     {
-        string[] args = ["--hidden", "--monitored", "--watcher-pid", "12", "--AUTOSTART"];
-        string[] expected = [TrayAppDotNETProgram.AutostartArgument, TrayAppDotNETInstallContract.HiddenArgument];
+        string[] args = ["--DEBUG-INSTANCE", "--hidden", "--monitored", "--watcher-pid", "12", "--AUTOSTART"];
+        string[] expected =
+        [
+            TrayAppDotNETProgram.AutostartArgument,
+            TrayAppDotNETInstallContract.HiddenArgument,
+            TrayAppDotNETProgram.DebugInstanceArgument
+        ];
 
         IReadOnlyList<string> forwarded = TrayAppDotNETProgram.SelectForwardedLaunchArguments(args, settingsDirectory: null);
 
         Assert.Equal(expected, forwarded);
+    }
+
+    [Fact]
+    public void DebugInstanceLeavesBothMutexesFreeAndTheNextNormalLaunchOwnsThem()
+    {
+        string uniqueID = Guid.NewGuid().ToString("N");
+        SingleInstanceIdentity identity = new("TrayAppDotNETDebugTest" + uniqueID, uniqueID);
+        TrayAppDotNETAppInstallServices install = new(new TrayAppDotNETAppInstallServicesOptions
+        {
+            ApplicationName = identity.ApplicationName,
+            AppGuid = identity.AppGuid,
+            BuildNumber = 0,
+            PostToUIThread = static action => action()
+        });
+        string settings = TrayAppDotNETProgram.SettingsDirectoryOverride!;
+        using TempDirectory temp = new();
+        string debugSettings = temp.Combine("debug settings");
+        try
+        {
+            int result = TrayAppDotNETProgram.Run(
+                ["--monitored", "--DEBUG-INSTANCE", "--settings-dir", debugSettings],
+                identity.ApplicationName,
+                identity.AppGuid,
+                () => install.CreateProgramOptions(_ =>
+                {
+                    Assert.False(SingleInstanceCoordinator.IsRunning(identity));
+                    Assert.False(ApplicationMutexExists());
+                    Assert.Equal($"--debug-instance --settings-dir \"{debugSettings}\"", TrayAppDotNETProgram.RestartCommandLine());
+                    return 42;
+                }));
+            Assert.Equal(42, result);
+        }
+        finally
+        {
+            int result = TrayAppDotNETProgram.Run(
+                ["--monitored", "--settings-dir", settings],
+                identity.ApplicationName,
+                identity.AppGuid,
+                () => install.CreateProgramOptions(_ =>
+                {
+                    Assert.True(SingleInstanceCoordinator.IsRunning(identity));
+                    Assert.True(ApplicationMutexExists());
+                    Assert.DoesNotContain("--debug-instance", TrayAppDotNETProgram.RestartArguments());
+                    return 0;
+                }));
+            Assert.Equal(0, result);
+        }
+
+        Assert.False(SingleInstanceCoordinator.IsRunning(identity));
+        Assert.False(ApplicationMutexExists());
+
+        bool ApplicationMutexExists()
+        {
+            if (!Mutex.TryOpenExisting(identity.ApplicationInstanceMutexName, out Mutex? mutex)) return false;
+            mutex.Dispose();
+            return true;
+        }
     }
 
     [Fact]

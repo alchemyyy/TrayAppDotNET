@@ -895,7 +895,7 @@ internal sealed class ProcessSnapshotService : IDisposable, IRecentProcessTotals
         int parentProcessID = hasSystemProcessData
             ? systemProcessData.ParentProcessID
             : semanticGroupingEnabled && processHandle != IntPtr.Zero
-                ? NativeProcessInfo.ReadParentProcessID(processHandle)
+                ? NtDll.ReadParentProcessID(processHandle)
                 : -1;
 
         return new ProcessStaticData

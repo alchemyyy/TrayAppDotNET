@@ -159,8 +159,9 @@ public static class CrashHandler
             return 1;
         }
 
-        using SingleInstanceCoordinator coordinator =
-            SingleInstanceCoordinator.AcquireOrTakeover(options.SingleInstanceIdentity);
+        using SingleInstanceCoordinator? coordinator = TrayAppDotNETProgram.IsDebugInstance
+            ? null
+            : SingleInstanceCoordinator.AcquireOrTakeover(options.SingleInstanceIdentity);
         Span<long> restartTimes = stackalloc long[MaxRapidRestarts];
         int restartCount = 0;
 
@@ -309,9 +310,9 @@ public static class CrashHandler
         }
     }
 
-    private static void RecordMonitoredProcess(SingleInstanceCoordinator coordinator, int pid)
+    private static void RecordMonitoredProcess(SingleInstanceCoordinator? coordinator, int pid)
     {
-        coordinator.RecordMonitoredPID(pid);
+        coordinator?.RecordMonitoredPID(pid);
         TrimWatcherMemory();
     }
 

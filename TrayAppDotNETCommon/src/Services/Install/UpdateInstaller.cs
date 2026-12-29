@@ -685,9 +685,7 @@ internal static class UpdateInstaller
         AddArgument(startInfo, argument: "--target", targetExecutable);
         AddArgument(startInfo, argument: "--archive", archivePath);
         AddArgument(startInfo, argument: "--log", logPath);
-        // The restarter applies the override to itself and passes it on when it restarts the target
-        if (TrayAppDotNETProgram.SettingsDirectoryOverride is { } settingsDirectory)
-            AddArgument(startInfo, TrayAppDotNETProgram.SettingsDirectoryArgument, settingsDirectory);
+        foreach (string argument in TrayAppDotNETProgram.RestartArguments()) startInfo.ArgumentList.Add(argument);
         return startInfo;
     }
 
@@ -790,21 +788,16 @@ internal static class UpdateInstaller
         return [.. executables.Order(StringComparer.OrdinalIgnoreCase)];
     }
 
-    /// <summary>
-    /// Restarts the stopped apps. Only <paramref name="targetExecutable"/> gets the settings folder override, since
-    /// the sibling apps' command lines are not known.
-    /// </summary>
+    /// <summary>Only the updated app inherits its instance mode and settings folder.</summary>
     private static void StartApplications(
         IReadOnlyList<string> executables,
         string targetExecutable,
         Action<string> log)
     {
-        string? settingsDirectory = TrayAppDotNETProgram.SettingsDirectoryOverride;
         _ = TrayAppDotNETInstalledProcesses.Start(
             executables,
-            executable => settingsDirectory != null
-                          && string.Equals(executable, targetExecutable, StringComparison.OrdinalIgnoreCase)
-                ? [TrayAppDotNETProgram.SettingsDirectoryArgument, settingsDirectory]
+            executable => string.Equals(executable, targetExecutable, StringComparison.OrdinalIgnoreCase)
+                ? TrayAppDotNETProgram.RestartArguments()
                 : [],
             log);
     }

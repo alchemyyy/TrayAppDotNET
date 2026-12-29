@@ -7,6 +7,13 @@
       "environmentVariables": {
         "TrayAppDotNET_NO_WATCHER": "1"
       }
+    },
+    "DebugInstance": {
+      "commandName": "Project",
+      "commandLineArgs": "--monitored --debug-instance --settings-dir \"%LOCALAPPDATA%\\TrayAppDotNET\\Debug\\VolumeTrayAppDotNET\"",
+      "environmentVariables": {
+        "TrayAppDotNET_NO_WATCHER": "1"
+      }
     }
   }
 }
