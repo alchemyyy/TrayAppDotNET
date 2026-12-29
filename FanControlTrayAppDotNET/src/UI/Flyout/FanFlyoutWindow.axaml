@@ -123,7 +123,6 @@
         <sys:Double x:Key="Flyout.DragGhostShadowOffsetY">2</sys:Double>
         <sys:Double x:Key="Flyout.DragGhostShadowBlur">18</sys:Double>
         <sys:Double x:Key="Flyout.DropMarkerHeight">3</sys:Double>
-        <sys:Double x:Key="Flyout.DragSourceOpacity">0</sys:Double>
         <sys:Double x:Key="Flyout.DragDebugMarkerHeight">1</sys:Double>
         <sys:Double x:Key="Flyout.DragDebugMarkerOpacity">0.85</sys:Double>
         <sys:Double x:Key="Flyout.DragDebugPointerHeight">2</sys:Double>

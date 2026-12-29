@@ -54,38 +54,22 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
     private FlyoutAxamlProperties? _layout;
     private Border? _dragGhost;
     private UIResourceScope? _dragGhostResources;
-    private Control? _groupDropPreview;
-    private StackPanel? _groupDropPreviewHost;
-    private Thickness? _dragCellStackBaseMargin;
-    private PixelPoint? _dragWindowBasePosition;
-    private bool _groupDropPreviewExpandsUpward;
-    private readonly List<FanDragSlot> _dragSlots = [];
-    private readonly List<FanDragFanSlot> _dragFanSlots = [];
+    private Border? _dragPlaceholder;
+    private Border? _dragDebugPointer;
+    private FanDragEngine? _dragEngine;
+    private FanDragPlacement? _dragPlacement;
     private Control? _dragSourceControl;
-    private Control? _dragSourceTopLevelControl;
     private Fan? _draggedFan;
     private FanFlyoutCell? _draggedGroupCell;
     private ProbeCard? _draggedProbeCard;
-    private FanFlyoutCell? _dragSourceCell;
-    private FanDragPlacement _dragPlacement = FanDragPlacement.None;
-    internal FanDragEvaluation? LastDragEvaluation { get; private set; }
-    private FanDragGhostStyle _dragGhostStyle = FanDragGhostStyle.None;
-    private Point _dragStart;
-    private double _dragPointerOffsetY;
-    private double _dragPointerOffsetRatio;
-    private double _dragPlacementPointerOffsetY;
-    private double _dragPlacementSourceHeight;
-    private double _dragSourceSlotHeight;
-    private double _dragSourceFanSlotHeight;
-    private double _dragGhostHeight;
-    private double _lastDragPointerY;
-    private int _dragSourceTopLevelIndex = -1;
+    private double _dragStartY;
+    private PixelPoint _dragWindowBasePosition;
     private bool _showNonFunctioningFans;
+    private int _dragWindowBaseHeight;
     private bool _showFanDragDebugVisuals = EnableFanDragDebugOverlay;
     private bool _suppressFanRebuild;
     private bool _isCompletingDrag;
     private bool _isResettingPointerGestures;
-    private bool _dragMovingDown = true;
     private bool _isPublishingVisualGeneration;
     private int _activeSliderDrags;
     private int? _lastRequestedProfile;
@@ -577,6 +561,9 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
             new StackPanel { Spacing = 0 },
             parentName: "CellList");
         generation.CellStack = cellStack;
+        cellStack.PointerMoved += OnCardPointerMoved;
+        cellStack.PointerReleased += OnCardPointerReleased;
+        cellStack.PointerCaptureLost += OnCardPointerCaptureLost;
         generation.HasUpdateCard = IsUpdateCardVisible;
         if (generation.HasUpdateCard)
             cellStack.Children.Add(BuildUpdateCard(p, theme, isLight));
@@ -793,10 +780,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
             card.MapTo(cell.HasGroupHeader
                 ? ControlMap.Flyout.Cards.GroupCard.ID
                 : ControlMap.Flyout.Cards.FanCard.ID);
-            if (cell.HasGroupHeader)
-                WireGroupDrag(card, cell);
-            else if (cell.Fans.Count == 1)
-                WireFanDrag(card, cell.Fans[0]);
+            card.PointerPressed += OnCardPointerPressed;
         }
 
         return card;
@@ -896,7 +880,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
         if (interactive)
         {
             card.MapTo(ControlMap.Flyout.Cards.ProbeCard.ID);
-            WireProbeDrag(card, probeCard);
+            card.PointerPressed += OnCardPointerPressed;
         }
 
         return card;
@@ -1321,7 +1305,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
             RegisterFanRowRefs(generation, fan,
                 new FanRowVisualRefs(grouped, name, rpm, warning, subtitle, valueText, slider, modeGlyph, mode));
             if (grouped)
-                WireFanDrag(row, fan);
+                row.PointerPressed += OnCardPointerPressed;
         }
 
         // Drag ghosts reuse this builder and stay out of the control map
@@ -2736,151 +2720,85 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
         ];
     }
 
-    private void WireFanDrag(Control row, Fan fan)
+    private void OnCardPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        row.PointerPressed += (_, e) =>
-        {
-            if (IsInteractiveCardDragSource(e.Source as Visual, row)) return;
-            if (!e.GetCurrentPoint(row).Properties.IsLeftButtonPressed) return;
-            if (HasCapturedPointer)
-            {
-                e.Handled = true;
-                return;
-            }
+        if (sender is not Control source || CellStack is not { } stack) return;
+        if (IsInteractiveCardDragSource(e.Source as Visual, source)) return;
+        if (!e.GetCurrentPoint(source).Properties.IsLeftButtonPressed) return;
+        e.Handled = true;
+        if (HasCapturedPointer) return;
 
-            StackPanel? cellStack = CellStack;
-            if (cellStack == null) return;
-            _draggedFan = fan;
-            _draggedGroupCell = null;
-            _draggedProbeCard = null;
-            _dragSourceControl = row;
-            _dragStart = e.GetPosition(cellStack);
-            _dragPointerOffsetY = e.GetPosition(row).Y;
-            CapturePointerOrRollback(
-                e.Pointer,
-                row,
-                ref _capturedCardDragPointer,
-                gestureName: "card drag",
-                ForceClearDragReferences);
-            e.Handled = true;
-        };
-        row.PointerMoved += (_, e) =>
+        switch (source.Tag)
         {
-            if (ReferenceEquals(_capturedCardDragPointer, e.Pointer))
-                UpdateFanDrag(row, e);
-        };
-        row.PointerReleased += (_, e) =>
-        {
-            if (ReferenceEquals(_capturedCardDragPointer, e.Pointer))
-                CompleteDrag(e.GetPosition(CellStack ?? row));
-        };
-        row.PointerCaptureLost += (_, e) =>
-        {
-            if (!ReferenceEquals(_capturedCardDragPointer, e.Pointer)) return;
-            if (!_isCompletingDrag
-                && !_isResettingPointerGestures
-                && !_isPublishingVisualGeneration)
-                CancelDrag();
-        };
+            case Fan fan:
+                _draggedFan = fan;
+                break;
+            case FanFlyoutCell { HasGroupHeader: true } group:
+                _draggedGroupCell = group;
+                break;
+            case FanFlyoutCell { Fans: [Fan singleFan] }:
+                _draggedFan = singleFan;
+                break;
+            case ProbeCard probe:
+                _draggedProbeCard = probe;
+                break;
+            default:
+                return;
+        }
+
+        _dragSourceControl = source;
+        _dragStartY = e.GetPosition(this).Y;
+        _dragWindowBasePosition = Position;
+
+        // The source leaves layout during preview, so the stack owns capture for the entire gesture
+        CapturePointerOrRollback(e.Pointer, stack, ref _capturedCardDragPointer, gestureName: "card drag", ClearDragState);
     }
 
-    private void WireGroupDrag(Control root, FanFlyoutCell cell)
+    private void OnCardPointerMoved(object? sender, PointerEventArgs e)
     {
-        root.PointerPressed += (_, e) =>
-        {
-            if (IsInteractiveCardDragSource(e.Source as Visual, root)) return;
-            if (!e.GetCurrentPoint(root).Properties.IsLeftButtonPressed) return;
-            if (HasCapturedPointer)
-            {
-                e.Handled = true;
-                return;
-            }
+        if (!ReferenceEquals(_capturedCardDragPointer, e.Pointer) || _dragSourceControl == null) return;
+        if (CellStack is not { } stack || DragOverlay is not { } overlay) return;
 
-            StackPanel? cellStack = CellStack;
-            if (cellStack == null) return;
-            _draggedGroupCell = cell;
-            _draggedFan = null;
-            _draggedProbeCard = null;
-            _dragSourceControl = root;
-            _dragStart = e.GetPosition(cellStack);
-            _dragPointerOffsetY = e.GetPosition(root).Y;
-            CapturePointerOrRollback(
-                e.Pointer,
-                root,
-                ref _capturedCardDragPointer,
-                gestureName: "card drag",
-                ForceClearDragReferences);
-            e.Handled = true;
-        };
-        root.PointerMoved += (_, e) =>
+        // Resizing a docked flyout moves its origin under the pointer
+        double pointerY = e.GetPosition(this).Y + DragWindowShiftY;
+        if (_dragEngine == null)
         {
-            if (ReferenceEquals(_capturedCardDragPointer, e.Pointer))
-                UpdateGroupDrag(root, e);
-        };
-        root.PointerReleased += (_, e) =>
-        {
-            if (ReferenceEquals(_capturedCardDragPointer, e.Pointer))
-                CompleteDrag(e.GetPosition(CellStack ?? root));
-        };
-        root.PointerCaptureLost += (_, e) =>
-        {
-            if (!ReferenceEquals(_capturedCardDragPointer, e.Pointer)) return;
-            if (!_isCompletingDrag
-                && !_isResettingPointerGestures
-                && !_isPublishingVisualGeneration)
-                CancelDrag();
-        };
+            if (Math.Abs(pointerY - _dragStartY) < Layout.DragThreshold) return;
+            _dragEngine = CreateDragEngine(stack, _dragSourceControl);
+            _dragWindowBaseHeight = Placement.CurrentPixelSize().Height;
+            _dragPlaceholder = ControlNames.Assign(new Border { IsHitTestVisible = false }, parentName: "DragPlaceholder");
+            _dragGhost = CreateDragGhost();
+            overlay.Children.Add(_dragGhost);
+            _dragSourceControl.IsVisible = false;
+            RootCard?.Focus();
+        }
+
+        FanDragPlacement placement = _dragEngine.Resolve(pointerY);
+        if (placement != _dragPlacement)
+            ApplyDragPreview(placement, stack, overlay);
+
+        double overlayY = this.TranslatePoint(new Point(0, pointerY - DragWindowShiftY), overlay)!.Value.Y;
+        Canvas.SetTop(_dragGhost!, overlayY - _dragEngine.GrabRatio * _dragGhost!.Height);
+        if (_dragDebugPointer != null)
+            Canvas.SetTop(_dragDebugPointer, overlayY - _dragDebugPointer.Height / 2);
+        e.Handled = true;
     }
 
-    /// <summary>
-    /// Wires a probe card for top-level drag reordering.
-    /// </summary>
-    private void WireProbeDrag(Control root, ProbeCard probeCard)
-    {
-        root.PointerPressed += (_, e) =>
-        {
-            if (IsInteractiveCardDragSource(e.Source as Visual, root)) return;
-            if (!e.GetCurrentPoint(root).Properties.IsLeftButtonPressed) return;
-            if (HasCapturedPointer)
-            {
-                e.Handled = true;
-                return;
-            }
+    private double DragWindowShiftY => (Position.Y - _dragWindowBasePosition.Y) / RenderScaling;
 
-            StackPanel? cellStack = CellStack;
-            if (cellStack == null) return;
-            _draggedProbeCard = probeCard;
-            _draggedFan = null;
-            _draggedGroupCell = null;
-            _dragSourceControl = root;
-            _dragStart = e.GetPosition(cellStack);
-            _dragPointerOffsetY = e.GetPosition(root).Y;
-            CapturePointerOrRollback(
-                e.Pointer,
-                root,
-                ref _capturedCardDragPointer,
-                gestureName: "card drag",
-                ForceClearDragReferences);
-            e.Handled = true;
-        };
-        root.PointerMoved += (_, e) =>
-        {
-            if (ReferenceEquals(_capturedCardDragPointer, e.Pointer))
-                UpdateProbeDrag(root, e);
-        };
-        root.PointerReleased += (_, e) =>
-        {
-            if (ReferenceEquals(_capturedCardDragPointer, e.Pointer))
-                CompleteDrag(e.GetPosition(CellStack ?? root));
-        };
-        root.PointerCaptureLost += (_, e) =>
-        {
-            if (!ReferenceEquals(_capturedCardDragPointer, e.Pointer)) return;
-            if (!_isCompletingDrag
-                && !_isResettingPointerGestures
-                && !_isPublishingVisualGeneration)
-                CancelDrag();
-        };
+    private void OnCardPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!ReferenceEquals(_capturedCardDragPointer, e.Pointer)) return;
+        CompleteDrag();
+        e.Handled = true;
+    }
+
+    private void OnCardPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (!ReferenceEquals(_capturedCardDragPointer, e.Pointer)
+            || _isCompletingDrag || _isResettingPointerGestures || _isPublishingVisualGeneration) return;
+        ClearDragState();
+        FlushPendingFanRebuild();
     }
 
     private static bool IsInteractiveCardDragSource(Visual? source, Visual dragRoot)
@@ -2898,77 +2816,46 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
         return false;
     }
 
-    private void UpdateFanDrag(Control source, PointerEventArgs e)
+    /// <summary>Measures the original card and row positions once, before hiding the source.</summary>
+    private FanDragEngine CreateDragEngine(StackPanel stack, Control source)
     {
-        StackPanel? cellStack = CellStack;
-        if (_draggedFan == null || cellStack == null) return;
-        Point current = e.GetPosition(cellStack);
-        if (_dragGhost == null && Math.Abs(current.Y - _dragStart.Y) < Layout.DragThreshold) return;
-        EnsureDragGhost(source, current);
-        UpdateDragPreview(current);
-        e.Handled = true;
+        List<FanDragSlot> slots = new(stack.Children.Count);
+        int sourceIndex = -1;
+        foreach (Control card in stack.Children)
+        {
+            if (card.Tag is not (FanFlyoutCell or ProbeCard)) continue;
+            if (ReferenceEquals(card, source)) sourceIndex = slots.Count;
+            double top = card.TranslatePoint(default, this)!.Value.Y;
+            double height = card.Bounds.Height;
+            if (_draggedFan == null || card.Tag is not FanFlyoutCell { HasGroupHeader: true } group)
+            {
+                slots.Add(new FanDragSlot(top, height));
+                continue;
+            }
+
+            StackPanel content = (StackPanel)((Border)card).Child!;
+            List<FanDragRow> rows = new(content.Children.Count - 1);
+            foreach (Control child in content.Children)
+            {
+                if (child.Tag is not Fan) continue;
+                if (ReferenceEquals(child, source)) sourceIndex = slots.Count;
+                rows.Add(new FanDragRow(child.TranslatePoint(default, this)!.Value.Y, child.Bounds.Height));
+            }
+
+            TextBlock curve = GroupHeaderRefs![group].ActiveCurve;
+            double curveBottom = curve.TranslatePoint(new Point(0, curve.Bounds.Height), this)!.Value.Y;
+            double slack = Math.Max(2, Layout.DropMarkerHeight * 2);
+            double insertionTop = Math.Clamp(curveBottom + slack, top + Layout.DropMarkerHeight * 3, top + height * 0.55);
+            slots.Add(new FanDragSlot(top, height, group, insertionTop) { Rows = rows });
+        }
+
+        return new FanDragEngine(slots, sourceIndex, _draggedFan, _dragStartY, Layout.FanButtonHeight);
     }
 
-    private void UpdateGroupDrag(Control source, PointerEventArgs e)
-    {
-        StackPanel? cellStack = CellStack;
-        if (_draggedGroupCell == null || cellStack == null) return;
-        Point current = e.GetPosition(cellStack);
-        if (_dragGhost == null && Math.Abs(current.Y - _dragStart.Y) < Layout.DragThreshold) return;
-        EnsureDragGhost(source, current);
-        UpdateDragPreview(current);
-        e.Handled = true;
-    }
-
-    /// <summary>
-    /// Updates probe-card top-level drag state.
-    /// </summary>
-    private void UpdateProbeDrag(Control source, PointerEventArgs e)
-    {
-        StackPanel? cellStack = CellStack;
-        if (_draggedProbeCard == null || cellStack == null) return;
-        Point current = e.GetPosition(cellStack);
-        if (_dragGhost == null && Math.Abs(current.Y - _dragStart.Y) < Layout.DragThreshold) return;
-        EnsureDragGhost(source, current);
-        UpdateDragPreview(current);
-        e.Handled = true;
-    }
-
-    private void EnsureDragGhost(Control source, Point current)
-    {
-        Canvas? dragOverlay = DragOverlay;
-        StackPanel? cellStack = CellStack;
-        if (dragOverlay == null || cellStack == null || _dragGhost != null) return;
-        _dragCellStackBaseMargin = cellStack.Margin;
-        _dragWindowBasePosition = Position;
-        SnapshotDragSlots();
-        ResolveDragSourceLayout(source);
-
-        Control ghostSource = _dragSourceTopLevelControl ?? source;
-        Point? sourceTop = ghostSource.TranslatePoint(new Point(x: 0, y: 0), dragOverlay);
-        Point? sourceTopInStack = ghostSource.TranslatePoint(new Point(x: 0, y: 0), cellStack);
-        if (sourceTopInStack != null)
-            _dragPointerOffsetY = current.Y - sourceTopInStack.Value.Y;
-
-        _dragPointerOffsetRatio = Math.Clamp(_dragPointerOffsetY / Math.Max(val1: 1, ghostSource.Bounds.Height),
-            min: 0.0, max: 1.0);
-        _dragPlacementSourceHeight = Math.Max(val1: 1, ghostSource.Bounds.Height);
-        _dragPlacementPointerOffsetY = Math.Clamp(_dragPointerOffsetY, min: 0.0, _dragPlacementSourceHeight);
-        _lastDragPointerY = current.Y;
-        _dragMovingDown = current.Y >= _dragStart.Y;
-        FanDragGhostStyle initialStyle = ResolveDragGhostStyle(FanDragPlacement.None);
-        Control ghostContent = ReplaceDragGhostContent(initialStyle, ghostSource);
-        double ghostWidth = ResolveDragGhostWidth(initialStyle, FanDragPlacement.None, ghostSource);
-        _dragGhostHeight =
-            MeasureDragGhostHeight(ghostContent, ghostWidth, Math.Max(val1: 1, ghostSource.Bounds.Height));
-        _dragPointerOffsetY = Math.Clamp(_dragPointerOffsetRatio * _dragGhostHeight, min: 0.0, _dragGhostHeight);
-        _dragGhostStyle = initialStyle;
-        _dragGhost = ControlNames.Assign(
+    private Border CreateDragGhost() =>
+        ControlNames.Assign(
             new Border
             {
-                Width = ghostWidth,
-                Height = _dragGhostHeight,
-                Opacity = Layout.FullOpacity,
                 BoxShadow = new BoxShadows(new BoxShadow
                 {
                     OffsetY = Layout.DragGhostShadowOffsetY,
@@ -2976,25 +2863,17 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
                     Color = (AppServices.Theme ?? AppTheme.Default).FlyoutShadow.For(
                         AppTheme.ResolveIsLight(_settings, AppServices.Theme))
                 }),
-                Child = ghostContent,
                 IsHitTestVisible = false
             },
             parentName: "DragGhost");
-        ControlNames.AssignLogicalSubtree(_dragGhost, parentName: "DragOverlay");
-        dragOverlay.Children.Add(_dragGhost);
-        ApplyDragGhostSurface(initialStyle);
-        SetDragSourceOpacity(Layout.DragSourceOpacity);
-        Canvas.SetLeft(_dragGhost, sourceTop?.X ?? 0);
-        RootCard?.Focus();
-    }
 
-    private Control ReplaceDragGhostContent(FanDragGhostStyle style, Control source)
+    private Control ReplaceDragGhostContent(bool grouped)
     {
         UIResourceScope replacementResources = new($"{nameof(FanFlyoutWindow)}.DragGhost");
         Control replacementContent;
         try
         {
-            replacementContent = CreateDragGhostContent(style, source, replacementResources);
+            replacementContent = CreateDragGhostContent(grouped, replacementResources);
             ControlNames.AssignLogicalSubtree(replacementContent, parentName: "DragGhost");
         }
         catch
@@ -3009,20 +2888,14 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
         return replacementContent;
     }
 
-    private Control CreateDragGhostContent(
-        FanDragGhostStyle style,
-        Control source,
-        UIResourceScope resources)
+    private Control CreateDragGhostContent(bool grouped, UIResourceScope resources)
     {
         AppTheme theme = AppServices.Theme ?? AppTheme.Default;
         bool isLight = AppTheme.ResolveIsLight(_settings, AppServices.Theme);
         FlyoutControlPalette palette = CreateFlyoutPalette(theme, Palette(), isLight);
 
-        if (_draggedFan != null && style == FanDragGhostStyle.TopLevelFan)
+        if (_draggedFan != null && !grouped)
         {
-            if (_dragSourceCell is { HasGroupHeader: false } sourceCell)
-                return BuildCell(sourceCell, palette, theme, isLight, generation: null, resources, interactive: false);
-
             StackPanel content = new() { Spacing = 0 };
             content.Children.Add(BuildFanRow(
                 _draggedFan,
@@ -3034,7 +2907,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
             return BuildFanCardSurface(content, hasGroupHeader: false, theme, isLight);
         }
 
-        if (_draggedFan != null && style == FanDragGhostStyle.GroupedFan)
+        if (_draggedFan != null)
         {
             return BuildFanRow(
                 _draggedFan,
@@ -3045,7 +2918,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
                 interactive: false);
         }
 
-        if (_draggedProbeCard != null && style == FanDragGhostStyle.Probe)
+        if (_draggedProbeCard != null)
         {
             return BuildProbeCard(
                 _draggedProbeCard,
@@ -3057,786 +2930,107 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
                 interactive: false);
         }
 
-        return _draggedGroupCell != null
-            ? BuildCell(_draggedGroupCell, palette, theme, isLight, generation: null, resources, interactive: false)
-            : new Border { Width = source.Bounds.Width, Height = source.Bounds.Height };
+        return BuildCell(_draggedGroupCell!, palette, theme, isLight, generation: null, resources, interactive: false);
     }
 
-    private Border? CreateGroupedFanDropPlaceholder()
+    /// <summary>The invisible source contributes no space. One measured placeholder owns the destination gap.</summary>
+    private void ApplyDragPreview(FanDragPlacement placement, StackPanel stack, Canvas overlay)
     {
-        if (_draggedFan == null) return null;
-        return ControlNames.Assign(
-            new Border
+        FanDragEngine engine = _dragEngine!;
+        Border placeholder = _dragPlaceholder!;
+        Border ghost = _dragGhost!;
+        if (placeholder.Parent is StackPanel previousHost)
+            previousHost.Children.Remove(placeholder);
+
+        StackPanel host = stack;
+        int insertion = placement.Index;
+        bool grouped = placement.Group != null;
+        if (placement.Group is { } group)
+        {
+            Border card = stack.Children.OfType<Border>().First(child => ReferenceEquals(child.Tag, group));
+            host = (StackPanel)card.Child!;
+            insertion = group.IsGroupCollapsed ? 1 : insertion + 1;
+        }
+        else if (_activeVisualGeneration!.HasUpdateCard)
+        {
+            insertion++;
+        }
+
+        // The hidden source is still a child, but the placement index excludes it
+        int sourceIndex = host.Children.IndexOf(_dragSourceControl!);
+        if (sourceIndex >= 0 && sourceIndex < insertion) insertion++;
+
+        double previousHeight = _dragPlacement == null ? engine.SourceHeight : placeholder.Height;
+        if (_dragPlacement == null || (_dragPlacement.Value.Group != null) != grouped)
+        {
+            Control content = ReplaceDragGhostContent(grouped);
+            placeholder.Margin = content.Margin;
+            content.Margin = default;
+            ghost.Child = content;
+            ghost.CornerRadius = grouped ? Rounded(Layout.CardCornerRadius) : Layout.ZeroCornerRadius;
+            ghost.Background = grouped
+                ? TrayAppDotNETFlyoutUI.Brush((AppServices.Theme ?? AppTheme.Default).ResolveGroupCardBackground(
+                    _settings, AppTheme.ResolveIsLight(_settings, AppServices.Theme)))
+                : Brushes.Transparent;
+
+            double height = engine.SourceHeight;
+            if ((engine.Source.Group != null) != grouped)
             {
-                Height = Layout.FanButtonHeight,
-                Margin = FanRowGroupedMargin(Math.Clamp(
-                    _settings.FlyoutCardSpacing,
-                    min: 0,
-                    Layout.MaxSettingSpacing)),
-                Background = Brushes.Transparent,
-                IsHitTestVisible = false
-            },
-            parentName: "GroupDropPreview");
-    }
-
-    private FanDragGhostStyle ResolveDragGhostStyle(FanDragPlacement placement)
-    {
-        if (_draggedGroupCell != null) return FanDragGhostStyle.Group;
-        if (_draggedProbeCard != null) return FanDragGhostStyle.Probe;
-        if (_draggedFan == null) return FanDragGhostStyle.None;
-
-        return placement.Kind switch
-        {
-            FanDragPlacementKind.IntoGroup => FanDragGhostStyle.GroupedFan,
-            FanDragPlacementKind.TopLevel => FanDragGhostStyle.TopLevelFan,
-            _ => _dragSourceCell is { HasGroupHeader: true }
-                ? FanDragGhostStyle.GroupedFan
-                : FanDragGhostStyle.TopLevelFan
-        };
-    }
-
-    private void UpdateDragGhostForPlacement(FanDragPlacement placement, Point current)
-    {
-        if (_dragGhost == null || _dragSourceControl == null) return;
-
-        Control source = _dragSourceTopLevelControl ?? _dragSourceControl;
-        FanDragGhostStyle style = ResolveDragGhostStyle(placement);
-        double width = ResolveDragGhostWidth(style, placement, source);
-        if (style != _dragGhostStyle)
-        {
-            _dragGhost.Child = ReplaceDragGhostContent(style, source);
-            _dragGhostStyle = style;
-        }
-
-        ApplyDragGhostSurface(style);
-        if (_dragGhost.Child is { } child)
-            child.Width = width;
-
-        _dragGhost.Width = width;
-        Canvas.SetLeft(_dragGhost, ResolveDragGhostLeft(style, placement, source));
-        _dragGhostHeight = MeasureDragGhostHeight(_dragGhost.Child, width, Math.Max(val1: 1, source.Bounds.Height));
-        _dragGhost.Height = _dragGhostHeight;
-        _dragPointerOffsetY = Math.Clamp(_dragPointerOffsetRatio * _dragGhostHeight, min: 0.0, _dragGhostHeight);
-        MoveDragGhost(current);
-    }
-
-    private void ApplyDragGhostSurface(FanDragGhostStyle style)
-    {
-        if (_dragGhost == null) return;
-
-        _dragGhost.Opacity = Layout.FullOpacity;
-        if (style == FanDragGhostStyle.GroupedFan)
-        {
-            AppTheme theme = AppServices.Theme ?? AppTheme.Default;
-            bool isLight = AppTheme.ResolveIsLight(_settings, AppServices.Theme);
-            _dragGhost.Background = TrayAppDotNETFlyoutUI.Brush(theme.ResolveGroupCardBackground(_settings, isLight));
-            _dragGhost.CornerRadius = Rounded(Layout.CardCornerRadius);
-            return;
-        }
-
-        _dragGhost.Background = Brushes.Transparent;
-        _dragGhost.CornerRadius = Layout.ZeroCornerRadius;
-    }
-
-    private double ResolveDragGhostWidth(FanDragGhostStyle style, FanDragPlacement placement, Control source)
-    {
-        if (style == FanDragGhostStyle.GroupedFan)
-            return ResolveGroupedFanGhostWidth(placement.GroupCell, source);
-
-        if (_dragSourceTopLevelControl != null)
-            return Math.Max(val1: 1, _dragSourceTopLevelControl.Bounds.Width);
-
-        if (_dragSlots.Count > 0)
-            return Math.Max(val1: 1, _dragSlots[0].Visual.Bounds.Width);
-
-        return Math.Max(val1: 1, source.Bounds.Width);
-    }
-
-    private double ResolveGroupedFanGhostWidth(FanFlyoutCell? groupCell, Control source)
-    {
-        if (groupCell != null)
-        {
-            FanDragFanSlot? fanSlot = GroupFanSlots(groupCell, excludeDraggedFan: true).FirstOrDefault();
-            if (fanSlot != null)
-                return Math.Max(val1: 1, fanSlot.Visual.Bounds.Width);
-
-            int groupIndex = IndexOfDragSlot(groupCell);
-            if (groupIndex >= 0 && _dragSlots[groupIndex].Visual is Border border)
-            {
-                double leftInset = border.Padding.Left + Layout.FanRowGroupedMarginBase.Left;
-                double rightInset = border.Padding.Right + Layout.FanRowGroupedMarginBase.Right;
-                return Math.Max(val1: 1, border.Bounds.Width - leftInset - rightInset);
-            }
-        }
-
-        return Math.Max(val1: 1, source.Bounds.Width);
-    }
-
-    private double ResolveDragGhostLeft(FanDragGhostStyle style, FanDragPlacement placement, Control source)
-    {
-        Canvas? dragOverlay = DragOverlay;
-        if (dragOverlay == null) return 0;
-
-        if (style == FanDragGhostStyle.GroupedFan
-            && placement is { Kind: FanDragPlacementKind.IntoGroup, GroupCell: not null })
-        {
-            FanDragFanSlot? fanSlot = GroupFanSlots(placement.GroupCell, excludeDraggedFan: true).FirstOrDefault();
-            if (fanSlot?.Visual.TranslatePoint(new Point(x: 0, y: 0), dragOverlay) is { } rowTop)
-                return rowTop.X;
-
-            int groupIndex = IndexOfDragSlot(placement.GroupCell);
-            if (groupIndex >= 0 && _dragSlots[groupIndex].Visual is Border border
-                                && border.TranslatePoint(new Point(x: 0, y: 0), dragOverlay) is { } cardTop)
-            {
-                double leftInset = border.Padding.Left + Layout.FanRowGroupedMarginBase.Left;
-                return cardTop.X + leftInset;
-            }
-        }
-
-        Control leftSource = _dragSourceTopLevelControl ?? source;
-        return leftSource.TranslatePoint(new Point(x: 0, y: 0), dragOverlay)?.X ?? 0;
-    }
-
-    private static double MeasureDragGhostHeight(Control? content, double width, double fallbackHeight)
-    {
-        if (content == null) return Math.Max(val1: 1, fallbackHeight);
-
-        content.Measure(new Size(Math.Max(val1: 1, width), double.PositiveInfinity));
-        return Math.Max(val1: 1, content.DesiredSize.Height > 0 ? content.DesiredSize.Height : fallbackHeight);
-    }
-
-    private void SnapshotDragSlots()
-    {
-        _dragSlots.Clear();
-        _dragFanSlots.Clear();
-        StackPanel? cellStack = CellStack;
-        if (cellStack == null) return;
-
-        List<(FanFlyoutCell? Cell, ProbeCard? ProbeCard, Control Visual, double Top, double Height,
-            double GroupInsertionTop, double GroupDropBottom)> snapshot = [];
-        foreach (Control visual in cellStack.Children)
-        {
-            FanFlyoutCell? cell = visual.Tag as FanFlyoutCell;
-            ProbeCard? probeCard = visual.Tag as ProbeCard;
-            if (cell == null && probeCard == null) continue;
-            Point? top = visual.TranslatePoint(new Point(x: 0, y: 0), cellStack);
-            if (top == null) continue;
-            double renderOffsetY = RenderTransformOffsetY(visual);
-            double naturalTop = top.Value.Y - renderOffsetY;
-            double height = Math.Max(val1: 1, visual.Bounds.Height);
-            snapshot.Add((cell, probeCard, visual, naturalTop, height,
-                ResolveGroupInsertionTop(cell, naturalTop, height, renderOffsetY),
-                ResolveGroupDropBottom(cell, visual, naturalTop, height)));
-            if (cell != null)
-                SnapshotFanRows(cell, visual, renderOffsetY);
-        }
-
-        for (int i = 0; i < snapshot.Count; i++)
-        {
-            double slotHeight = i < snapshot.Count - 1
-                ? Math.Max(snapshot[i].Height, snapshot[i + 1].Top - snapshot[i].Top)
-                : snapshot[i].Height + Math.Max(val1: 0, snapshot[i].Visual.Margin.Bottom);
-            _dragSlots.Add(new FanDragSlot(snapshot[i].Cell, snapshot[i].Visual, snapshot[i].Top,
-                snapshot[i].Height, slotHeight, snapshot[i].GroupInsertionTop, snapshot[i].GroupDropBottom,
-                snapshot[i].ProbeCard));
-        }
-    }
-
-    private double ResolveGroupInsertionTop(
-        FanFlyoutCell? cell,
-        double cardTop,
-        double cardHeight,
-        double cardRenderOffsetY)
-    {
-        if (cell?.HasGroupHeader != true) return cardTop;
-
-        double fallback = cardTop + Math.Min(cardHeight * 0.35, Layout.FanButtonHeight);
-        Dictionary<FanFlyoutCell, GroupHeaderVisualRefs>? groupHeaderRefs = GroupHeaderRefs;
-        StackPanel? cellStack = CellStack;
-        if (groupHeaderRefs == null
-            || !groupHeaderRefs.TryGetValue(cell, out GroupHeaderVisualRefs? refs)
-            || cellStack == null)
-            return fallback;
-
-        Point? curveBottom = refs.ActiveCurve.TranslatePoint(
-            new Point(x: 0, Math.Max(val1: 1, refs.ActiveCurve.Bounds.Height)), cellStack);
-        if (curveBottom == null) return fallback;
-
-        double slack = Math.Max(val1: 2, Layout.DropMarkerHeight * 2.0);
-        double minimum = cardTop + Math.Max(val1: 1, Layout.DropMarkerHeight * 3.0);
-        double maximum = cardTop + Math.Max(minimum - cardTop, cardHeight * 0.55);
-        return Math.Clamp(curveBottom.Value.Y - cardRenderOffsetY + slack, minimum, maximum);
-    }
-
-    private double ResolveGroupDropBottom(
-        FanFlyoutCell? cell,
-        Control visual,
-        double cardTop,
-        double cardHeight)
-    {
-        double currentBottom = cardTop + cardHeight;
-        if (cell?.HasGroupHeader != true
-            || _groupDropPreview == null
-            || visual is not Border { Child: StackPanel content }
-            || !ReferenceEquals(_groupDropPreviewHost, content)
-            || content.Children.IndexOf(_groupDropPreview) < 0)
-            return currentBottom;
-
-        return _groupDropPreviewExpandsUpward
-            ? currentBottom
-            : Math.Max(cardTop, currentBottom - ResolveGroupDropPreviewExtent());
-    }
-
-    private void SnapshotFanRows(FanFlyoutCell cell, Control card, double cardRenderOffsetY)
-    {
-        StackPanel? cellStack = CellStack;
-        if (cellStack == null || card is not Border { Child: StackPanel content }) return;
-
-        int previewIndex = -1;
-        double previewExtent = 0;
-        if (_groupDropPreview != null
-            && ReferenceEquals(_groupDropPreviewHost, content))
-        {
-            previewIndex = content.Children.IndexOf(_groupDropPreview);
-            if (previewIndex >= 0)
-                previewExtent = ResolveGroupDropPreviewExtent();
-        }
-
-        List<(Fan Fan, Control Visual, double Top, double Height, int FanIndex)> snapshot = [];
-        for (int childIndex = 0; childIndex < content.Children.Count; childIndex++)
-        {
-            if (content.Children[childIndex] is not { } child) continue;
-            if (child.Tag is not Fan fan) continue;
-            int fanIndex = IndexOfFan(cell, fan);
-            if (fanIndex < 0) continue;
-            Point? top = child.TranslatePoint(new Point(x: 0, y: 0), cellStack);
-            if (top == null) continue;
-            double naturalTop = top.Value.Y - cardRenderOffsetY - RenderTransformOffsetY(child);
-            naturalTop -= ResolvePreviewLayoutOffset(childIndex, previewIndex, previewExtent);
-            snapshot.Add((fan, child, naturalTop, Math.Max(val1: 1, child.Bounds.Height), fanIndex));
-        }
-
-        for (int i = 0; i < snapshot.Count; i++)
-        {
-            _dragFanSlots.Add(new FanDragFanSlot(cell, snapshot[i].Fan, snapshot[i].Visual, snapshot[i].Top,
-                snapshot[i].Height, snapshot[i].FanIndex));
-        }
-    }
-
-    private static double RenderTransformOffsetY(Control control) =>
-        control.RenderTransform is TranslateTransform translate ? translate.Y : 0.0;
-
-    private double ResolveGroupDropPreviewExtent()
-    {
-        if (_groupDropPreview == null) return Math.Max(val1: 1, _dragSourceFanSlotHeight);
-
-        double previewHeight = _groupDropPreview.Bounds.Height;
-        if (previewHeight <= 0 && double.IsFinite(_groupDropPreview.Height))
-            previewHeight = Math.Max(val1: 0, _groupDropPreview.Height);
-        if (previewHeight <= 0)
-            previewHeight = Math.Max(val1: 0, _groupDropPreview.DesiredSize.Height);
-
-        double previewExtent = previewHeight
-                               + Math.Max(val1: 0, _groupDropPreview.Margin.Top)
-                               + Math.Max(val1: 0, _groupDropPreview.Margin.Bottom);
-        return previewExtent > 0 ? previewExtent : Math.Max(val1: 1, _dragSourceFanSlotHeight);
-    }
-
-    private static double ResolvePreviewLayoutOffset(
-        int childIndex,
-        int previewChildIndex,
-        double previewExtent) =>
-        previewChildIndex >= 0 && childIndex > previewChildIndex
-            ? Math.Max(val1: 0, previewExtent)
-            : 0;
-
-    private void ResolveDragSourceLayout(Control source)
-    {
-        _dragSourceCell = _draggedProbeCard != null
-            ? null
-            : _draggedGroupCell ?? (_draggedFan == null ? null : FindCellContainingFan(_draggedFan));
-        _dragSourceTopLevelIndex = -1;
-        _dragSourceTopLevelControl = null;
-
-        if (_draggedProbeCard != null)
-        {
-            _dragSourceTopLevelIndex = IndexOfProbeDragSlot(_draggedProbeCard);
-            if (_dragSourceTopLevelIndex >= 0)
-                _dragSourceTopLevelControl = _dragSlots[_dragSourceTopLevelIndex].Visual;
-        }
-        else if (_dragSourceCell != null)
-        {
-            _dragSourceTopLevelIndex = IndexOfDragSlot(_dragSourceCell);
-            if (_dragSourceTopLevelIndex >= 0)
-            {
-                bool wholeCardDrag = _draggedGroupCell != null
-                                     || (_draggedFan != null && !_dragSourceCell.HasGroupHeader);
-                if (wholeCardDrag)
-                    _dragSourceTopLevelControl = _dragSlots[_dragSourceTopLevelIndex].Visual;
-            }
-        }
-
-        _dragSourceSlotHeight = _dragSourceTopLevelIndex >= 0 && _dragSourceTopLevelControl != null
-            ? _dragSlots[_dragSourceTopLevelIndex].SlotHeight
-            : Math.Max(val1: 1, source.Bounds.Height + Math.Max(val1: 0, source.Margin.Bottom));
-        _dragSourceFanSlotHeight = ResolveGroupedFanPreviewSlotHeight(source);
-    }
-
-    private double ResolveGroupedFanPreviewSlotHeight(Control source)
-    {
-        if (_draggedFan == null)
-            return Math.Max(val1: 1, source.Bounds.Height + Math.Max(val1: 0, source.Margin.Bottom));
-
-        if (_dragSourceCell?.HasGroupHeader == true)
-        {
-            FanDragFanSlot? sourceSlot = null;
-            foreach (FanDragFanSlot slot in _dragFanSlots)
-            {
-                if (!ReferenceEquals(slot.Fan, _draggedFan)) continue;
-                sourceSlot = slot;
-                break;
+                double width = host.Bounds.Width - placeholder.Margin.Left - placeholder.Margin.Right;
+                content.Measure(new Size(width, double.PositiveInfinity));
+                height = content.DesiredSize.Height;
             }
 
-            if (sourceSlot != null)
-                return Math.Max(val1: 1, sourceSlot.Height + Math.Max(val1: 0, sourceSlot.Visual.Margin.Bottom));
+            ghost.Height = placeholder.Height = height;
         }
 
-        Control? preview = _groupDropPreview ?? CreateGroupedFanDropPlaceholder();
-        if (preview == null) return Math.Max(val1: 1, source.Bounds.Height + Math.Max(val1: 0, source.Margin.Bottom));
-
-        preview.Measure(new Size(Math.Max(val1: 1, source.Bounds.Width), double.PositiveInfinity));
-        double previewHeight = double.IsFinite(preview.Height)
-            ? Math.Max(val1: 0, preview.Height)
-            : Math.Max(val1: 0, preview.DesiredSize.Height);
-        return Math.Max(
-            val1: 1,
-            previewHeight + Math.Max(val1: 0, preview.Margin.Top) + Math.Max(val1: 0, preview.Margin.Bottom));
-    }
-
-    private FanFlyoutCell? FindCellContainingFan(Fan fan)
-    {
-        foreach (FanFlyoutCell cell in Cells)
-        {
-            if (FanDragEngine.IndexOfFan(cell, fan) >= 0)
-                return cell;
-        }
-
-        return null;
-    }
-
-    private static int IndexOfFan(FanFlyoutCell cell, Fan fan) => FanDragEngine.IndexOfFan(cell, fan);
-
-    private static bool IsSameGroup(FanFlyoutCell? left, FanFlyoutCell? right)
-        => FanDragEngine.IsSameGroup(left, right);
-
-    private int IndexOfDragSlot(FanFlyoutCell cell) => FanDragEngine.IndexOfDragSlot(CreateDragSnapshot(), cell);
-
-    /// <summary>
-    /// Resolves the top-level drag slot for a probe card.
-    /// </summary>
-    private int IndexOfProbeDragSlot(ProbeCard probeCard)
-    {
-        for (int i = 0; i < _dragSlots.Count; i++)
-        {
-            if (ReferenceEquals(_dragSlots[i].ProbeCard, probeCard))
-                return i;
-        }
-
-        return -1;
-    }
-
-    private void SetDragSourceOpacity(double opacity)
-    {
-        if (_dragSourceTopLevelControl != null) _dragSourceTopLevelControl.Opacity = opacity;
-        else
-            _dragSourceControl?.Opacity = opacity;
-    }
-
-    private void MoveDragGhost(Point current)
-    {
-        StackPanel? cellStack = CellStack;
-        Canvas? dragOverlay = DragOverlay;
-        if (_dragGhost == null || cellStack == null || dragOverlay == null) return;
-        Point overlayPoint = cellStack.TranslatePoint(current, dragOverlay) ?? current;
-        Canvas.SetTop(_dragGhost, overlayPoint.Y - _dragPointerOffsetY);
-    }
-
-    private FanDragBounds StableDragBounds(Point current)
-    {
-        double sourceHeight =
-            _dragPlacementSourceHeight > 0 ? _dragPlacementSourceHeight : Math.Max(val1: 1, _dragGhostHeight);
-        double top = current.Y - _dragPlacementPointerOffsetY;
-        return new FanDragBounds(top, top + sourceHeight, sourceHeight, top + sourceHeight / 2.0,
-            current.Y, _dragMovingDown);
-    }
-
-    private void UpdateDragDirection(Point current)
-    {
-        double delta = current.Y - _lastDragPointerY;
-        if (Math.Abs(delta) >= 0.5)
-            _dragMovingDown = delta > 0;
-        _lastDragPointerY = current.Y;
-    }
-
-    private void UpdateDragPreview(Point current)
-    {
-        StackPanel? cellStack = CellStack;
-        if (_dragGhost == null || cellStack == null) return;
-        MoveDragGhost(current);
-        UpdateDragDirection(current);
-
-        FanDragEvaluation evaluation = EvaluateDrag(current);
-        FanDragPlacement placement = evaluation.Placement;
-        if (!placement.Equals(_dragPlacement))
-        {
-            PixelPoint pointerScreen = cellStack.PointToScreen(current);
-            _dragPlacement = placement;
-            UpdateDragGhostForPlacement(placement, current);
-            bool layoutChanged = ApplyDragPreview(placement);
-            if (layoutChanged)
-                current = RefreshDragGeometryAfterPreview(current, pointerScreen);
-        }
-
-        if (FanDragDebugVisualsEnabled)
-            UpdateDragDebugOverlay(current);
-    }
-
-    private Point RefreshDragGeometryAfterPreview(Point current, PixelPoint pointerScreen)
-    {
-        if (CellStack == null) return current;
-
-        current = RefreshDragPreviewLayout(current, pointerScreen);
-        SnapshotDragSlots();
-        UpdateDragGhostForPlacement(_dragPlacement, current);
-
-        FanDragEvaluation refreshed = EvaluateDrag(current);
-        FanDragPlacement refreshedPlacement = refreshed.Placement;
-        if (refreshedPlacement.Equals(_dragPlacement)) return current;
-
-        _dragPlacement = refreshedPlacement;
-        UpdateDragGhostForPlacement(refreshedPlacement, current);
-        if (ApplyDragPreview(refreshedPlacement))
-        {
-            current = RefreshDragPreviewLayout(current, pointerScreen);
-            SnapshotDragSlots();
-            UpdateDragGhostForPlacement(_dragPlacement, current);
-        }
-
-        if (FanDragDebugVisualsEnabled)
-            UpdateDragDebugOverlay(current);
-        return current;
-    }
-
-    /// <summary>Refreshes measured preview geometry while retaining the physical pointer position.</summary>
-    private Point RefreshDragPreviewLayout(Point fallback, PixelPoint pointerScreen)
-    {
+        _dragPlacement = placement;
+        host.Children.Insert(insertion, placeholder);
+        bool resized = previousHeight != placeholder.Height;
+        if (resized) RestoreAutomaticHeightSizing();
         UpdateLayout();
-        PositionDragPreviewWindow();
-        UpdateLayout();
+        if (resized) PositionDragPreviewWindow();
 
-        StackPanel? cellStack = CellStack;
-        if (cellStack == null) return fallback;
-
-        PixelPoint stackOrigin = cellStack.PointToScreen(new Point(x: 0, y: 0));
-        double scaling = Math.Max(double.Epsilon, RenderScaling);
-        Point current = new(
-            (pointerScreen.X - stackOrigin.X) / scaling,
-            (pointerScreen.Y - stackOrigin.Y) / scaling);
-        _lastDragPointerY = current.Y;
-        return current;
+        ghost.Width = placeholder.Bounds.Width;
+        Canvas.SetLeft(ghost, placeholder.TranslatePoint(default, overlay)!.Value.X);
+        if (FanDragDebugVisualsEnabled) UpdateDragDebugOverlay(engine, overlay, ghost);
     }
 
-    /// <summary>Lets the measured flyout extend upward instead of translating children outside its bounds.</summary>
+    /// <summary>Keep the original anchor rather than resolving a new tray position during capture.</summary>
     private void PositionDragPreviewWindow()
     {
-        if (_dragWindowBasePosition is not { } basePosition) return;
-
-        int top = basePosition.Y;
-        if (_groupDropPreviewExpandsUpward)
+        int top = _dragWindowBasePosition.Y;
+        int height = Placement.CurrentPixelSize().Height;
+        if (height != _dragWindowBaseHeight && (!IsUndocked || _settings.ClampUndockedFlyoutToScreen))
         {
-            int upwardPixels = Math.Max(
-                val1: 0,
-                (int)Math.Ceiling(ResolveGroupDropPreviewExtent() * RenderScaling));
             PixelRect workArea = Placement.ResolveWorkArea();
-            int minimumTop = workArea.Y + Placement.EdgePaddingPixels;
-            top = Math.Max(minimumTop, basePosition.Y - upwardPixels);
+            int bottom = workArea.Bottom - Placement.EdgePaddingPixels;
+            if (!IsUndocked && top + _dragWindowBaseHeight == bottom)
+                top = bottom - height;
+            else if (height > _dragWindowBaseHeight)
+                top = Math.Min(top, bottom - height);
         }
 
-        PixelPoint target = new(basePosition.X, top);
+        PixelPoint target = new(_dragWindowBasePosition.X, top);
         if (Position == target) return;
-
         Position = target;
         PositionFanPropertiesWindows();
     }
 
-    private List<FanDragFanSlot> GroupFanSlots(FanFlyoutCell groupCell, bool excludeDraggedFan)
-        => FanDragEngine.GroupFanSlots(CreateDragSnapshot(), groupCell, excludeDraggedFan);
-
-    private FanDragEvaluation EvaluateDrag(Point current)
+    private void UpdateDragDebugOverlay(FanDragEngine engine, Canvas overlay, Border ghost)
     {
-        FanDragEvaluation evaluation = FanDragEngine.Evaluate(CreateDragSnapshot(), StableDragBounds(current));
-        LastDragEvaluation = evaluation;
-        return evaluation;
-    }
-
-    private FanDragSnapshot CreateDragSnapshot() =>
-        new(
-            CreateEffectiveDragSlots(),
-            CreateEffectiveDragFanSlots(),
-            _draggedFan,
-            _dragSourceCell,
-            _dragSourceTopLevelControl,
-            _dragSourceTopLevelIndex,
-            _dragSourceSlotHeight,
-            _dragSourceFanSlotHeight,
-            _dragPlacementSourceHeight,
-            _dragPointerOffsetRatio)
-        {
-            TopLevelPreviewSlotHeight = _draggedFan != null && _dragGhostStyle == FanDragGhostStyle.TopLevelFan
-                ? Math.Max(val1: 1, _dragGhostHeight)
-                : 0
-        };
-
-    private List<FanDragSlot> CreateEffectiveDragSlots()
-    {
-        List<FanDragSlot> slots = [];
-        foreach (FanDragSlot slot in _dragSlots)
-        {
-            double offset = RenderTransformOffsetY(slot.Visual);
-            slots.Add(offset == 0
-                ? slot
-                : slot with
-                {
-                    Top = slot.Top + offset,
-                    GroupInsertionTop = slot.GroupInsertionTop + offset,
-                    GroupDropBottom = slot.GroupDropBottom + offset
-                });
-        }
-
-        return slots;
-    }
-
-    private List<FanDragFanSlot> CreateEffectiveDragFanSlots()
-    {
-        List<FanDragFanSlot> slots = [];
-        foreach (FanDragFanSlot slot in _dragFanSlots)
-        {
-            double offset = ResolveCellRenderOffset(slot.Cell)
-                            + RenderTransformOffsetY(slot.Visual)
-                            + ResolveGroupDropPreviewOffset(slot.Visual);
-            slots.Add(offset == 0 ? slot : slot with { Top = slot.Top + offset });
-        }
-
-        return slots;
-    }
-
-    private double ResolveCellRenderOffset(FanFlyoutCell cell)
-    {
-        foreach (FanDragSlot slot in _dragSlots)
-        {
-            FanFlyoutCell? slotCell = slot.Cell;
-            if (slotCell == null) continue;
-            if (ReferenceEquals(slotCell, cell)
-                || IsSameGroup(slotCell, cell)
-                || (!slotCell.HasGroupHeader
-                    && !cell.HasGroupHeader
-                    && slotCell.Fans.Count == 1
-                    && cell.Fans.Count == 1
-                    && ReferenceEquals(slotCell.Fans[0], cell.Fans[0])))
-                return RenderTransformOffsetY(slot.Visual);
-        }
-
-        return 0;
-    }
-
-    private double ResolveGroupDropPreviewOffset(Control fanVisual)
-    {
-        StackPanel? previewHost = _groupDropPreviewHost;
-        Control? preview = _groupDropPreview;
-        if (previewHost == null || preview == null) return 0;
-
-        int previewChildIndex = previewHost.Children.IndexOf(preview);
-        int fanChildIndex = previewHost.Children.IndexOf(fanVisual);
-        return ResolvePreviewLayoutOffset(
-            fanChildIndex,
-            previewChildIndex,
-            ResolveGroupDropPreviewExtent());
-    }
-
-    private bool ApplyDragPreview(FanDragPlacement placement)
-    {
-        bool layoutChanged = ResetDragPreviewTransforms();
-        FanDragPreviewPlan preview = FanDragEngine.CalculatePreviewPlan(CreateDragSnapshot(), placement);
-        foreach (FanDragSlotOffset offset in preview.TopLevelOffsets)
-            SetDragSlotOffset(offset.Index, offset.Offset);
-        foreach (FanDragFanSlotOffset offset in preview.GroupFanOffsets)
-            SetDragFanSlotOffset(offset.Fan, offset.Offset);
-
-        layoutChanged |= preview.GroupDropPreviewCell != null
-            ? InsertGroupDropPreview(preview.GroupDropPreviewCell, preview.GroupDropPreviewFanIndex)
-            : RemoveGroupDropPreview();
-
-        _groupDropPreviewExpandsUpward = preview.GroupDropPreviewExpandsUpward
-                                         && _groupDropPreviewHost != null;
-        ApplyDragStackExtentCompensation(
-            _groupDropPreviewHost != null,
-            preview.RetainsTopLevelPreviewSlot);
-
-        return layoutChanged;
-    }
-
-    /// <summary>Removes transformed source space from the stack's measured drag-preview extent.</summary>
-    private void ApplyDragStackExtentCompensation(
-        bool hasGroupDropPreview,
-        bool retainsTopLevelPreviewSlot)
-    {
-        StackPanel? cellStack = CellStack;
-        if (cellStack == null || _dragCellStackBaseMargin is not { } baseMargin) return;
-
-        if (!hasGroupDropPreview || _dragSourceTopLevelControl == null) return;
-
-        double collapsedExtent = retainsTopLevelPreviewSlot
-            ? 0
-            : Math.Max(val1: 0, _dragSourceSlotHeight);
-        if (collapsedExtent <= 0) return;
-
-        cellStack.Margin = new Thickness(
-            baseMargin.Left,
-            baseMargin.Top,
-            baseMargin.Right,
-            baseMargin.Bottom - collapsedExtent);
-    }
-
-    private void SetDragSlotOffset(int index, double offset)
-    {
-        if (index < 0 || index >= _dragSlots.Count) return;
-        _dragSlots[index].Visual.RenderTransform = offset == 0
-            ? null
-            : new TranslateTransform(x: 0, offset);
-    }
-
-    private void SetDragFanSlotOffset(Fan fan, double offset)
-    {
-        foreach (FanDragFanSlot slot in _dragFanSlots)
-        {
-            if (!ReferenceEquals(slot.Fan, fan)) continue;
-
-            slot.Visual.RenderTransform = offset == 0
-                ? null
-                : new TranslateTransform(x: 0, offset);
-            return;
-        }
-    }
-
-    private bool ResetDragPreviewTransforms()
-    {
-        bool layoutChanged = RemoveGroupDropPreview();
-        StackPanel? cellStack = CellStack;
-        if (cellStack != null)
-        {
-            if (_dragCellStackBaseMargin is { } baseMargin)
-                cellStack.Margin = baseMargin;
-            foreach (Control visual in cellStack.Children)
-                visual.RenderTransform = null;
-        }
-
-        foreach (FanDragFanSlot slot in _dragFanSlots)
-            slot.Visual.RenderTransform = null;
-        return layoutChanged;
-    }
-
-    private bool InsertGroupDropPreview(FanFlyoutCell groupCell, int groupFanIndex)
-    {
-        if (_draggedFan == null)
-            return false;
-
-        int groupIndex = IndexOfDragSlot(groupCell);
-        if (groupIndex < 0 || groupIndex >= _dragSlots.Count) return false;
-        if (_dragSlots[groupIndex].Visual is not Border { Child: StackPanel content }) return false;
-
-        if (_groupDropPreview == null)
-        {
-            _groupDropPreview = CreateGroupedFanDropPlaceholder();
-            if (_groupDropPreview == null) return false;
-            _groupDropPreview.Opacity = Layout.FullOpacity;
-            _groupDropPreview.IsHitTestVisible = false;
-        }
-
-        bool layoutChanged = false;
-        if (_groupDropPreviewHost != content)
-            layoutChanged = RemoveGroupDropPreview();
-
-        int insertionIndex = ResolveGroupDropPreviewChildIndex(groupCell, groupFanIndex, content);
-        int currentIndex = content.Children.IndexOf(_groupDropPreview);
-        if (currentIndex == insertionIndex) return layoutChanged;
-        if (currentIndex >= 0)
-        {
-            content.Children.RemoveAt(currentIndex);
-            if (currentIndex < insertionIndex) insertionIndex--;
-        }
-
-        content.Children.Insert(insertionIndex, _groupDropPreview);
-        _groupDropPreviewHost = content;
-        return true;
-    }
-
-    private int ResolveGroupDropPreviewChildIndex(
-        FanFlyoutCell groupCell,
-        int groupFanIndex,
-        StackPanel content)
-        => FanDragEngine.ResolveGroupDropPreviewChildIndex(
-            groupCell,
-            groupFanIndex,
-            _dragSourceCell,
-            _draggedFan,
-            content.Children.Count);
-
-    private bool RemoveGroupDropPreview()
-    {
-        _groupDropPreviewExpandsUpward = false;
-        if (_groupDropPreviewHost != null && _groupDropPreview != null)
-        {
-            _groupDropPreviewHost.Children.Remove(_groupDropPreview);
-            _groupDropPreviewHost = null;
-            return true;
-        }
-
-        _groupDropPreviewHost = null;
-        return false;
-    }
-
-    private void UpdateDragDebugOverlay(Point current)
-    {
-        if (!FanDragDebugVisualsEnabled) return;
         ClearDragDebugOverlay();
-        Canvas? dragOverlay = DragOverlay;
-        StackPanel? cellStack = CellStack;
-        if (dragOverlay == null || cellStack == null || _dragGhost == null) return;
+        double origin = this.TranslatePoint(new Point(0, -DragWindowShiftY), overlay)!.Value.Y;
+        foreach (FanDragBoundary boundary in engine.Boundaries)
+            AddDragDebugLine(0, origin + boundary.Y, overlay.Bounds.Width, Brushes.Red,
+                Layout.DragDebugMarkerHeight, Layout.DragDebugMarkerOpacity);
 
-        FanDragSnapshot snapshot = CreateDragSnapshot();
-        FanDragBounds bounds = StableDragBounds(current);
-        double overlayWidth = Math.Max(val1: 1, dragOverlay.Bounds.Width > 0 ? dragOverlay.Bounds.Width : Bounds.Width);
-        foreach (FanDragDebugMarker marker in FanDragEngine.CalculateDebugMarkers(snapshot, bounds))
-        {
-            Point? top = cellStack.TranslatePoint(new Point(x: 0, marker.Y), dragOverlay);
-            if (top == null) continue;
-            AddDragDebugLine(left: 0, top.Value.Y, overlayWidth, Brushes.Red, Layout.DragDebugMarkerHeight,
-                Layout.DragDebugMarkerOpacity);
-        }
-
-        Point? pointer = cellStack.TranslatePoint(current, dragOverlay);
-        if (pointer == null) return;
-
-        double ghostLeft = Canvas.GetLeft(_dragGhost);
-        if (double.IsNaN(ghostLeft)) ghostLeft = 0;
-        AddDragDebugLine(ghostLeft, pointer.Value.Y, Math.Max(val1: 1, _dragGhost.Width), Brushes.Yellow,
+        _dragDebugPointer = AddDragDebugLine(Canvas.GetLeft(ghost), 0, ghost.Width, Brushes.Yellow,
             Layout.DragDebugPointerHeight, Layout.DragDebugPointerOpacity);
     }
 
-    private void AddDragDebugLine(double left, double top, double width, IBrush brush, double height, double opacity)
+    private Border AddDragDebugLine(double left, double top, double width, IBrush brush, double height, double opacity)
     {
-        Canvas? dragOverlay = DragOverlay;
-        if (dragOverlay == null) return;
         Border line = ControlNames.Assign(
             new Border
             {
@@ -3849,8 +3043,9 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
             parentName: "DragDebugLine");
         Canvas.SetLeft(line, left);
         Canvas.SetTop(line, top - height / 2.0);
-        dragOverlay.Children.Add(line);
+        DragOverlay!.Children.Add(line);
         _dragDebugVisuals.Add(line);
+        return line;
     }
 
     private void ClearDragDebugOverlay()
@@ -3863,106 +3058,77 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
         }
 
         _dragDebugVisuals.Clear();
+        _dragDebugPointer = null;
     }
 
-    private void CompleteDrag(Point current)
+    private void CompleteDrag()
     {
-        if (_dragGhost == null)
+        if (_dragPlacement is not { } placement || placement == _dragEngine!.Source)
         {
             ClearDragState();
+            FlushPendingFanRebuild();
             return;
         }
 
         _isCompletingDrag = true;
         try
         {
-            if (_dragPlacement.Kind == FanDragPlacementKind.None)
-            {
-                UpdateDragDirection(current);
-                _dragPlacement = EvaluateDrag(current).Placement;
-            }
-
-            if (_draggedFan != null) ApplyFanDrop(_draggedFan, _dragPlacement);
-            else if (_draggedGroupCell != null) ApplyGroupDrop(_draggedGroupCell, _dragPlacement.TopLevelIndex);
-            else if (_draggedProbeCard != null) ApplyProbeDrop(_draggedProbeCard, _dragPlacement.TopLevelIndex);
+            if (_draggedFan != null) ApplyFanDrop(_draggedFan, placement);
+            else if (_draggedGroupCell != null) ApplyGroupDrop(_draggedGroupCell, placement.Index);
+            else if (_draggedProbeCard != null) ApplyProbeDrop(_draggedProbeCard, placement.Index);
         }
         finally
         {
-            _isCompletingDrag = false;
             ClearDragState();
+            _isCompletingDrag = false;
         }
 
         RebuildNow();
     }
 
-    private void CancelDrag() => ClearDragState();
-
     private void ClearDragState()
     {
-        bool wasResettingPointerGestures = _isResettingPointerGestures;
         IPointer? capturedPointer = _capturedCardDragPointer;
         _capturedCardDragPointer = null;
-        UIResourceScope? dragGhostResources = _dragGhostResources;
+        UIResourceScope? ghostResources = _dragGhostResources;
         _dragGhostResources = null;
-        _isResettingPointerGestures = true;
         try
         {
-            try
+            if (_dragGhost == null) return;
+
+            ClearDragDebugOverlay();
+            DragOverlay?.Children.Remove(_dragGhost);
+            if (_dragPlaceholder?.Parent is StackPanel host)
+                host.Children.Remove(_dragPlaceholder);
+            _dragSourceControl?.IsVisible = true;
+            if (_dragPlaceholder?.Height != _dragEngine!.SourceHeight)
             {
-                _dragSourceControl?.Opacity = 1;
-                _dragSourceTopLevelControl?.Opacity = 1;
-                ResetDragPreviewTransforms();
-                Canvas? dragOverlay = DragOverlay;
-                if (dragOverlay != null)
+                RestoreAutomaticHeightSizing();
+                // A committed drop rebuilds at the preview size. Only cancellation needs the original frame.
+                if (!_isCompletingDrag)
                 {
-                    ClearDragDebugOverlay();
-                    if (_dragGhost != null) dragOverlay.Children.Remove(_dragGhost);
+                    UpdateLayout();
+                    Position = _dragWindowBasePosition;
+                    PositionFanPropertiesWindows();
                 }
-
-                RemoveGroupDropPreview();
-                UpdateLayout();
-                PositionDragPreviewWindow();
             }
-            catch (Exception exception)
-            {
-                TADNLog.Log($"FanFlyoutWindow drag visual cleanup failed: {exception.Message}");
-            }
-
-            _dragGhost = null;
-            _groupDropPreview = null;
-            _groupDropPreviewHost = null;
-            _dragCellStackBaseMargin = null;
-            _dragWindowBasePosition = null;
-            _groupDropPreviewExpandsUpward = false;
-            _dragDebugVisuals.Clear();
-            _dragSlots.Clear();
-            _dragFanSlots.Clear();
-            _dragSourceControl = null;
-            _dragSourceTopLevelControl = null;
-            _draggedFan = null;
-            _draggedGroupCell = null;
-            _draggedProbeCard = null;
-            _dragSourceCell = null;
-            _dragPlacement = FanDragPlacement.None;
-            LastDragEvaluation = null;
-            _dragGhostStyle = FanDragGhostStyle.None;
-            _dragSourceTopLevelIndex = -1;
-            _dragStart = default;
-            _dragPointerOffsetY = 0;
-            _dragPointerOffsetRatio = 0;
-            _dragPlacementPointerOffsetY = 0;
-            _dragPlacementSourceHeight = 0;
-            _dragSourceSlotHeight = 0;
-            _dragSourceFanSlotHeight = 0;
-            _dragGhostHeight = 0;
-            _lastDragPointerY = 0;
-            _dragMovingDown = true;
+        }
+        catch (Exception exception)
+        {
+            TADNLog.Log($"FanFlyoutWindow drag visual cleanup failed: {exception.Message}");
         }
         finally
         {
-            dragGhostResources?.Dispose();
+            _dragGhost = null;
+            _dragPlaceholder = null;
+            _dragEngine = null;
+            _dragPlacement = null;
+            _dragSourceControl = null;
+            _draggedFan = null;
+            _draggedGroupCell = null;
+            _draggedProbeCard = null;
             ReleasePointerCapture(capturedPointer, gestureName: "card drag");
-            _isResettingPointerGestures = wasResettingPointerGestures;
+            ghostResources?.Dispose();
         }
     }
 
@@ -3980,61 +3146,17 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
         try
         {
             UndockButtonController?.CancelInteraction();
-            CancelDrag();
         }
         catch (Exception exception)
         {
             TADNLog.Log($"FanFlyoutWindow pointer gesture reset failed: {exception.Message}");
-            ForceClearDragReferences();
         }
         finally
         {
+            ClearDragState();
             ReleasePointerCapture(sliderPointer, gestureName: "slider drag");
             _isResettingPointerGestures = false;
         }
-    }
-
-    private void ForceClearDragReferences()
-    {
-        IPointer? cardPointer = _capturedCardDragPointer;
-        _capturedCardDragPointer = null;
-        StackPanel? cellStack = CellStack;
-        if (cellStack != null && _dragCellStackBaseMargin is { } baseMargin)
-            cellStack.Margin = baseMargin;
-        _groupDropPreviewExpandsUpward = false;
-        PositionDragPreviewWindow();
-        UIResourceScope? dragGhostResources = _dragGhostResources;
-        _dragGhostResources = null;
-        _dragGhost = null;
-        _groupDropPreview = null;
-        _groupDropPreviewHost = null;
-        _dragCellStackBaseMargin = null;
-        _dragWindowBasePosition = null;
-        _dragDebugVisuals.Clear();
-        _dragSlots.Clear();
-        _dragFanSlots.Clear();
-        _dragSourceControl = null;
-        _dragSourceTopLevelControl = null;
-        _draggedFan = null;
-        _draggedGroupCell = null;
-        _draggedProbeCard = null;
-        _dragSourceCell = null;
-        _dragPlacement = FanDragPlacement.None;
-        LastDragEvaluation = null;
-        _dragGhostStyle = FanDragGhostStyle.None;
-        _dragSourceTopLevelIndex = -1;
-        _dragStart = default;
-        _dragPointerOffsetY = 0;
-        _dragPointerOffsetRatio = 0;
-        _dragPlacementPointerOffsetY = 0;
-        _dragPlacementSourceHeight = 0;
-        _dragSourceSlotHeight = 0;
-        _dragSourceFanSlotHeight = 0;
-        _dragGhostHeight = 0;
-        _lastDragPointerY = 0;
-        _dragMovingDown = true;
-        dragGhostResources?.Dispose();
-        ReleasePointerCapture(cardPointer, gestureName: "card drag failure fallback");
     }
 
     private void CapturePointerOrRollback(
@@ -4098,18 +3220,17 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
 
     private void ApplyFanDrop(Fan fan, FanDragPlacement placement)
     {
-        FanFlyoutCell? groupCell = placement.Kind == FanDragPlacementKind.IntoGroup ? placement.GroupCell : null;
-        if (groupCell?.GroupName != null)
-            ApplyFanDropIntoGroup(fan, groupCell, placement.GroupFanIndex);
+        if (placement.Group is { } groupCell)
+            ApplyFanDropIntoGroup(fan, groupCell, placement.Index);
         else
-            ApplyFanDropTopLevel(fan, placement.TopLevelIndex);
+            ApplyFanDropTopLevel(fan, placement.Index);
     }
 
     private void ApplyFanDropIntoGroup(Fan fan, FanFlyoutCell groupCell, int groupFanIndex)
     {
         if (groupCell.GroupName == null) return;
 
-        bool sameGroup = IsSameGroup(_dragSourceCell, groupCell);
+        bool sameGroup = ReferenceEquals(_dragEngine!.Source.Group, groupCell);
         fan.Group = groupCell.GroupName;
         if (!sameGroup && groupCell.GroupSettings != null)
         {
