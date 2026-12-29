@@ -1053,23 +1053,19 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
                 Margin = Layout.ProbeRowMargin,
                 ColumnDefinitions =
                 {
+                    new ColumnDefinition(GridLength.Auto),
                     new ColumnDefinition(GridLength.Star),
-                    new ColumnDefinition(new GridLength(Layout.ProbeRowValueMinWidth))
+                    new ColumnDefinition(GridLength.Auto) { MinWidth = Layout.ProbeRowValueMinWidth }
                 }
             },
             parentName: "ProbeRow");
 
-        StackPanel labelRow = new()
-        {
-            Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center
-        };
         TextBlock glyph = IconText(
             ProbeValueFormatter.GlyphFor(source?.DataSourceType ?? DataSourceTypeEnum.Unknown),
             p,
             Layout.ProbeRowGlyphFontSize);
         glyph.Width = Layout.ProbeRowGlyphWidth;
-        glyph.VerticalAlignment = VerticalAlignment.Center;
-        labelRow.Children.Add(glyph);
+        row.Children.Add(glyph);
 
         TextBlock label = TrayAppDotNETFlyoutUI.Text(
             $"{ProbeLabel(source, probe, nicknameResolver, probeNicknameResolver)}: ",
@@ -1077,8 +1073,8 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
             Layout.ProbeRowTextFontSize);
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         label.VerticalAlignment = VerticalAlignment.Center;
-        labelRow.Children.Add(label);
-        row.Children.Add(labelRow);
+        Grid.SetColumn(label, value: 1);
+        row.Children.Add(label);
 
         TextBlock value = TrayAppDotNETFlyoutUI.Text(
             ProbeValue(source, probe),
@@ -1086,7 +1082,7 @@ public sealed partial class FanFlyoutWindow : FlyoutWindowCommon, INotifyPropert
             Layout.ProbeRowTextFontSize);
         value.HorizontalAlignment = HorizontalAlignment.Right;
         value.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(value, value: 1);
+        Grid.SetColumn(value, value: 2);
         row.Children.Add(value);
         if (generation != null && registerVisual)
             RegisterProbeRowRef(generation, probeCard, new ProbeCardRowVisualRefs(probe, value));

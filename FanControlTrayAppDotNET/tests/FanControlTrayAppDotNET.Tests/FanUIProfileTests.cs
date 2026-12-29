@@ -369,6 +369,36 @@ public sealed class FanUIProfileTests
     });
 
     [Fact]
+    public void FlyoutFitsMegahertzValuesBesideLongProbeNames() => RunUI(() =>
+    {
+        const string clockKey = "Test_CPU.Clocks.Cores";
+        string name = new('W', 100);
+        ProbeCard card = new() { DisplayProfileMask = 1, Probes = [new ProbeCardProbe { DataSourceKey = clockKey }] };
+        AppSettings settings = new() { ProbeCards = [card] };
+        FanFlyoutWindow? window = null;
+        DataSource.Register(new DataSource
+        {
+            DataSourceKey = clockKey, DataSourceType = DataSourceTypeEnum.Clock, UserDefinedName = name, Value = 5_443_000
+        });
+        try
+        {
+            window = new FanFlyoutWindow(null, settings, static _ => { });
+            window.Show();
+            window.UpdateLayout();
+            IEnumerable<TextBlock> texts = window.GetVisualDescendants().OfType<TextBlock>();
+            TextBlock value = texts.Single(text => text.Text == "5443.00 MHz");
+            TextBlock label = texts.Single(text => text.Text?.Contains(name, StringComparison.Ordinal) == true);
+            Assert.True(value.TextLayout.Width <= value.Bounds.Width);
+            Assert.True(label.TranslatePoint(new Point(label.Bounds.Width, 0), value)!.Value.X <= 0);
+        }
+        finally
+        {
+            DataSource.Unregister(clockKey);
+            window?.Close();
+        }
+    });
+
+    [Fact]
     public void FlyoutFiltersProbeCardsButReorderingDoesNotDeleteHiddenCards() => RunUI(() =>
     {
         ProbeCard visible = new() { Name = "Visible card", DisplayProfileMask = 1 };
