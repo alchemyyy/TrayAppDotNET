@@ -159,8 +159,8 @@ function Get-MonitoredTrayProcesses {
         }
 
         [string]$escapedExecutableName = $normalizedExecutableName.Replace("'", "''")
-        [string]$wmiFilter = "Name = '$escapedExecutableName'"
-        [Microsoft.Management.Infrastructure.CimInstance[]]$candidateProcesses = @(Get-CimInstance -ClassName Win32_Process -Filter $wmiFilter)
+        [string]$WMIFilter = "Name = '$escapedExecutableName'"
+        [Microsoft.Management.Infrastructure.CimInstance[]]$candidateProcesses = @(Get-CimInstance -ClassName Win32_Process -Filter $WMIFilter)
 
         foreach ($candidateProcess in $candidateProcesses) {
             [string]$candidateCommandLine = [string]$candidateProcess.CommandLine

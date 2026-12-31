@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
-using TrayAppDotNETCommon.Interop.Wmi;
+using TrayAppDotNETCommon.Interop.WMI;
 using TrayAppDotNETCommon.Utils;
 
 namespace BrightnessTrayAppDotNET.Interop.WindowsBrightness;
@@ -13,12 +13,12 @@ internal sealed record WindowsBrightnessTarget(
 
 /// <summary>
 /// Client for Windows' built-in display brightness provider (<c>ROOT\WMI</c>), built on the Common Native AOT
-/// friendly <see cref="WmiConnection"/> (no System.Management). Every WMI wait is bounded by
-/// <see cref="WmiConnection.DefaultQueryTimeout"/>, so a stalled WMI service fails the call instead of hanging it.
+/// friendly <see cref="WMIConnection"/> (no System.Management). Every WMI wait is bounded by
+/// <see cref="WMIConnection.DefaultQueryTimeout"/>, so a stalled WMI service fails the call instead of hanging it.
 /// </summary>
-internal static class WindowsBrightnessWmi
+internal static class WindowsBrightnessWMI
 {
-    private const string WmiNamespace = @"ROOT\WMI";
+    private const string WMINamespace = @"ROOT\WMI";
 
     public static bool TryGetActiveTargets(out IReadOnlyList<WindowsBrightnessTarget> targets, out string? error)
     {
@@ -29,7 +29,7 @@ internal static class WindowsBrightnessWmi
         {
             using ComApartmentScope apartment = ComApartmentScope.Enter(Ole32.COINIT_MULTITHREADED);
             if (!TryRequireApartment(apartment.HResult, apartment.IsUsable, out error)) return false;
-            if (!WmiConnection.TryConnect(WmiNamespace, out WmiConnection? connection, out error)) return false;
+            if (!WMIConnection.TryConnect(WMINamespace, out WMIConnection? connection, out error)) return false;
             using (connection)
             {
                 Dictionary<string, string> methodPathByInstance = QueryBrightnessMethodPaths(connection);
@@ -39,11 +39,11 @@ internal static class WindowsBrightnessWmi
                     wql: "SELECT * FROM WmiMonitorBrightness WHERE Active = TRUE",
                     obj =>
                     {
-                        if (!WmiConnection.TryGetString(obj, name: "InstanceName", out string instanceName)
+                        if (!WMIConnection.TryGetString(obj, name: "InstanceName", out string instanceName)
                             || string.IsNullOrWhiteSpace(instanceName))
                             return;
 
-                        if (!WmiConnection.TryGetUInt32(obj, name: "CurrentBrightness", out uint currentRaw))
+                        if (!WMIConnection.TryGetUInt32(obj, name: "CurrentBrightness", out uint currentRaw))
                             return;
 
                         if (!methodPathByInstance.TryGetValue(instanceName, out string? methodPath)
@@ -70,7 +70,7 @@ internal static class WindowsBrightnessWmi
 
     private static bool TryRequireApartment(int hResult, bool isUsable, out string? error)
     {
-        error = isUsable ? null : $"CoInitializeEx(MTA) failed ({WmiNative.FormatHResult(hResult)}).";
+        error = isUsable ? null : $"CoInitializeEx(MTA) failed ({WMINative.FormatHResult(hResult)}).";
         return isUsable;
     }
 
@@ -116,7 +116,7 @@ internal static class WindowsBrightnessWmi
         {
             using ComApartmentScope apartment = ComApartmentScope.Enter(Ole32.COINIT_MULTITHREADED);
             if (!TryRequireApartment(apartment.HResult, apartment.IsUsable, out error)) return false;
-            if (!WmiConnection.TryConnect(WmiNamespace, out WmiConnection? connection, out error)) return false;
+            if (!WMIConnection.TryConnect(WMINamespace, out WMIConnection? connection, out error)) return false;
             using (connection)
             {
                 IWbemClassObject? inParams = null;
@@ -136,7 +136,7 @@ internal static class WindowsBrightnessWmi
                         IntPtr.Zero);
                     if (hr < 0)
                     {
-                        error = $"IWbemServices.ExecMethod(WmiSetBrightness) failed ({WmiNative.FormatHResult(hr)}).";
+                        error = $"IWbemServices.ExecMethod(WmiSetBrightness) failed ({WMINative.FormatHResult(hr)}).";
                         return false;
                     }
 
@@ -145,7 +145,7 @@ internal static class WindowsBrightnessWmi
                     outParams = COMActivation.GetObjectForComInstance<IWbemClassObject>(
                         outParamsPtr,
                         releaseInputReference: true);
-                    if (!WmiConnection.TryGetUInt32(outParams, name: "ReturnValue", out uint returnValue))
+                    if (!WMIConnection.TryGetUInt32(outParams, name: "ReturnValue", out uint returnValue))
                         return true;
 
                     if (returnValue == 0) return true;
@@ -197,18 +197,18 @@ internal static class WindowsBrightnessWmi
         return (prefix + last).ToUpperInvariant();
     }
 
-    private static Dictionary<string, string> QueryBrightnessMethodPaths(WmiConnection connection)
+    private static Dictionary<string, string> QueryBrightnessMethodPaths(WMIConnection connection)
     {
         Dictionary<string, string> result = new(StringComparer.Ordinal);
         connection.Query(
             wql: "SELECT * FROM WmiMonitorBrightnessMethods WHERE Active = TRUE",
             obj =>
             {
-                if (!WmiConnection.TryGetString(obj, name: "InstanceName", out string instanceName)
+                if (!WMIConnection.TryGetString(obj, name: "InstanceName", out string instanceName)
                     || string.IsNullOrWhiteSpace(instanceName))
                     return;
 
-                if (!WmiConnection.TryGetString(obj, name: "__PATH", out string path)
+                if (!WMIConnection.TryGetString(obj, name: "__PATH", out string path)
                     || string.IsNullOrWhiteSpace(path))
                     return;
 
@@ -235,7 +235,7 @@ internal static class WindowsBrightnessWmi
             IntPtr.Zero);
         if (hr < 0 || classObjectPtr == IntPtr.Zero)
         {
-            error = $"IWbemServices.GetObject(WmiMonitorBrightnessMethods) failed ({WmiNative.FormatHResult(hr)}).";
+            error = $"IWbemServices.GetObject(WmiMonitorBrightnessMethods) failed ({WMINative.FormatHResult(hr)}).";
             return false;
         }
 
@@ -254,7 +254,7 @@ internal static class WindowsBrightnessWmi
             if (hr < 0 || inSignaturePtr == IntPtr.Zero)
             {
                 if (inSignaturePtr != IntPtr.Zero) Marshal.Release(inSignaturePtr);
-                error = $"IWbemClassObject.GetMethod(WmiSetBrightness) failed ({WmiNative.FormatHResult(hr)}).";
+                error = $"IWbemClassObject.GetMethod(WmiSetBrightness) failed ({WMINative.FormatHResult(hr)}).";
                 return false;
             }
 
@@ -265,7 +265,7 @@ internal static class WindowsBrightnessWmi
             hr = inSignature.SpawnInstance(lFlags: 0, out IntPtr inParamsPtr);
             if (hr < 0 || inParamsPtr == IntPtr.Zero)
             {
-                error = $"IWbemClassObject.SpawnInstance(WmiSetBrightness input) failed ({WmiNative.FormatHResult(hr)}).";
+                error = $"IWbemClassObject.SpawnInstance(WmiSetBrightness input) failed ({WMINative.FormatHResult(hr)}).";
                 return false;
             }
 
@@ -273,8 +273,8 @@ internal static class WindowsBrightnessWmi
                 inParamsPtr,
                 releaseInputReference: true);
 
-            if (!WmiConnection.TryPutInt32(parameters, name: "Timeout", value: 0, out error)) return false;
-            if (!WmiConnection.TryPutUInt8(parameters, name: "Brightness", (byte)brightness, out error)) return false;
+            if (!WMIConnection.TryPutInt32(parameters, name: "Timeout", value: 0, out error)) return false;
+            if (!WMIConnection.TryPutUInt8(parameters, name: "Brightness", (byte)brightness, out error)) return false;
 
             inParams = parameters;
             parameters = null;

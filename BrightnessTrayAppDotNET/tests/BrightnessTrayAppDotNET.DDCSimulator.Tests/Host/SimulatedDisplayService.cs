@@ -17,8 +17,8 @@ internal sealed class DisplayServiceTiming
     public int EnumerationPerMonitorMicroseconds = 900;
     public int CCDQueryMicroseconds = 600;
 
-    // DisplayService.AttachWindowsBrightnessTargets queries root\wmi on every full enumeration; on a desktop it fails
-    // with 0x8004100C after a WMI round trip
+    // DisplayService.AttachWindowsBrightnessTargets queries ROOT\WMI on every full enumeration.
+    // On a desktop it fails with 0x8004100C after a WMI round trip
     public int WindowsBrightnessQueryMinimumMs = 15;
     public int WindowsBrightnessQueryMaximumMs = 45;
 
@@ -373,9 +373,9 @@ internal sealed class SimulatedDisplayService(
 
         if (purpose == EnumerationPurpose.Full)
         {
-            int wmiMs;
-            lock (_gate) wmiMs = _random.Next(timing.WindowsBrightnessQueryMinimumMs, timing.WindowsBrightnessQueryMaximumMs + 1);
-            clock.Sleep(TimeSpan.FromMilliseconds(wmiMs));
+            int queryMilliseconds;
+            lock (_gate) queryMilliseconds = _random.Next(timing.WindowsBrightnessQueryMinimumMs, timing.WindowsBrightnessQueryMaximumMs + 1);
+            clock.Sleep(TimeSpan.FromMilliseconds(queryMilliseconds));
         }
 
         monitors = list;

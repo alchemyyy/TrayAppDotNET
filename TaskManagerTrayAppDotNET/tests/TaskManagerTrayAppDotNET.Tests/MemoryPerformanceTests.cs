@@ -43,7 +43,7 @@ public sealed class MemoryPerformanceTests
     }
 
     [Fact]
-    public void PhysicalMemoryWmiReaderOmitsSerialNumbersInDefaultMode()
+    public void PhysicalMemoryWMIReaderOmitsSerialNumbersInDefaultMode()
     {
         PhysicalMemoryMetadataReader reader = new();
 

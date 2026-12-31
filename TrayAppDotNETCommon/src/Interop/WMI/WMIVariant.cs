@@ -1,15 +1,14 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 
-namespace TrayAppDotNETCommon.Interop.Wmi;
+namespace TrayAppDotNETCommon.Interop.WMI;
 
 /// <summary>
-/// A VARIANT with the native x64 size (24 bytes). WMI's IWbemClassObject.Get fills one; release it with
-/// <see cref="WmiNative.VariantClear"/>. The decoders never sign-extend a negative signed value into an unsigned
-/// result and reject arrays.
+/// A native x64 VARIANT (24 bytes). WMI's IWbemClassObject.Get fills it; release it with <see cref="OleAut32.VariantClear"/>.
+/// The decoders reject arrays and never sign-extend negative values into unsigned results.
 /// </summary>
 [StructLayout(LayoutKind.Explicit, Size = 24)]
-public struct WmiVariant
+public struct WMIVariant
 {
     public const ushort VtTypeMask = 0x0FFF;
     public const ushort VtArray = 0x2000;

@@ -1,7 +1,7 @@
-namespace TrayAppDotNETCommon.Interop.Wmi;
+namespace TrayAppDotNETCommon.Interop.WMI;
 
-/// <summary>WMI constants used by <see cref="WmiConnection"/>; the COM natives live in <see cref="Ole32"/>.</summary>
-public static class WmiNative
+/// <summary>WMI constants used by <see cref="WMIConnection"/>; the COM natives live in <see cref="Ole32"/>.</summary>
+public static class WMINative
 {
     public static readonly Guid ClsidWbemLocator = new("4590f811-1d3a-11d0-891f-00aa004b2e24");
 
@@ -22,7 +22,7 @@ public static class WmiNative
     public const uint EoacNone = 0;
 
     /// <summary>Applies the call-level, impersonating blanket WMI needs to one proxy.</summary>
-    public static int SetWmiProxyBlanket(IntPtr proxy) =>
+    public static int SetWMIProxyBlanket(IntPtr proxy) =>
         Ole32.CoSetProxyBlanket(
             proxy,
             RpcCAuthnWinNT,

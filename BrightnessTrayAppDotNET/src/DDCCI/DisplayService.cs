@@ -321,7 +321,7 @@ public class DisplayService : IDisplayService, IDisposable
 
     private static void AttachWindowsBrightnessTargets(List<DDCMonitor> monitors)
     {
-        if (!WindowsBrightnessWmi.TryGetActiveTargets(
+        if (!WindowsBrightnessWMI.TryGetActiveTargets(
                 out IReadOnlyList<WindowsBrightnessTarget> targets,
                 out string? error))
         {
@@ -496,7 +496,7 @@ public class DisplayService : IDisplayService, IDisposable
             return false;
         }
 
-        if (!WindowsBrightnessWmi.TryGetBrightness(
+        if (!WindowsBrightnessWMI.TryGetBrightness(
                 monitor.WindowsBrightnessInstanceName,
                 out int brightness,
                 out error))
@@ -521,7 +521,7 @@ public class DisplayService : IDisplayService, IDisposable
         }
 
         int percent = (int)Math.Clamp(value, min: 0, max: 100);
-        return WindowsBrightnessWmi.TrySetBrightness(monitor.WindowsBrightnessMethodPath, percent, out error);
+        return WindowsBrightnessWMI.TrySetBrightness(monitor.WindowsBrightnessMethodPath, percent, out error);
     }
 
     public bool RefreshHandle(DDCMonitor monitor)
@@ -617,7 +617,7 @@ public class DisplayService : IDisplayService, IDisposable
 
         static WindowsBrightnessTarget? FindWindowsBrightnessTarget(string displayInstancePath)
         {
-            if (!WindowsBrightnessWmi.TryGetActiveTargets(
+            if (!WindowsBrightnessWMI.TryGetActiveTargets(
                     out IReadOnlyList<WindowsBrightnessTarget> targets,
                     out _))
                 return null;

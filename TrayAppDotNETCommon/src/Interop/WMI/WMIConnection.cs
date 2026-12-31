@@ -3,10 +3,10 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using TrayAppDotNETCommon.Utils;
 
-namespace TrayAppDotNETCommon.Interop.Wmi;
+namespace TrayAppDotNETCommon.Interop.WMI;
 
 /// <summary>What one IEnumWbemClassObject.Next call produced.</summary>
-public enum WmiEnumerationStep
+public enum WMIEnumerationStep
 {
     Object,
     End,
@@ -25,7 +25,7 @@ public enum WmiEnumerationStep
 /// The caller owns the COM apartment: hold a <see cref="ComApartmentScope"/> (multithreaded) for the connection's
 /// lifetime.
 /// </remarks>
-public sealed class WmiConnection : IDisposable
+public sealed class WMIConnection : IDisposable
 {
     /// <summary>The longest single IEnumWbemClassObject.Next wait.</summary>
     public const int DefaultNextTimeoutMilliseconds = 1_000;
@@ -35,14 +35,14 @@ public sealed class WmiConnection : IDisposable
 
     private IWbemServices? _services;
 
-    private WmiConnection(IWbemServices services) => _services = services;
+    private WMIConnection(IWbemServices services) => _services = services;
 
-    public IWbemServices Services => _services ?? throw new ObjectDisposedException(nameof(WmiConnection));
+    public IWbemServices Services => _services ?? throw new ObjectDisposedException(nameof(WMIConnection));
 
     /// <summary>Connects to a local namespace such as <c>ROOT\CIMV2</c>.</summary>
     public static bool TryConnect(
-        string wmiNamespace,
-        [NotNullWhen(true)] out WmiConnection? connection,
+        string namespacePath,
+        [NotNullWhen(true)] out WMIConnection? connection,
         out string? error)
     {
         connection = null;
@@ -51,32 +51,32 @@ public sealed class WmiConnection : IDisposable
         try
         {
             locator = COMActivation.CreateInstance<IWbemLocator>(
-                WmiNative.ClsidWbemLocator,
+                WMINative.ClsidWbemLocator,
                 typeof(IWbemLocator).GUID);
             int hr = locator.ConnectServer(
-                wmiNamespace,
+                namespacePath,
                 strUser: null,
                 strPassword: null,
                 strLocale: null,
-                lSecurityFlags: WmiNative.WbemFlagConnectUseMaxWait,
+                lSecurityFlags: WMINative.WbemFlagConnectUseMaxWait,
                 strAuthority: null,
                 IntPtr.Zero,
                 out IntPtr servicesPointer);
             if (hr < 0 || servicesPointer == IntPtr.Zero)
             {
-                error = $"IWbemLocator.ConnectServer('{wmiNamespace}') failed ({WmiNative.FormatHResult(hr)}).";
+                error = $"IWbemLocator.ConnectServer('{namespacePath}') failed ({WMINative.FormatHResult(hr)}).";
                 return false;
             }
 
-            hr = WmiNative.SetWmiProxyBlanket(servicesPointer);
+            hr = WMINative.SetWMIProxyBlanket(servicesPointer);
             if (hr < 0)
             {
                 _ = Marshal.Release(servicesPointer);
-                error = $"CoSetProxyBlanket(IWbemServices) failed ({WmiNative.FormatHResult(hr)}).";
+                error = $"CoSetProxyBlanket(IWbemServices) failed ({WMINative.FormatHResult(hr)}).";
                 return false;
             }
 
-            connection = new WmiConnection(COMActivation.GetObjectForComInstance<IWbemServices>(
+            connection = new WMIConnection(COMActivation.GetObjectForComInstance<IWbemServices>(
                 servicesPointer,
                 releaseInputReference: true));
             return true;
@@ -107,18 +107,18 @@ public sealed class WmiConnection : IDisposable
         int hr = Services.ExecQuery(
             strQueryLanguage: "WQL",
             wql,
-            WmiNative.WbemQueryFlags,
+            WMINative.WbemQueryFlags,
             IntPtr.Zero,
             out IntPtr enumeratorPointer);
         if (hr < 0 || enumeratorPointer == IntPtr.Zero)
-            throw new InvalidOperationException($"IWbemServices.ExecQuery failed ({WmiNative.FormatHResult(hr)}): {wql}");
+            throw new InvalidOperationException($"IWbemServices.ExecQuery failed ({WMINative.FormatHResult(hr)}): {wql}");
 
         // The enumerator is a separate proxy and does not inherit the services blanket
-        hr = WmiNative.SetWmiProxyBlanket(enumeratorPointer);
+        hr = WMINative.SetWMIProxyBlanket(enumeratorPointer);
         if (hr < 0)
         {
             _ = Marshal.Release(enumeratorPointer);
-            throw new InvalidOperationException($"CoSetProxyBlanket(IEnumWbemClassObject) failed ({WmiNative.FormatHResult(hr)}).");
+            throw new InvalidOperationException($"CoSetProxyBlanket(IEnumWbemClassObject) failed ({WMINative.FormatHResult(hr)}).");
         }
 
         IEnumWbemClassObject? enumerator = null;
@@ -134,11 +134,11 @@ public sealed class WmiConnection : IDisposable
                 hr = enumerator.Next(nextTimeoutMilliseconds, uCount: 1, out IntPtr objectPointer, out uint returned);
                 switch (ClassifyNext(hr, returned, objectPointer))
                 {
-                    case WmiEnumerationStep.End:
+                    case WMIEnumerationStep.End:
                         return;
-                    case WmiEnumerationStep.Failed:
-                        throw new InvalidOperationException($"IEnumWbemClassObject.Next failed ({WmiNative.FormatHResult(hr)}).");
-                    case WmiEnumerationStep.TimedOut:
+                    case WMIEnumerationStep.Failed:
+                        throw new InvalidOperationException($"IEnumWbemClassObject.Next failed ({WMINative.FormatHResult(hr)}).");
+                    case WMIEnumerationStep.TimedOut:
                         if (Stopwatch.GetTimestamp() >= deadline)
                             throw new TimeoutException($"The WMI query did not complete in time: {wql}");
                         continue;
@@ -168,11 +168,11 @@ public sealed class WmiConnection : IDisposable
     }
 
     /// <summary>Classifies one IEnumWbemClassObject.Next result.</summary>
-    public static WmiEnumerationStep ClassifyNext(int hr, uint returned, IntPtr objectPointer)
+    public static WMIEnumerationStep ClassifyNext(int hr, uint returned, IntPtr objectPointer)
     {
-        if (hr < 0) return WmiEnumerationStep.Failed;
-        if (returned > 0 && objectPointer != IntPtr.Zero) return WmiEnumerationStep.Object;
-        return hr == WmiNative.WbemSTimedOut ? WmiEnumerationStep.TimedOut : WmiEnumerationStep.End;
+        if (hr < 0) return WMIEnumerationStep.Failed;
+        if (returned > 0 && objectPointer != IntPtr.Zero) return WMIEnumerationStep.Object;
+        return hr == WMINative.WbemSTimedOut ? WMIEnumerationStep.TimedOut : WMIEnumerationStep.End;
     }
 
     /// <summary>Reads a non-array string property.</summary>
@@ -180,7 +180,7 @@ public sealed class WmiConnection : IDisposable
     {
         // Explicit parameter types keep T non-nullable; without them value = text raises CS8601
         // ReSharper disable once RedundantLambdaParameterType
-        if (TryGet(item, name, static (in WmiVariant v, out string s) => v.TryGetString(out s), out string? text))
+        if (TryGet(item, name, static (in WMIVariant v, out string s) => v.TryGetString(out s), out string? text))
         {
             value = text;
             return true;
@@ -201,22 +201,22 @@ public sealed class WmiConnection : IDisposable
     /// <summary>Writes a VT_I4 property (WMI's wire type for CIM uint32 parameters).</summary>
     public static unsafe bool TryPutInt32(IWbemClassObject item, string name, int value, out string? error)
     {
-        WmiVariant variant = default;
-        variant.Vt = WmiVariant.VtI4;
+        WMIVariant variant = default;
+        variant.Vt = WMIVariant.VtI4;
         variant.LVal = value;
         int hr = item.Put(name, lFlags: 0, (IntPtr)(&variant), type: 0);
-        error = hr >= 0 ? null : $"IWbemClassObject.Put('{name}') failed ({WmiNative.FormatHResult(hr)}).";
+        error = hr >= 0 ? null : $"IWbemClassObject.Put('{name}') failed ({WMINative.FormatHResult(hr)}).";
         return hr >= 0;
     }
 
     /// <summary>Writes a VT_UI1 property.</summary>
     public static unsafe bool TryPutUInt8(IWbemClassObject item, string name, byte value, out string? error)
     {
-        WmiVariant variant = default;
-        variant.Vt = WmiVariant.VtUi1;
+        WMIVariant variant = default;
+        variant.Vt = WMIVariant.VtUi1;
         variant.BVal = value;
         int hr = item.Put(name, lFlags: 0, (IntPtr)(&variant), type: 0);
-        error = hr >= 0 ? null : $"IWbemClassObject.Put('{name}') failed ({WmiNative.FormatHResult(hr)}).";
+        error = hr >= 0 ? null : $"IWbemClassObject.Put('{name}') failed ({WMINative.FormatHResult(hr)}).";
         return hr >= 0;
     }
 
@@ -227,7 +227,7 @@ public sealed class WmiConnection : IDisposable
         Safe.Release(services);
     }
 
-    private delegate bool VariantReader<T>(in WmiVariant variant, out T value);
+    private delegate bool VariantReader<T>(in WMIVariant variant, out T value);
 
     private static unsafe bool TryGet<T>(
         IWbemClassObject item,
@@ -235,7 +235,7 @@ public sealed class WmiConnection : IDisposable
         VariantReader<T> read,
         [MaybeNullWhen(false)] out T value)
     {
-        WmiVariant variant = default;
+        WMIVariant variant = default;
         int hr = item.Get(name, lFlags: 0, (IntPtr)(&variant), IntPtr.Zero, IntPtr.Zero);
         try
         {

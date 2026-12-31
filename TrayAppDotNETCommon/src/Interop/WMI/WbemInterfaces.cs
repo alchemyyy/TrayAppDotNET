@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 
-namespace TrayAppDotNETCommon.Interop.Wmi;
+namespace TrayAppDotNETCommon.Interop.WMI;
 
 // Native AOT friendly WMI interfaces (no System.Management, which pulls a reflection-heavy assembly graph). Only the
 // members the apps call are typed; the rest are vtable padding in declaration order.

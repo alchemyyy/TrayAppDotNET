@@ -2,7 +2,7 @@ namespace BrightnessTrayAppDotNET.DDCCI;
 
 /// <summary>
 /// Brightness backend attached to a monitor row.
-/// DDC/CI uses MCCS VCP traffic through dxva2; Windows uses the OS backlight provider exposed through root\wmi.
+/// DDC/CI uses MCCS VCP traffic through dxva2; Windows uses the OS backlight provider exposed through ROOT\WMI.
 /// </summary>
 public enum MonitorBrightnessControlKind
 {

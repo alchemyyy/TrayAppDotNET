@@ -167,7 +167,7 @@
   - `TrayAppDotNETCommon/src/Services/Ipc`: `TrayAppDotNETPipeSecurity` (user-only pipe DACL and owner, verified
     client and server) and `TrayAppDotNETHelperProcess` (launching and hosting helper processes with
     `--parent-pid`/`--parent-start`/`--pipe-name`)
-  - `TrayAppDotNETCommon/src/Interop/Wmi`: `WmiConnection` with bounded enumeration (Brightness WMI brightness, Task
+  - `TrayAppDotNETCommon/src/Interop/WMI`: `WMIConnection` with bounded enumeration (Brightness WMI brightness, Task
     Manager memory metadata)
   - `TrayAppDotNETCommon/src/Interop/PropertyStore.cs` (PROPVARIANT, `IPropertyStore`, AUMID key),
     `IconExtraction.cs`, `ShellLink.cs`, `Ole32.cs` (`ComApartmentScope`), `NtDll.cs`, `Kernel32.cs`, `User32.cs`

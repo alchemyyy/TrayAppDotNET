@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices.Marshalling;
 using TrayAppDotNETCommon.Interop;
-using TrayAppDotNETCommon.Interop.Wmi;
+using TrayAppDotNETCommon.Interop.WMI;
 using TrayAppDotNETCommon.Utils;
 using Xunit;
 
@@ -17,7 +17,7 @@ public sealed class COMActivationTests
         try
         {
             locator = COMActivation.CreateInstance<IWbemLocator>(
-                WmiNative.ClsidWbemLocator,
+                WMINative.ClsidWbemLocator,
                 typeof(IWbemLocator).GUID);
 
             Assert.IsAssignableFrom<ComObject>(locator);

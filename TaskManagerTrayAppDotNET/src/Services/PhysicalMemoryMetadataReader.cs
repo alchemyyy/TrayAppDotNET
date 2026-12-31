@@ -1,4 +1,4 @@
-using TrayAppDotNETCommon.Interop.Wmi;
+using TrayAppDotNETCommon.Interop.WMI;
 
 namespace TaskManagerTrayAppDotNET.Services;
 
@@ -10,7 +10,7 @@ namespace TaskManagerTrayAppDotNET.Services;
 /// </remarks>
 internal sealed class PhysicalMemoryMetadataReader
 {
-    private const string WmiNamespace = @"ROOT\CIMV2";
+    private const string WMINamespace = @"ROOT\CIMV2";
 
     private const string PublicModuleQuery =
         "SELECT BankLabel, Capacity, ConfiguredClockSpeed, Speed, FormFactor, PartNumber "
@@ -109,10 +109,10 @@ internal sealed class PhysicalMemoryMetadataReader
                 return new ReadResult(
                     Succeeded: false,
                     PhysicalMemoryHardwareMetadata.Empty,
-                    $"CoInitializeEx(MTA) failed ({WmiNative.FormatHResult(apartment.HResult)}).");
+                    $"CoInitializeEx(MTA) failed ({WMINative.FormatHResult(apartment.HResult)}).");
             }
 
-            if (!WmiConnection.TryConnect(WmiNamespace, out WmiConnection? connection, out string? error))
+            if (!WMIConnection.TryConnect(WMINamespace, out WMIConnection? connection, out string? error))
                 return new ReadResult(Succeeded: false, PhysicalMemoryHardwareMetadata.Empty, error);
 
             using (connection)
@@ -151,18 +151,18 @@ internal sealed class PhysicalMemoryMetadataReader
         IWbemClassObject memoryObject,
         bool includeSerialNumbers)
     {
-        _ = WmiConnection.TryGetString(memoryObject, name: "BankLabel", out string bankLabel);
-        _ = WmiConnection.TryGetUInt64(memoryObject, name: "Capacity", out ulong capacityBytes);
-        _ = WmiConnection.TryGetUInt64(
+        _ = WMIConnection.TryGetString(memoryObject, name: "BankLabel", out string bankLabel);
+        _ = WMIConnection.TryGetUInt64(memoryObject, name: "Capacity", out ulong capacityBytes);
+        _ = WMIConnection.TryGetUInt64(
             memoryObject,
             name: "ConfiguredClockSpeed",
             out ulong configuredSpeedMegatransfersPerSecond);
-        _ = WmiConnection.TryGetUInt64(memoryObject, name: "Speed", out ulong fallbackSpeedMegatransfersPerSecond);
-        _ = WmiConnection.TryGetUInt64(memoryObject, name: "FormFactor", out ulong formFactor);
-        _ = WmiConnection.TryGetString(memoryObject, name: "PartNumber", out string partNumber);
+        _ = WMIConnection.TryGetUInt64(memoryObject, name: "Speed", out ulong fallbackSpeedMegatransfersPerSecond);
+        _ = WMIConnection.TryGetUInt64(memoryObject, name: "FormFactor", out ulong formFactor);
+        _ = WMIConnection.TryGetString(memoryObject, name: "PartNumber", out string partNumber);
         string serialNumber = string.Empty;
         if (includeSerialNumbers)
-            _ = WmiConnection.TryGetString(memoryObject, name: "SerialNumber", out serialNumber);
+            _ = WMIConnection.TryGetString(memoryObject, name: "SerialNumber", out serialNumber);
 
         ulong speedMegatransfersPerSecond = configuredSpeedMegatransfersPerSecond > 0
             ? configuredSpeedMegatransfersPerSecond
@@ -176,14 +176,14 @@ internal sealed class PhysicalMemoryMetadataReader
             NormalizeText(serialNumber));
     }
 
-    private static int ReadTotalSlotCount(WmiConnection connection)
+    private static int ReadTotalSlotCount(WMIConnection connection)
     {
         ulong totalSlots = 0;
         connection.Query(
             SlotQuery,
             memoryArray =>
             {
-                if (!WmiConnection.TryGetUInt64(memoryArray, name: "MemoryDevices", out ulong memoryDevices)) return;
+                if (!WMIConnection.TryGetUInt64(memoryArray, name: "MemoryDevices", out ulong memoryDevices)) return;
                 totalSlots = SaturatingAdd(totalSlots, memoryDevices);
             });
         return totalSlots > int.MaxValue ? int.MaxValue : (int)totalSlots;
