@@ -40,6 +40,10 @@ When you're not dragging it, the master slider shows the **Average** of the disp
 
 ### Brightness Synchronization
 
+To match just one display, hold ++ctrl++ and left-click anywhere on its slider. If two displays are at 46% and the third is at 28%, clicking the third this way brings it back to 46%. If the other displays differ, the brightest of them wins by default. The clicked display never counts toward the target. With no other enabled display, nothing changes.
+
+Under **Settings** > **Flyout**, **Match display brightness** changes or disables the shortcut. **Brightness to match** chooses **Highest**, **Average** or **Lowest**, independently of **Master slider tracking**.
+
 The icon next to **All displays** is the sync button (tooltip **Sync displays**):
 
 - Click: every included display jumps to the master slider's value.
@@ -223,6 +227,8 @@ Language, run on startup and rendering are shared, see [Settings Window](../../s
 | **Number keys switch profile in flyout** | On | ++1++ to ++4++ apply profiles while the flyout has focus. |
 | **Master slider tracking** | Average | What the master slider shows when you're not dragging it. |
 | **Preserve slider offsets (prevent slider offset degeneration)** | Off | See [All Displays](#all-displays). |
+| **Match display brightness** | ++ctrl++ + left-click | Match one display to the others. Choose ++ctrl++, ++alt++ or ++shift++ with a left- or right-click, or **Disabled**. |
+| **Brightness to match** | Highest | Which value to use from the other enabled displays, see [Brightness Synchronization](#brightness-synchronization). |
 | **Mouse wheel step** | 2% | Percent per wheel notch on the flyout sliders and the tray icon, and per step of the **Brightness control** hotkey (1 to 50). |
 | **Fine step** | 1% | Percent per step of the **Brightness control** hotkey while ++shift++ is held (1 to 50). |
 | **Coarse step** | 10% | Percent per ++ctrl++ + scroll notch on the flyout sliders, and per ++page-up++ / ++page-down++ or ++ctrl++ step of the **Brightness control** hotkey (1 to 50). |

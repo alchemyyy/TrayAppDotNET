@@ -100,9 +100,11 @@
                 <Leaf ID="CurveMode" Kind="Toggle" Event="Callback"
                       Source="BrightnessFlyoutWindow.BuildCurveModeButton"
                       Description="Toggles curve control versus manual override; shown while the curve is on" />
-                <Leaf ID="Brightness" Kind="Slider" Pointer="Drag;Wheel;Ctrl+Wheel;DoubleClick" Event="ValueChanged"
-                      Source="BrightnessFlyoutWindow.CreateSlider"
-                      Description="Ctrl+Wheel takes the coarse step; double-click re-engages a released curve" />
+                <Leaf ID="Brightness" Kind="Slider"
+                      Pointer="Drag;Wheel;Ctrl+Wheel;DoubleClick;Ctrl+Click;Alt+Click;Shift+Click;Ctrl+RightClick;Alt+RightClick;Shift+RightClick"
+                      Event="ValueChanged" Source="BrightnessFlyoutWindow.CreateSlider"
+                      Description="FlyoutSliderSyncGesture (default Ctrl+Click) matches the other enabled displays.
+                                   Ctrl+Wheel takes the coarse step; double-click re-engages a released curve" />
             </Scope>
             <Scope ID="Master" Source="BrightnessFlyoutWindow.BuildRow" Description="Only with ShowMasterSlider">
                 <Leaf ID="Sync" Kind="Button" Pointer="Click;Ctrl+Click" Event="Callback"
@@ -260,6 +262,10 @@
             <Leaf ID="MasterSliderTracking" Kind="Select" Event="Callback"
                   Source="BrightnessSettingsWindow.BuildFlyoutPage" />
             <Leaf ID="PreserveSliderOffsets" Kind="Toggle" Event="Callback"
+                  Source="BrightnessSettingsWindow.BuildFlyoutPage" />
+            <Leaf ID="SliderSyncGesture" Kind="Select" Event="Callback"
+                  Source="BrightnessSettingsWindow.BuildFlyoutPage" />
+            <Leaf ID="SliderSyncMode" Kind="Select" Event="Callback"
                   Source="BrightnessSettingsWindow.BuildFlyoutPage" />
             <Leaf ID="MouseWheelStep" Kind="Number" Event="Callback"
                   Source="BrightnessSettingsWindow.BuildFlyoutPage" />

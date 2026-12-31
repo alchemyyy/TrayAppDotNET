@@ -2737,7 +2737,7 @@ public sealed class MonitorRecoveryTests
         }
     }
 
-    private sealed class FakeDisplayService : IDisplayService
+    internal sealed class FakeDisplayService : IDisplayService
     {
         private readonly Lock _gate = new();
         private readonly Dictionary<string, VcpRead> _reads = new(StringComparer.Ordinal);

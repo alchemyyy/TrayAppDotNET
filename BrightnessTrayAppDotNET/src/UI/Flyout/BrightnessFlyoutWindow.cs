@@ -11,6 +11,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -1352,17 +1353,15 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
         ConfigureSliderRange(slider, monitor, palette);
         slider.Value = monitor.Brightness;
         resources.Own(slider);
-        slider.UserAdjustmentStarted += (_, _) =>
+        if (!monitor.IsMaster && !monitor.IsNightLight)
         {
-            BeginSliderGesture(monitor);
-            if (monitor.IsMaster) BeginMasterSliderGesture();
-        };
-        slider.UserAdjustmentCompleted += (_, _) =>
-        {
-            monitor.IsDragging = false;
-            if (monitor.IsMaster) _masterSliderGesturePrepared = false;
-            CompleteSliderGesture(monitor);
-        };
+            // Intercept before FlyoutSlider captures the pointer and writes the clicked position
+            slider.AddHandler(PointerPressedEvent, (_, args) => OnSliderSyncPressed(slider, monitor, args),
+                RoutingStrategies.Tunnel);
+        }
+
+        slider.UserAdjustmentStarted += (_, _) => BeginSliderGesture(monitor);
+        slider.UserAdjustmentCompleted += (_, _) => CompleteSliderGesture(monitor);
         slider.DoubleTapped += (_, e) =>
         {
             if (!monitor.IsCurveReleased) return;
@@ -1457,6 +1456,49 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
         if (await overlay.ShowAsync(title, message, okText, cancelText)) onConfirmed?.Invoke();
     }
 
+    private void OnSliderSyncPressed(FlyoutSlider slider, MonitorInfo monitor, PointerPressedEventArgs args)
+    {
+        if (_settings is not { } settings || settings.FlyoutSliderSyncGesture == SliderSyncGesture.Disabled
+            || !slider.IsEffectivelyEnabled || args.Pointer.Type != PointerType.Mouse) return;
+
+        SliderSyncGesture gesture = (args.GetCurrentPoint(slider).Properties.PointerUpdateKind, args.KeyModifiers) switch
+        {
+            (PointerUpdateKind.LeftButtonPressed, KeyModifiers.Control) => SliderSyncGesture.ControlLeftClick,
+            (PointerUpdateKind.LeftButtonPressed, KeyModifiers.Alt) => SliderSyncGesture.AltLeftClick,
+            (PointerUpdateKind.LeftButtonPressed, KeyModifiers.Shift) => SliderSyncGesture.ShiftLeftClick,
+            (PointerUpdateKind.RightButtonPressed, KeyModifiers.Control) => SliderSyncGesture.ControlRightClick,
+            (PointerUpdateKind.RightButtonPressed, KeyModifiers.Alt) => SliderSyncGesture.AltRightClick,
+            (PointerUpdateKind.RightButtonPressed, KeyModifiers.Shift) => SliderSyncGesture.ShiftRightClick,
+            _ => SliderSyncGesture.Disabled
+        };
+        if (gesture != settings.FlyoutSliderSyncGesture) return;
+
+        args.Handled = true;
+        args.PreventGestureRecognition();
+        if (slider.IsUserAdjusting) return;
+        slider.Focus();
+
+        BrightnessLevels peers = new();
+        foreach (MonitorInfo other in Monitors)
+        {
+            if (ReferenceEquals(other, monitor) || !CanEditSlider(other)) continue;
+            peers.Add(SliderSyncValue(other));
+        }
+
+        if (peers.Resolve(settings.FlyoutSliderSyncMode) is not double target
+            || Math.Round(target) == SliderSyncValue(monitor)) return;
+
+        BeginSliderGesture(monitor);
+        try { ApplyMonitorSliderValue(slider, monitor, target); }
+        finally { CompleteSliderGesture(monitor); }
+    }
+
+    // In offset mode the curve adds its offset to the slider value. Copying the result would add it twice.
+    private double SliderSyncValue(MonitorInfo monitor) =>
+        !IsCurveAbsoluteMode && monitor.SliderState == SliderState.CurveActive
+            ? monitor.LastUserBrightness
+            : DisplayBrightness(monitor);
+
     private void OnSliderValueChanged(FlyoutSlider slider, MonitorInfo monitor, double value)
     {
         if (monitor.IsNightLight)
@@ -1535,10 +1577,13 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
     {
         monitor.IsDragging = true;
         DisengageCurveForUserAdjustment(monitor, replayCurrentSliderValue: false);
+        if (monitor.IsMaster) BeginMasterSliderGesture();
     }
 
     private void CompleteSliderGesture(MonitorInfo monitor)
     {
+        monitor.IsDragging = false;
+        if (monitor.IsMaster) _masterSliderGesturePrepared = false;
         FlushDeferredManualCurveOverrideResync(monitor);
         CheckAndUpdateUnsavedChanges();
 
@@ -2116,29 +2161,15 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
 
     private double ComputeMasterPreviewForProfile(BrightnessProfile profile)
     {
-        int count = 0;
-        int min = int.MaxValue;
-        int max = int.MinValue;
-        long sum = 0;
+        BrightnessLevels levels = new();
         foreach (MonitorInfo monitor in Monitors)
         {
             if (!monitor.IsHardwareFunctional) continue;
             MonitorState? state = ProfileManager.FindStateForMonitor(profile.MonitorStates, monitor);
-            int brightness = state?.Brightness ?? (int)Math.Round(monitor.Brightness);
-            count++;
-            min = Math.Min(min, brightness);
-            max = Math.Max(max, brightness);
-            sum += brightness;
+            levels.Add(state?.Brightness ?? monitor.RoundedBrightness);
         }
 
-        if (count == 0) return MasterMonitor.Brightness;
-
-        return profile.MasterSliderMode switch
-        {
-            MasterSliderMode.Lowest => min,
-            MasterSliderMode.Highest => max,
-            _ => (double)sum / count
-        };
+        return levels.Resolve(profile.MasterSliderMode) ?? MasterMonitor.Brightness;
     }
 
     private void ApplyMasterToEnabledMonitors()
@@ -3388,11 +3419,10 @@ public sealed partial class BrightnessFlyoutWindow : FlyoutWindowCommon, INotify
         return monitor.Name;
     }
 
-    private string ValueText(MonitorInfo monitor)
-    {
-        int value = Math.Max(monitor.EffectiveRoundedBrightness, ValueFloor(monitor));
-        return value.ToString(CultureInfo.InvariantCulture);
-    }
+    private int DisplayBrightness(MonitorInfo monitor) =>
+        Math.Max(monitor.EffectiveRoundedBrightness, ValueFloor(monitor));
+
+    private string ValueText(MonitorInfo monitor) => DisplayBrightness(monitor).ToString(CultureInfo.InvariantCulture);
 
     private string RowIconTooltip(MonitorInfo monitor)
     {

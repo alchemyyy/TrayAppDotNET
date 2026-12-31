@@ -39,28 +39,13 @@ internal static class BrightnessSliderMath
         MasterSliderMode mode,
         double fallback)
     {
-        int count = 0;
-        double min = double.PositiveInfinity;
-        double max = double.NegativeInfinity;
-        double sum = 0.0;
+        BrightnessLevels levels = new();
         foreach (MonitorInfo monitor in monitors)
         {
-            if (!monitor.IsHardwareFunctional) continue;
-            double brightness = monitor.Brightness;
-            count++;
-            min = Math.Min(min, brightness);
-            max = Math.Max(max, brightness);
-            sum += brightness;
+            if (monitor.IsHardwareFunctional) levels.Add(monitor.Brightness);
         }
 
-        if (count == 0) return fallback;
-
-        return mode switch
-        {
-            MasterSliderMode.Lowest => min,
-            MasterSliderMode.Highest => max,
-            _ => sum / count
-        };
+        return levels.Resolve(mode) ?? fallback;
     }
 
     /// <summary>
@@ -93,4 +78,28 @@ internal static class BrightnessSliderMath
 
         return masterBrightness;
     }
+}
+
+/// <summary>Collects brightness values in one pass. An empty set has no sync target.</summary>
+internal struct BrightnessLevels
+{
+    private int count;
+    private double lowest;
+    private double highest;
+    private double sum;
+
+    public void Add(double brightness)
+    {
+        if (count == 0 || brightness < lowest) lowest = brightness;
+        if (count == 0 || brightness > highest) highest = brightness;
+        sum += brightness;
+        count++;
+    }
+
+    public readonly double? Resolve(MasterSliderMode mode) => count == 0 ? null : mode switch
+    {
+        MasterSliderMode.Lowest => lowest,
+        MasterSliderMode.Highest => highest,
+        _ => sum / count
+    };
 }

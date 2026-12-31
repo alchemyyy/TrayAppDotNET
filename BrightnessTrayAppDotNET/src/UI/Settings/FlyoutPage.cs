@@ -183,14 +183,16 @@ public sealed partial class BrightnessSettingsWindow
                 L(nameof(AppStrings.Settings_Flyout_NumberKeysSwitchProfile_SearchKeywords))
             ],
             node: ControlMap.Settings.FlyoutPage.NumberKeysSwitchProfile));
+        (MasterSliderMode Value, string Text)[] brightnessModes =
+        [
+            (MasterSliderMode.Lowest, L(nameof(AppStrings.Settings_Flyout_MasterSliderTracking_Lowest))),
+            (MasterSliderMode.Average, L(nameof(AppStrings.Settings_Flyout_MasterSliderTracking_Average))),
+            (MasterSliderMode.Highest, L(nameof(AppStrings.Settings_Flyout_MasterSliderTracking_Highest)))
+        ];
         stack.Children.Add(StringComboCard(
             L(nameof(AppStrings.Settings_Flyout_MasterSliderTracking_Title)),
             L(nameof(AppStrings.Settings_Flyout_MasterSliderTracking_Description)),
-            [
-                (MasterSliderMode.Lowest, L(nameof(AppStrings.Settings_Flyout_MasterSliderTracking_Lowest))),
-                (MasterSliderMode.Average, L(nameof(AppStrings.Settings_Flyout_MasterSliderTracking_Average))),
-                (MasterSliderMode.Highest, L(nameof(AppStrings.Settings_Flyout_MasterSliderTracking_Highest)))
-            ],
+            brightnessModes,
             _settings.MasterSliderMode,
             v => _settings.MasterSliderMode = v,
             p,
@@ -210,6 +212,32 @@ public sealed partial class BrightnessSettingsWindow
                 L(nameof(AppStrings.Settings_Flyout_PreserveSliderOffsets_SearchKeywords))
             ],
             node: ControlMap.Settings.FlyoutPage.PreserveSliderOffsets));
+        stack.Children.Add(StringComboCard(
+            L(nameof(AppStrings.Settings_Flyout_SliderSyncGesture_Title)),
+            L(nameof(AppStrings.Settings_Flyout_SliderSyncGesture_Description)),
+            [
+                (SliderSyncGesture.ControlLeftClick, L(nameof(CommonStrings.Settings_TrayIcon_CtrlLeftClick_Title))),
+                (SliderSyncGesture.AltLeftClick, L(nameof(CommonStrings.Settings_TrayIcon_AltLeftClick_Title))),
+                (SliderSyncGesture.ShiftLeftClick, L(nameof(AppStrings.Settings_Flyout_SliderSyncGesture_ShiftLeftClick))),
+                (SliderSyncGesture.ControlRightClick, L(nameof(CommonStrings.Settings_TrayIcon_CtrlRightClick_Title))),
+                (SliderSyncGesture.AltRightClick, L(nameof(CommonStrings.Settings_TrayIcon_AltRightClick_Title))),
+                (SliderSyncGesture.ShiftRightClick, L(nameof(AppStrings.Settings_Flyout_SliderSyncGesture_ShiftRightClick))),
+                (SliderSyncGesture.Disabled, L(nameof(AppStrings.Settings_Flyout_SliderSyncGesture_Disabled)))
+            ],
+            _settings.FlyoutSliderSyncGesture,
+            gesture => _settings.FlyoutSliderSyncGesture = gesture,
+            p,
+            searchKeywords: [L(nameof(AppStrings.Settings_Flyout_SliderSyncGesture_SearchKeywords))],
+            node: ControlMap.Settings.FlyoutPage.SliderSyncGesture));
+        stack.Children.Add(StringComboCard(
+            L(nameof(AppStrings.Settings_Flyout_SliderSyncMode_Title)),
+            L(nameof(AppStrings.Settings_Flyout_SliderSyncMode_Description)),
+            brightnessModes,
+            _settings.FlyoutSliderSyncMode,
+            mode => _settings.FlyoutSliderSyncMode = mode,
+            p,
+            searchKeywords: [L(nameof(AppStrings.Settings_Flyout_SliderSyncMode_SearchKeywords))],
+            node: ControlMap.Settings.FlyoutPage.SliderSyncMode));
         stack.Children.Add(IntCard(
             L(nameof(AppStrings.Settings_Flyout_MouseWheelStep_Title)),
             L(nameof(AppStrings.Settings_Flyout_MouseWheelStep_Description)),

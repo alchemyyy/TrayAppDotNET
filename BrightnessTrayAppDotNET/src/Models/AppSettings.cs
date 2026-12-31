@@ -12,6 +12,17 @@ public enum MasterSliderMode
     Highest
 }
 
+public enum SliderSyncGesture
+{
+    Disabled,
+    ControlLeftClick,
+    AltLeftClick,
+    ShiftLeftClick,
+    ControlRightClick,
+    AltRightClick,
+    ShiftRightClick
+}
+
 public enum DisplaySortMode
 {
     Arrangement,
@@ -337,6 +348,8 @@ public class AppSettings : AppSettingsCommon<HotkeyBinding, BrightnessHotkeyActi
     public bool AllowBlindDDCWritesDuringDegradedState { get; set; } = true;
 
     public MasterSliderMode MasterSliderMode { get; set; } = MasterSliderMode.Average;
+    public SliderSyncGesture FlyoutSliderSyncGesture { get; set; } = SliderSyncGesture.ControlLeftClick;
+    public MasterSliderMode FlyoutSliderSyncMode { get; set; } = MasterSliderMode.Highest;
     public bool ShowFlyoutMonitorPowerButtons { get; set; }
     public bool ShowFlyoutMonitorNumberBadge { get; set; }
     public bool ShowFlyoutDisplaySettingsButton { get; set; } = true;

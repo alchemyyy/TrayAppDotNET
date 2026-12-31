@@ -78,6 +78,8 @@ public sealed class SettingsFixtureCompatibilityTests
 
         Assert.Equal(fresh.Autosave, settings.Autosave);
         Assert.Equal(fresh.AutosaveProfiles, settings.AutosaveProfiles);
+        Assert.Equal(SliderSyncGesture.ControlLeftClick, settings.FlyoutSliderSyncGesture);
+        Assert.Equal(MasterSliderMode.Highest, settings.FlyoutSliderSyncMode);
         Assert.Equal(fresh.ContextMenuPosition, settings.ContextMenuPosition);
         Assert.Equal(fresh.ContextMenuFontSize, settings.ContextMenuFontSize);
         Assert.Equal(fresh.ThemeMode, settings.ThemeMode);
